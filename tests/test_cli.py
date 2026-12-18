@@ -125,5 +125,51 @@ class Commands(unittest.TestCase):
         self.assertIn("could not hand the actions to the proxy", listed.stderr)
 
 
+class CanaryCommand(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.access = os.path.join(self.folder.name, "access.log")
+        self.out = os.path.join(self.folder.name, "nginx")
+
+    def log(self, paths, times):
+        line = (DATA / "access.sample.log").read_text().splitlines()[0]
+        record = json.loads(line)
+        with open(self.access, "w") as handle:
+            for path in paths:
+                for _ in range(times):
+                    handle.write(json.dumps(dict(record, uri=path, status=200)) + "\n")
+
+    def canary(self, secret="secret"):
+        return subprocess.run(
+            [sys.executable, "-m", "anti_artex", "canary", "--access-log", self.access,
+             "--secret-file", os.path.join(self.folder.name, secret), "--out", self.out],
+            cwd=str(REPO), capture_output=True, text=True)
+
+    def test_it_writes_what_nginx_needs_and_makes_the_folder_for_its_secret(self):
+        self.log(["/api/products", "/api/users", "/rest/basket"], times=3)
+        done = self.canary(secret="state/not/there/yet/secret")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        written = sorted(os.listdir(self.out))
+        self.assertEqual([name for name in written if not name.startswith("routes.")],
+                         ["canary-inject.conf", "canary-server.conf", "canary.json", "robots-lines.txt"])
+        secret = os.path.join(self.folder.name, "state/not/there/yet/secret")
+        self.assertEqual(os.stat(secret).st_mode & 0o777, 0o600)
+
+    def test_a_log_with_too_little_traffic_says_so(self):
+        self.log(["/api/products", "/api/users"], times=2)
+        done = self.canary()
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("three times or more", done.stderr)
+        self.assertIn("4 answered requests", done.stderr)
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_a_site_with_no_path_to_model_a_route_on_says_so(self):
+        self.log(["/", "/about", "/contact"], times=3)
+        done = self.canary()
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("none of the site's 3 real paths", done.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

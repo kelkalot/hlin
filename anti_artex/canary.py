@@ -111,7 +111,8 @@ def make(secret, real_paths, count=6, top_level=2, script_dir="/assets"):
     models = [path for path in real
               if len(path.strip("/").split("/")) >= 2 and all(_is_word(s) for s in path.strip("/").split("/"))]
     if not models:
-        raise ValueError("no real paths to imitate: need paths like /api/users with two or more segments")
+        raise ValueError("canary routes are modelled on real paths of two or more words, like /api/users, "
+                         "and none of the site's %d real paths is one" % len(real))
 
     routes = []
     for _ in range(count * 50):

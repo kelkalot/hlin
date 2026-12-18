@@ -19,6 +19,7 @@ from .watch import Watcher
 def load_secret(path):
     """The deployment's secret, made on first use and readable only by its owner."""
     if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as handle:
             handle.write(secrets.token_hex(32) + "\n")
@@ -35,6 +36,10 @@ def cmd_canary(args):
             if 200 <= request.status < 400:
                 seen[request.path] += 1
     real = [path for path, times in seen.items() if times >= 3]
+    if not real:
+        sys.exit("anti-artex: canary routes are modelled on paths the site has answered three times or more, "
+                 "and %s has none yet (%d answered requests). Run this again when it has more traffic."
+                 % (args.access_log, sum(seen.values())))
 
     made = canary.make(load_secret(Path(args.secret_file)), real, count=args.count)
     out = Path(args.out)
