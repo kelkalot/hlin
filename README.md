@@ -70,7 +70,7 @@ A profile is a JSON file:
 
 `"shadow"` is the default. Actions are recorded and not carried out, so you can see who would have been slowed or blocked before anyone is. `"on"` carries them out. `cap_per_hour`, `slow_seconds` and `block_seconds` can be set too.
 
-Every action stays inside four bounds. An address on the protected list is never acted on, so put your monitoring and your own offices there. At most 20 actions start in an hour. Each action expires. Each can be undone:
+Every action stays inside four bounds. An address on the protected list is never acted on, so put your monitoring and your own offices there. At most 20 slows and 20 blocks start in an hour. Each action expires. Each can be undone:
 
 ```bash
 anti-artex actions --profile profile.json

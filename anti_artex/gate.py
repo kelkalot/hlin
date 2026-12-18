@@ -36,6 +36,8 @@ DEFAULTS = {
     "actions": "shadow",
     "protected": ["127.0.0.0/8", "::1/128"],
     "playbook": {},
+    # For slows and for blocks separately, so that a burst of findings that
+    # only slow cannot use up the blocks.
     "cap_per_hour": 20,
     "slow_seconds": 3600,
     "block_seconds": 24 * 3600,
@@ -140,10 +142,10 @@ class Gate:
             current = [a for a in actions if a["src"] == src and a["state"] in OPEN]
             if any(STRENGTH[a["kind"]] >= STRENGTH[kind] for a in current):
                 return None
-            recent = sum(1 for a in actions if now - a["created"] < 3600)
+            recent = sum(1 for a in actions if a["kind"] == kind and now - a["created"] < 3600)
             if recent >= self.profile["cap_per_hour"]:
                 self._audit("skipped", src=src, signal=finding.signal,
-                            why="%d actions in the last hour, the cap is %d" % (recent, self.profile["cap_per_hour"]))
+                            why="%d %ss in the last hour, the cap is %d" % (recent, kind, self.profile["cap_per_hour"]))
                 return None
 
             for old in current:

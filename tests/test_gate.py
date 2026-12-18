@@ -87,6 +87,13 @@ class Bounds(GateCase):
         self.now += 3601
         self.assertIsNotNone(g.consider("203.0.113.3", finding("canary")))
 
+    def test_slows_cannot_use_up_the_blocks(self):
+        g = self.gate(cap_per_hour=2)
+        for last in (1, 2, 3):
+            g.consider("203.0.113.%d" % last, finding("artex-user-agent"))
+        self.assertEqual([a["kind"] for a in g.actions()], ["slow", "slow"])
+        self.assertEqual(g.consider("203.0.113.9", finding("canary"))["kind"], "block")
+
     def test_an_action_expires(self):
         g = self.gate(slow_seconds=60)
         g.consider(ATTACKER, finding("artex-user-agent"))
