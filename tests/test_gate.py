@@ -54,6 +54,12 @@ class Playbook(GateCase):
         self.assertEqual([(a["kind"], a["state"]) for a in g.actions()], [("slow", "replaced"), ("block", "active")])
         self.assertEqual(self.enforced[-1], [(ATTACKER, "block")])
 
+    def test_a_profile_can_change_the_table(self):
+        g = self.gate(playbook={"tls-name-mismatch": "slow", "artex-user-agent": "none"})
+        self.assertEqual(g.consider(ATTACKER, finding("tls-name-mismatch", "medium"))["kind"], "slow")
+        self.assertIsNone(g.consider("198.51.100.6", finding("artex-user-agent")))
+        self.assertEqual(g.consider("198.51.100.6", finding("canary"))["kind"], "block")
+
     def test_the_same_finding_twice_is_one_action(self):
         g = self.gate()
         g.consider(ATTACKER, finding("canary"))
@@ -178,6 +184,12 @@ class Profile(GateCase):
         profile = gate.load_profile(self.write({"nginx": {"map_file": "/etc/nginx/anti-artex/actors.map",
                                                            "reload": ["nginx", "-s", "reload"]}}))
         self.assertEqual(profile["actions"], "shadow")
+
+    def test_a_playbook_row_has_to_name_a_real_signal_and_a_real_action(self):
+        with self.assertRaisesRegex(ValueError, "tls-mismatch"):
+            gate.load_profile(self.write({"playbook": {"tls-mismatch": "slow"}}))
+        with self.assertRaisesRegex(ValueError, "tarpit"):
+            gate.load_profile(self.write({"playbook": {"canary": "tarpit"}}))
 
     def test_a_misspelt_setting_is_refused(self):
         with self.assertRaises(ValueError):

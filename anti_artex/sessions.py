@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 
 from . import artex
 
+# Every signal a session can raise. The gate's playbook is checked against this list.
+SIGNALS = ("canary", "artex-user-agent", "artex-announced", "tls-name-mismatch")
 EXAMPLES_KEPT = 3
 HANDSHAKES_KEPT = 200000
 

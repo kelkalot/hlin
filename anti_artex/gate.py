@@ -16,10 +16,14 @@ import subprocess
 import time
 from contextlib import contextmanager
 
+from .sessions import SIGNALS
+
 # What each finding leads to. A signal that is not here is reported and
 # nothing more.
 #   slow:  the proxy queues the address's requests and throttles its replies
 #   block: the proxy refuses the address
+# A profile's "playbook" section changes the table for one deployment, with
+# "none" to switch a row off.
 PLAYBOOK = {
     "canary": "block",
     "artex-user-agent": "slow",
@@ -30,6 +34,7 @@ DEFAULTS = {
     # "shadow" records what would be done and does nothing. "on" does it.
     "actions": "shadow",
     "protected": ["127.0.0.0/8", "::1/128"],
+    "playbook": {},
     "cap_per_hour": 20,
     "slow_seconds": 3600,
     "block_seconds": 24 * 3600,
@@ -60,6 +65,11 @@ def load_profile(path):
         raise ValueError('profile has "actions": "on" but no "nginx" section to carry them out')
     for network in profile["protected"]:
         ipaddress.ip_network(network)
+    for signal, kind in profile["playbook"].items():
+        if signal not in SIGNALS:
+            raise ValueError('the profile\'s "playbook" names "%s"; the signals are %s' % (signal, ", ".join(SIGNALS)))
+        if kind not in ("slow", "block", "none"):
+            raise ValueError('the profile\'s "playbook" can map a signal to "slow", "block" or "none", not "%s"' % kind)
     if "nginx" in profile:
         settings = profile["nginx"]
         command = settings.get("reload") if isinstance(settings, dict) else None
@@ -78,6 +88,7 @@ class Gate:
         self._enforce = enforce      # called with the actions in force; None when nothing is inline
         self._clock = clock
         self._protected = [ipaddress.ip_network(network) for network in profile["protected"]]
+        self._playbook = dict(PLAYBOOK, **profile["playbook"])
         self._enforced = None        # what was last handed to the proxy
         self.problem = None          # why the proxy is out of step, if it is
         self._retry_at = 0
@@ -115,8 +126,8 @@ class Gate:
 
     def consider(self, src, finding):
         """Act on a new finding if the playbook and the bounds allow. Returns the action or None."""
-        kind = PLAYBOOK.get(finding.signal)
-        if kind is None:
+        kind = self._playbook.get(finding.signal, "none")
+        if kind == "none":
             return None
         now = self._clock()
         if any(ipaddress.ip_address(src) in network for network in self._protected):

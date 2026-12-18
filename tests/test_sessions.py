@@ -1,8 +1,9 @@
 """Sessions and their findings, on lines recorded in the test range."""
+import re
 import unittest
 from pathlib import Path
 
-from anti_artex import canary, events
+from anti_artex import canary, events, sessions as sessions_module
 from anti_artex.sessions import Sessions
 
 DATA = Path(__file__).parent / "data"
@@ -82,6 +83,14 @@ class Signals(unittest.TestCase):
         handshake = events.Handshake(1999999999.0, ATTACKER, 40001, "t13d2012h2_314f1408a5a6_ab7e3b40a677", "shop.lab.test")
         sessions.feed([request("/", sport=40000)], [handshake])
         self.assertEqual(sessions.by_src[ATTACKER].findings, {})
+
+
+class SignalList(unittest.TestCase):
+    def test_it_names_exactly_the_signals_the_code_raises(self):
+        # A profile's playbook is checked against SIGNALS, so a signal missing from it could not be given a row.
+        source = Path(sessions_module.__file__).read_text()
+        raised = set(re.findall(r'self\._found\("([a-z-]+)"', source))
+        self.assertEqual(raised, set(sessions_module.SIGNALS))
 
 
 if __name__ == "__main__":
