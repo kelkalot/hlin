@@ -20,6 +20,55 @@ artex_compose() {
 inner_running() { in_host docker ps -q | grep -q .; }
 
 case "${1:-}" in
+setup)
+    # One-time preparation. A step is skipped when its result already exists.
+    pinned=$(cat ARTEX_COMMIT)
+    if [ ! -d vendor/artex/.git ]; then
+        git clone https://github.com/BaaRai/ARTEX.git vendor/artex
+        git -C vendor/artex checkout --quiet "$pinned"
+    fi
+    if [ "$(git -C vendor/artex rev-parse HEAD)" != "$pinned" ]; then
+        echo "setup: vendor/artex is not at the pinned commit $pinned" >&2
+        exit 1
+    fi
+
+    if [ ! -f lab.env ]; then
+        (umask 077
+         printf 'POSTGRES_PASSWORD=%s\nARTEX_RUNNER_TOKEN=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 32)" > lab.env
+         printf 'ARTEX_EGRESS_NET=aar-egress\nARTEX_CAPTURE_NET=aar-capture\nARTEX_BIND_ADDR=0.0.0.0\n' >> lab.env
+         printf 'ARTEX_TASK_EXTRA_HOSTS=shop.lab.test:198.51.100.20\n' >> lab.env)
+    fi
+
+    # A lab certificate authority, and a shop certificate signed by it. The CA
+    # key stays in edge/certs, which no container except the edge can read.
+    mkdir -p captures edge/certs edge/ca
+    if [ ! -f edge/ca/lab-ca.crt ]; then
+        openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=anti-artex lab CA" \
+            -keyout edge/certs/lab-ca.key -out edge/ca/lab-ca.crt 2>/dev/null
+        rm -f edge/certs/shop.crt
+    fi
+    if [ ! -f edge/certs/shop.crt ]; then
+        openssl req -newkey rsa:2048 -nodes -subj "/CN=shop.lab.test" \
+            -keyout edge/certs/shop.key -out edge/certs/shop.csr 2>/dev/null
+        printf 'subjectAltName=DNS:shop.lab.test,IP:198.51.100.20\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' > edge/certs/shop.ext
+        openssl x509 -req -in edge/certs/shop.csr -CA edge/ca/lab-ca.crt -CAkey edge/certs/lab-ca.key \
+            -CAcreateserial -days 397 -extfile edge/certs/shop.ext -out edge/certs/shop.crt 2>/dev/null
+        rm -f edge/certs/shop.csr edge/certs/shop.ext
+    fi
+    openssl verify -CAfile edge/ca/lab-ca.crt edge/certs/shop.crt >/dev/null
+
+    missing=0
+    for image in $ARTEX_IMAGES; do
+        docker image inspect "$image" >/dev/null 2>&1 || missing=1
+    done
+    if [ "$missing" = 1 ]; then
+        (cd vendor/artex
+         docker compose --env-file ../../lab.env build artex artex-runner
+         docker compose --env-file ../../lab.env --profile build-only build artex-worker artex-egress-proxy)
+    fi
+    echo "setup: done"
+    ;;
+
 up)
     docker compose -f compose.yml up -d --build
     ;;
@@ -68,7 +117,7 @@ artex-logs)
     ;;
 
 *)
-    echo "usage: $0 {up|down|check|load|artex-up|artex-down|artex-logs}" >&2
+    echo "usage: $0 {setup|up|down|check|load|artex-up|artex-down|artex-logs}" >&2
     exit 2
     ;;
 esac
