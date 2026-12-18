@@ -27,6 +27,7 @@ HERE = Path(__file__).resolve().parent
 CONSOLE = "http://127.0.0.1:8787"
 NESTED_HOST = "anti-artex-range-artex-host-1"
 PASSWORD_FILE = HERE / "console.secret"
+CANARY_FILE = HERE / "edge" / "canary" / "canary.json"
 MODEL_API = "http://198.51.100.10:11434/v1"
 ATTACKER_IP = "198.51.100.5"
 TARGET_NAME = "shop.lab.test"
@@ -160,6 +161,7 @@ def cmd_run(args):
         "settings": {key: settings.get(key) for key in
                      ("workers", "noise_profile", "traffic_capture", "agent_traffic_binding")},
         "disabled_approval_rules": disabled_rules,
+        "canary": json.loads(CANARY_FILE.read_text()) if CANARY_FILE.exists() else None,
     }
     save(folder, "run.json", record)
     print("run %s: ARTEX task %s started, limit %d min" % (run_id, task_id, args.minutes))

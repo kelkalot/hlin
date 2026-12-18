@@ -16,6 +16,8 @@ It has been run on Docker Desktop 29.8 on an Apple Silicon Mac. Linux should wor
 
 `recorder` shares the edge's network namespace and writes packets to `captures/`: `lab-*.pcap` is the attacker-facing side with TLS still encrypted, and `backend-*.pcap` is the edge's plain HTTP to the shop. The edge writes one JSON line per request to `captures/access.log`.
 
+`sensor` is anti-artex's own [Zeek sensor](../sensor/README.md), also in the edge's network namespace, listening on the attacker-facing side. Its logs go to `captures/sensor/`.
+
 The lab network is `internal`, so Docker gives it no route out. `198.51.100.0/24` is a documentation range that is never routed. ARTEX treats it as public address space, which a private range would not be.
 
 ## Why ARTEX runs in a nested engine
@@ -28,7 +30,7 @@ You need Docker, [Ollama](https://ollama.com) installed, and a model pulled (`ol
 
 ```bash
 ./lab.sh setup       # once: fetch ARTEX at the pinned commit, make lab secrets and certificates, build ARTEX's images
-./lab.sh up          # lab network, nested engine, gateway, shop, edge, recorder
+./lab.sh up          # lab network, nested engine, gateway, shop, edge, recorder, sensor
 ./lab.sh model-up    # the lab's own model server, on 127.0.0.1:11435
 ./lab.sh load        # copy the ARTEX images into the nested engine
 ./lab.sh artex-up    # run the isolation tests, then start ARTEX
@@ -80,6 +82,17 @@ What to keep in mind when using this traffic:
 - Shoppers do not check out or pay.
 - The shop loads its cookie notice from a public CDN. The lab is sealed, so that request fails and the notice never shows.
 
+## Running anti-artex against the attack
+
+```bash
+./lab.sh canary      # plant canary routes at the edge
+./lab.sh watch       # follow the edge's log and the sensor's, and print findings as they appear
+```
+
+`canary` learns the shop's real paths from `captures/access.log`, so let shoppers use the shop first. It writes the script and nginx configuration to `edge/canary/`, reloads the edge and waits until the shop's pages carry the script. `./lab.sh canary-off` removes them. A run's `run.json` records the canary routes that were planted when it started.
+
+With canaries planted the edge asks the shop not to compress and compresses itself, because nginx can only add the script to a page it receives uncompressed.
+
 ## Isolation tests
 
 `./check.sh` tests that the lab is sealed, and `./lab.sh artex-up` runs it first. It checks that:
@@ -87,7 +100,7 @@ What to keep in mind when using this traffic:
 - the nested engine's API is on a socket and not on a network port
 - neither the nested host nor a container inside it can reach a public address or resolve a public name
 - the gateway serves the model list and chat calls, and refuses the Ollama calls that pull or delete models and any cloud-hosted model
-- the shop answers, and the recorder is recording
+- the shop answers, the recorder is recording, and the sensor has logged a TLS handshake
 
 If any line says FAIL, do not start ARTEX.
 

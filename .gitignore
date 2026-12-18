@@ -25,3 +25,5 @@ range/console.secret
 
 # Lab certificate authority, generated per lab
 range/edge/ca/
+range/edge/canary/
+range/canary.secret

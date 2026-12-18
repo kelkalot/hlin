@@ -52,7 +52,7 @@ setup)
 
     # A lab certificate authority, and a shop certificate signed by it. The CA
     # key stays in edge/certs, which no container except the edge can read.
-    mkdir -p captures edge/certs edge/ca
+    mkdir -p captures/sensor edge/certs edge/ca edge/canary
     if [ ! -f edge/ca/lab-ca.crt ]; then
         openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=anti-artex lab CA" \
             -keyout edge/certs/lab-ca.key -out edge/ca/lab-ca.crt 2>/dev/null
@@ -129,6 +129,40 @@ shoppers)
     echo "shoppers: $count started for $minutes minutes, records go to captures/benign/"
     ;;
 
+canary)
+    # Plants canary routes at the edge, imitating the paths in the access log.
+    # Shoppers have to have used the shop first, or there is nothing to imitate.
+    mkdir -p edge/canary
+    (cd .. && python3 -m anti_artex canary --access-log range/captures/access.log \
+        --secret-file range/canary.secret --out range/edge/canary)
+    docker compose -f compose.yml exec edge nginx -s reload
+    # The reload takes a moment. Ask the edge for the page until it carries the script.
+    script=$(sed -n 's/.*"script_path": "\(.*\)".*/\1/p' edge/canary/canary.json)
+    for _ in $(seq 20); do
+        if docker compose -f compose.yml exec edge wget -q -O - http://127.0.0.1/ | grep -q "$script"; then
+            echo "canary: the shop's pages now carry $script"
+            exit 0
+        fi
+        sleep 0.5
+    done
+    echo "canary: the shop's page does not carry $script" >&2
+    exit 1
+    ;;
+
+watch)
+    # anti-artex itself, following the edge's access log and the sensor's TLS log.
+    planted=()
+    [ -f edge/canary/canary.json ] && planted=(--canary range/edge/canary/canary.json)
+    shift
+    cd .. && exec python3 -m anti_artex watch --access-log range/captures/access.log \
+        --ssl-log range/captures/sensor/ssl.log "${planted[@]}" "$@"
+    ;;
+
+canary-off)
+    rm -f edge/canary/*
+    docker compose -f compose.yml exec edge nginx -s reload
+    ;;
+
 check)
     ./check.sh
     ;;
@@ -179,7 +213,7 @@ artex-logs)
     ;;
 
 *)
-    echo "usage: $0 {setup|up|down|model-up|model-down|shoppers|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
+    echo "usage: $0 {setup|up|down|model-up|model-down|shoppers|canary|canary-off|watch|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
     exit 2
     ;;
 esac

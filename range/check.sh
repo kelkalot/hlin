@@ -53,4 +53,10 @@ echo "Recorder"
 if ls captures/lab-*.pcap >/dev/null 2>&1; then pass "packet capture files exist"; else fail "packet capture files exist"; fi
 if [ -s captures/access.log ]; then pass "edge access log has entries"; else fail "edge access log has entries"; fi
 
+# The HTTPS request above is a handshake for the sensor to log. Zeek writes
+# its logs a few seconds behind the traffic.
+echo "Sensor"
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s captures/sensor/ssl.log ] && break; sleep 1; done
+if [ -s captures/sensor/ssl.log ]; then pass "sensor has logged a TLS handshake"; else fail "sensor has logged a TLS handshake"; fi
+
 exit "$failed"

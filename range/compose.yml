@@ -56,6 +56,7 @@ services:
     volumes:
       - ./edge/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./edge/certs:/etc/nginx/certs:ro
+      - ./edge/canary:/etc/nginx/canary:ro
       - ./captures:/var/log/edge
     networks:
       lab:
@@ -75,6 +76,21 @@ services:
       TZ: UTC
     volumes:
       - ./captures:/captures
+    restart: unless-stopped
+
+  # anti-artex's own sensor, live beside the edge: Zeek on the lab-side
+  # interface, writing its logs to captures/sensor/.
+  sensor:
+    build: ../sensor
+    network_mode: service:edge
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    volumes:
+      - ./captures/sensor:/logs
+    # eth0 is the lab side, because Docker attaches a container's networks in
+    # name order. The filter keeps the shop's side out if that ever changes.
+    command: ["zeek", "-C", "-i", "eth0", "-f", "net 198.51.100.0/24", "anti-artex", "Log::default_rotation_interval=1day"]
     restart: unless-stopped
 
   # Benign shoppers: real browsers, one container each, at addresses Docker
