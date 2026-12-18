@@ -22,6 +22,7 @@ import posixpath
 import random
 import re
 from dataclasses import dataclass
+from functools import cached_property
 from urllib.parse import unquote
 
 # What an attacker hopes an API has. Singular and plural, to follow the word
@@ -40,10 +41,14 @@ class Canary:
     script: str
     routes: tuple
 
+    @cached_property
+    def _plain_routes(self):
+        return tuple(_plain(route) for route in self.routes)
+
     def matches(self, path):
         """True if `path` is one of the canary routes or lies under one."""
         wanted = _plain(path)
-        return any(wanted == route or wanted.startswith(route + "/") for route in map(_plain, self.routes))
+        return any(wanted == route or wanted.startswith(route + "/") for route in self._plain_routes)
 
     def to_json(self):
         return json.dumps({"script_path": self.script_path, "routes": list(self.routes)}, indent=2) + "\n"
@@ -59,8 +64,9 @@ def _plain(path):
     """A request path as nginx compares it to a location: escapes decoded,
     repeated slashes merged and dot segments resolved. Without this, a request
     for /rest//tokens would be answered as a canary and not counted as one."""
-    merged = re.sub("/+", "/", unquote(path))
-    return posixpath.normpath(merged).lower().rstrip("/")
+    if "%" in path or "//" in path or "/." in path:
+        path = posixpath.normpath(re.sub("/+", "/", unquote(path)))
+    return path.lower().rstrip("/")
 
 
 def _is_word(segment):
