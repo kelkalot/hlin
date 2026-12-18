@@ -1,0 +1,13 @@
+# API keys and other secrets
+.env
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Packet captures hold user data and credentials
+*.pcap
+*.pcapng
+
+.DS_Store
