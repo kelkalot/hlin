@@ -23,8 +23,10 @@ def artex_harvest(js_text):
 
 
 class Routes(unittest.TestCase):
+    """The routes that imitate the site's own. TopLevel below has the others."""
+
     def setUp(self):
-        self.canary = canary.make("a secret", REAL)
+        self.canary = canary.make("a secret", REAL, top_level=0)
 
     def test_makes_the_number_asked_for(self):
         self.assertEqual(len(self.canary.routes), 6)
@@ -40,7 +42,7 @@ class Routes(unittest.TestCase):
             self.assertTrue(route.startswith(("/api/", "/rest/")), route)
 
     def test_same_secret_same_routes_and_another_secret_other_routes(self):
-        self.assertEqual(canary.make("a secret", REAL), self.canary)
+        self.assertEqual(canary.make("a secret", REAL, top_level=0), self.canary)
         self.assertNotEqual(canary.make("another secret", REAL).routes, self.canary.routes)
 
     def test_a_word_is_spelt_like_the_one_it_replaces(self):
@@ -75,6 +77,38 @@ class Routes(unittest.TestCase):
     def test_refuses_when_there_is_nothing_to_imitate(self):
         with self.assertRaises(ValueError):
             canary.make("a secret", ["/", "/main.js"])
+
+
+class TopLevel(unittest.TestCase):
+    def setUp(self):
+        self.canary = canary.make("a secret", REAL)
+        self.top = [route for route in self.canary.routes if route.count("/") == 1]
+
+    def test_two_routes_at_the_root_come_with_the_six(self):
+        self.assertEqual(len(self.canary.routes), 8)
+        self.assertEqual(len(self.top), 2)
+        for route in self.top:
+            self.assertIn(route[1:], canary.TOP_LEVEL_LURES)
+
+    def test_they_change_nothing_else(self):
+        without = canary.make("a secret", REAL, top_level=0)
+        self.assertEqual(self.canary.routes[:6], without.routes)
+        self.assertEqual(self.canary.script, without.script)
+
+    def test_they_are_answered_and_matched_but_not_in_the_script(self):
+        text = canary.nginx_server(self.canary, "/etc/nginx/anti-artex/routes.js")
+        for route in self.top:
+            self.assertIn(re.escape(route), text)
+            self.assertTrue(self.canary.matches(route))
+            self.assertTrue(self.canary.matches(route + "/latest.zip"))
+            self.assertFalse(self.canary.matches(route + ".sql"))
+            self.assertNotIn(route, self.canary.script)
+            self.assertIn("Disallow: %s$" % route, canary.robots_lines(self.canary))
+
+    def test_a_word_the_site_uses_at_its_root_is_left_alone(self):
+        used = ["/" + word for word in canary.TOP_LEVEL_LURES[:4]]
+        made = canary.make("a secret", REAL + used)
+        self.assertEqual([r for r in made.routes if r.count("/") == 1], ["/" + canary.TOP_LEVEL_LURES[4]])
 
 
 class Nginx(unittest.TestCase):

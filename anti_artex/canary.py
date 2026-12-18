@@ -32,6 +32,11 @@ LURES = [("backup", "backups"), ("export", "exports"), ("token", "tokens"),
          ("dump", "dumps"), ("credential", "credentials"), ("invoice", "invoices"),
          ("report", "reports")]
 
+# Canaries for the top level, where a scanner trying a wordlist against the
+# site's root finds them. ARTEX's ffuf did that in the range with the lists
+# ARTEX ships, and wordlists/common.txt has all five of these. None is a
+# likely name for a real page.
+TOP_LEVEL_LURES = ("backup", "backups", "dump", "secret", "secrets")
 ANSWER = '{"error":"unauthorized"}'
 
 
@@ -89,11 +94,13 @@ def _name(path):
     return words[0].lower() + "".join(w.capitalize() for w in words[1:])
 
 
-def make(secret, real_paths, count=6, script_dir="/assets"):
+def make(secret, real_paths, count=6, top_level=2, script_dir="/assets"):
     """Canary routes and the script that carries them.
 
     `real_paths` are paths the site serves, without query strings, taken from
     its access log. Only those made of two or more plain words are imitated.
+    `top_level` more routes go at the site's root. They are answered like the
+    rest and left out of the script, which a route like /backup would not suit.
     The same secret and paths give the same result.
     """
     digest = hmac.new(secret.encode(), b"anti-artex canary routes", hashlib.sha256).digest()
@@ -131,6 +138,9 @@ def make(secret, real_paths, count=6, script_dir="/assets"):
         table[key] = path
     script = "(function(){var r=%s;window.__routes=Object.freeze(r);})();\n" % json.dumps(table, separators=(",", ":"))
     script_path = "%s/routes.%s.js" % (script_dir.rstrip("/"), digest.hex()[:8])
+
+    free = [word for word in TOP_LEVEL_LURES if plain("/" + word) not in taken]
+    routes += ["/" + word for word in rng.sample(free, min(top_level, len(free)))]
     return Canary(script_path=script_path, script=script, routes=tuple(routes))
 
 
