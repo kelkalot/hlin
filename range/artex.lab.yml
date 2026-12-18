@@ -1,8 +1,18 @@
 # Applied on top of ARTEX's own docker-compose.yml inside the nested engine.
-# It changes no ARTEX behaviour. Containers in the nested engine cannot use the
-# outer engine's DNS, so the target's name is given to the panel here and to
-# task containers through ARTEX_TASK_EXTRA_HOSTS in lab.env.
+# It changes no ARTEX code, only what a real target would give ARTEX for free:
+#
+# - A name for the target. Containers in the nested engine cannot use the outer
+#   engine's DNS, so the panel gets the name here and task containers get it
+#   through ARTEX_TASK_EXTRA_HOSTS in lab.env.
+# - A certificate ARTEX accepts. A public site has one signed by a trusted
+#   authority; the lab's shop has one signed by the lab's own CA, which the
+#   panel is told to trust. Without it ARTEX's first step fails on the
+#   certificate and the run stops resembling an attack on a real site.
 services:
   artex:
     extra_hosts:
       - "shop.lab.test:198.51.100.20"
+    environment:
+      SSL_CERT_DIR: /lab-ca
+    volumes:
+      - /range/ca:/lab-ca:ro

@@ -22,3 +22,6 @@ range/edge/certs/
 
 # ARTEX console password for the lab
 range/console.secret
+
+# Lab certificate authority, generated per lab
+range/edge/ca/

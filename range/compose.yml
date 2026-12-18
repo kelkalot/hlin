@@ -23,6 +23,7 @@ services:
       - ./vendor/artex:/src:ro
       - ./artex.lab.yml:/range/artex.lab.yml:ro
       - ./lab.env:/range/lab.env:ro
+      - ./edge/ca:/range/ca:ro
     networks:
       lab:
         ipv4_address: 198.51.100.5
