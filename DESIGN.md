@@ -17,7 +17,9 @@ From ARTEX's README and docs, read on 2026-12-18:
 - It works with any Anthropic or OpenAI-compatible endpoint or a local Ollama, and it can rotate between providers and fail over.
 - Tool output is marked as untrusted before the model sees it.
 - The User-Agent sent to targets is optional and set by the operator (`ARTEX_TARGET_USER_AGENT`).
-- In sandbox mode all of a task's traffic leaves through one egress proxy. `nmap` is replaced by a shim that opens full TCP connections through that proxy, at most 1,024 per run, and refuses SYN, UDP and ICMP scans.
+- In sandbox mode, which is the default, all of a task's traffic leaves through one egress proxy. `nmap` is replaced by a shim that opens full TCP connections through that proxy, at most 1,024 per run, and refuses SYN, UDP and ICMP scans.
+- ARTEX can send target traffic through an upstream proxy and rotate between stored ones, but its docs say sandboxed worker traffic does not use it. A default install therefore reaches a target from one address.
+- Pacing of target requests (`ARTEX_NOISE_PROFILE`) is off by default, and token and turn budgets are unlimited by default.
 - With traffic recording on, worker HTTP traffic passes through a Go interception proxy (`go-mitmproxy`).
 - Searching the source for `utls`, `ja3` and `ja4` returns nothing, so we found no code that disguises the TLS handshake.
 - In shared-browser mode the agent stops at a human-verification challenge and waits for its operator, for 15 minutes by default.
@@ -141,11 +143,14 @@ Out of scope: logging into the attacker's console, running commands on their mac
 ## Test range
 
 - ARTEX is built from source at a pinned commit. No third-party images.
-- The lab network has no route to the internet.
+- ARTEX runs unmodified inside a nested Docker engine. Its runner holds that engine's socket and never the socket of the machine the range runs on.
+- The lab network has no route to the internet. Its one opening outward is a gateway that forwards the chat and model-list calls to the model server and refuses everything else.
+- `range/check.sh` tests that isolation and has to pass before every run.
 - ARTEX runs the way attackers run it: approvals off, wide scope, loose pacing, rotating upstream proxies, traffic recording both on and off.
 - Targets are deliberately vulnerable apps. A traffic generator supplies benign users, benign AI agents and ordinary scanners.
 - Every run records packets and logs, labelled by source.
 - The attacker starts on a local model. A weak attacker model makes the defence look better than it is, so no result counts until one run uses a strong model.
+- The pauses between an agent's requests depend on how fast its model answers. Timing measured with a slow local model does not carry over to attackers on fast hosted models, so the timing signals need hosted-model runs too.
 - Agent runs vary, so each configuration runs several times.
 
 ## How we judge it
