@@ -1,6 +1,6 @@
 # Test range
 
-A lab where ARTEX attacks a deliberately vulnerable shop while a recorder keeps what the attack looks like from the defender's side. Nothing in it can reach the internet.
+A lab where ARTEX attacks a deliberately vulnerable shop while a recorder keeps what the attack looks like from the defender's side. Benign shoppers can use the shop at the same time. Nothing in it can reach the internet.
 
 It has been run on Docker Desktop 29.8 on an Apple Silicon Mac. Linux should work but is untested.
 
@@ -11,6 +11,7 @@ It has been run on Docker Desktop 29.8 on an Apple Silicon Mac. Linux should wor
 | 198.51.100.5 | `artex-host` | A nested Docker engine. ARTEX runs inside it, unmodified, so every ARTEX request to the target comes from this address. |
 | 198.51.100.10 | `gateway` | Forwards the console to `127.0.0.1:8787` on this machine, and two model API paths to the lab's model server on this machine. |
 | 198.51.100.20 | `edge` | nginx in front of the shop, on ports 80 and 443, offering HTTP/2. Its certificate for `shop.lab.test` is signed by a lab CA that ARTEX's panel is told to trust, as it would trust a public site's. |
+| 198.51.100.128 and up | `shopper` | Benign shoppers, one address each, assigned by Docker. |
 | 10.77.0.0/24 | `shop` | OWASP Juice Shop, reachable only through the edge. |
 
 `recorder` shares the edge's network namespace and writes packets to `captures/`: `lab-*.pcap` is the attacker-facing side with TLS still encrypted, and `backend-*.pcap` is the edge's plain HTTP to the shop. The edge writes one JSON line per request to `captures/access.log`.
@@ -63,6 +64,22 @@ The slots cost memory. `qwen3:14b` takes 20 GB loaded this way, with the cache s
 
 The server is started with Ollama's cloud features off, so a model name that Ollama would send to a hosted service is refused.
 
+## Benign shoppers
+
+```bash
+./lab.sh shoppers 3 30   # three shoppers for 30 minutes
+```
+
+Each shopper is a container running Chromium with a window on a virtual display. It plays one person after another: arrive, close the welcome banner, look at products, search, turn pages, read the contact or about page, and sometimes sign up, sign in and put things in a basket. About one sign-in in seven starts with a mistyped password. A new person starts with an empty browser.
+
+Docker gives each shopper an address from 198.51.100.128 up, so every request from that half of the network is benign. Each shopper writes `captures/benign/<start time>-<address>.json` with its seed, its User-Agent and every action with the time it happened, including actions that failed.
+
+What to keep in mind when using this traffic:
+
+- The pauses between actions are assumed, not measured from people: log-normal with a median of 8 seconds (`--pause`). The requests, headers and TLS handshakes are a real browser's.
+- Shoppers do not check out or pay.
+- The shop loads its cookie notice from a public CDN. The lab is sealed, so that request fails and the notice never shows.
+
 ## Isolation tests
 
 `./check.sh` tests that the lab is sealed, and `./lab.sh artex-up` runs it first. It checks that:
@@ -85,5 +102,6 @@ The run's traffic is every packet and access-log line from `198.51.100.5` betwee
 ## Limits
 
 - Only ARTEX's panel trusts the lab CA. With traffic capture on, which every run so far uses, tool traffic passes through the panel's recording proxy and verifies. With capture off, tools in the worker would meet a certificate error a public site would not give them.
-- There is no benign traffic yet. Every request in the captures is the attacker or the isolation tests.
+- The only benign traffic is the scripted shoppers. There are no benign AI agents and no ordinary scanners yet.
+- The shop keeps its accounts and baskets until its container is recreated, so a later run meets what earlier shoppers and attacks left there.
 - `./lab.sh setup` has been tested for its secrets and certificate steps and for skipping what already exists. Its clone and build steps run the same commands that built this lab by hand, but have not been run through the script on a clean machine.

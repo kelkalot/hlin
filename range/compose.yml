@@ -77,12 +77,32 @@ services:
       - ./captures:/captures
     restart: unless-stopped
 
+  # Benign shoppers: real browsers, one container each, at addresses Docker
+  # hands out from the top half of the lab network. Started by
+  # './lab.sh shoppers', not by 'up'.
+  shopper:
+    build: ./benign
+    profiles: ["benign"]
+    init: true
+    # Chromium's tabs crash on Docker's default 64 MB of shared memory.
+    shm_size: 1gb
+    extra_hosts:
+      - "shop.lab.test:198.51.100.20"
+    volumes:
+      - ./captures/benign:/records
+    networks:
+      - lab
+
 networks:
   lab:
     internal: true
     ipam:
       config:
+        # Fixed addresses sit in the bottom half. Docker assigns the rest from
+        # the top half, so an address tells an attacker from a benign client.
         - subnet: 198.51.100.0/24
+          gateway: 198.51.100.1
+          ip_range: 198.51.100.128/25
   shop-net:
     internal: true
     ipam:

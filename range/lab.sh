@@ -85,7 +85,7 @@ up)
     ;;
 
 down)
-    docker compose -f compose.yml down
+    docker compose -f compose.yml --profile benign down --remove-orphans
     ;;
 
 model-up)
@@ -115,6 +115,18 @@ model-down)
         kill "$(cat "$MODEL_PID")" 2>/dev/null || true
         rm -f "$MODEL_PID"
     fi
+    ;;
+
+shoppers)
+    # shoppers [N] [MINUTES]: N benign shoppers, each a container with an
+    # address of its own, visiting the shop for MINUTES.
+    count=${2:-3}
+    minutes=${3:-30}
+    mkdir -p captures/benign
+    for _ in $(seq "$count"); do
+        docker compose -f compose.yml --profile benign run -d --rm shopper --minutes "$minutes" >/dev/null 2>&1
+    done
+    echo "shoppers: $count started for $minutes minutes, records go to captures/benign/"
     ;;
 
 check)
@@ -167,7 +179,7 @@ artex-logs)
     ;;
 
 *)
-    echo "usage: $0 {setup|up|down|model-up|model-down|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
+    echo "usage: $0 {setup|up|down|model-up|model-down|shoppers|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
     exit 2
     ;;
 esac
