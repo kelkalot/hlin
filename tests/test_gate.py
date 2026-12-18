@@ -245,6 +245,49 @@ class NginxMap(unittest.TestCase):
                 self.assertIn("198.51.100.5 slow;", handle.read())
             self.assertTrue(os.path.exists(marker))
 
+    def counting(self, folder, then="true"):
+        """An enforcer whose reload command leaves a mark each time it runs."""
+        self.marks = os.path.join(folder, "reloads")
+        return nginx.enforcer({"map_file": os.path.join(folder, "actors.map"),
+                               "reload": ["sh", "-c", "echo x >> %s; %s" % (self.marks, then)]})
+
+    def reloads(self):
+        with open(self.marks) as handle:
+            return len(handle.readlines())
+
+    def test_a_list_nginx_already_has_does_not_reload_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            slowed = [{"src": "198.51.100.5", "kind": "slow"}]
+            self.counting(folder)(slowed)
+            self.counting(folder)(slowed)       # as a second process would
+            self.assertEqual(self.reloads(), 1)
+            self.counting(folder)([])
+            self.assertEqual(self.reloads(), 2)
+
+    def test_a_fresh_folder_already_holds_the_empty_list(self):
+        with tempfile.TemporaryDirectory() as folder:
+            nginx.write_files(folder)
+            self.counting(folder)([])
+            self.assertFalse(os.path.exists(self.marks))
+
+    def test_a_reload_that_fails_leaves_the_list_nginx_still_has(self):
+        with tempfile.TemporaryDirectory() as folder:
+            map_file = os.path.join(folder, "actors.map")
+            with self.assertRaises(OSError):
+                self.counting(folder, then="exit 1")([{"src": "198.51.100.5", "kind": "slow"}])
+            self.assertFalse(os.path.exists(map_file))
+
+            self.counting(folder)([{"src": "198.51.100.5", "kind": "slow"}])
+            with self.assertRaises(OSError):
+                self.counting(folder, then="exit 1")([{"src": "198.51.100.5", "kind": "block"}])
+            with open(map_file) as handle:
+                self.assertIn("198.51.100.5 slow;", handle.read())
+            # So the next try has something to hand over, and does.
+            self.counting(folder)([{"src": "198.51.100.5", "kind": "block"}])
+            with open(map_file) as handle:
+                self.assertIn("198.51.100.5 block;", handle.read())
+            self.assertEqual(sorted(os.listdir(folder)), ["actors.map", "reloads"])
+
     def test_the_files_for_nginx_are_written_and_an_existing_map_is_kept(self):
         with tempfile.TemporaryDirectory() as folder:
             self.assertEqual(nginx.write_files(folder), ["http.conf", "server.conf", "actors.map"])

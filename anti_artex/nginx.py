@@ -48,7 +48,7 @@ def write_files(folder, served_from=USUAL_FOLDER):
         write_whole(folder / name, text)
         written.append(name)
     if not (folder / "actors.map").exists():
-        write_whole(folder / "actors.map", "")
+        write_whole(folder / "actors.map", actors_map([]))
         written.append("actors.map")
     return written
 
@@ -72,10 +72,32 @@ def enforcer(settings):
     reload_command = settings["reload"]
 
     def enforce(actions):
-        write_whole(map_file, actors_map(actions))
-        done = subprocess.run(reload_command, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-        if done.returncode != 0:
-            said = done.stderr.strip() or "exit status %d" % done.returncode
-            raise OSError("%s: %s" % (" ".join(reload_command), said))
+        # The map file says what nginx was last given. A command that only
+        # lists the actions, or a watcher that starts again, finds its list
+        # already there and leaves nginx alone.
+        wanted = actors_map(actions)
+        try:
+            with open(map_file) as handle:
+                had = handle.read()
+        except OSError:
+            had = None
+        if had == wanted:
+            return
+
+        write_whole(map_file, wanted)
+        try:
+            done = subprocess.run(reload_command, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                  text=True)
+            if done.returncode != 0:
+                said = done.stderr.strip() or "exit status %d" % done.returncode
+                raise OSError("%s: %s" % (" ".join(reload_command), said))
+        except BaseException:
+            # nginx still runs on the list it had. With that list back in the
+            # file, the next call sees there is something left to hand over.
+            if had is None:
+                os.unlink(map_file)
+            else:
+                write_whole(map_file, had)
+            raise
 
     return enforce

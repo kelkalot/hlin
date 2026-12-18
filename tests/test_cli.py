@@ -98,6 +98,19 @@ class Commands(unittest.TestCase):
         self.assertEqual(len(receiver.got), 1)
         self.assertIn("would slow %s" % ATTACKER, receiver.got[0][1]["text"])
 
+    def test_listing_the_actions_does_not_reload_nginx(self):
+        marks = os.path.join(self.folder.name, "reloads")
+        self.write_profile(actions="on", nginx={"map_file": self.map_file,
+                                                "reload": ["sh", "-c", "echo x >> %s" % marks]})
+        self.watch_once()
+        self.command("actions")
+        self.command("actions")
+        with open(marks) as handle:
+            self.assertEqual(len(handle.readlines()), 1)
+        self.command("undo", "1")
+        with open(marks) as handle:
+            self.assertEqual(len(handle.readlines()), 2)
+
     def test_a_profile_with_a_plain_http_webhook_is_refused(self):
         self.write_profile(alerts={"webhook": "http://hooks.example/secret"})
         listed = self.command("actions")
