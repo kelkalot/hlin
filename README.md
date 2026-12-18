@@ -16,7 +16,7 @@ Three things, none of them dependent on how fast the attacker's model is. The se
 
 - **Canary routes.** `canary` makes API paths that look like your site's own, puts them in a small script for your proxy to add to each page, and has the proxy answer them. Browsers never request them. Tools that harvest endpoints from JavaScript do, and ARTEX's `api-recon` skill is one. So can a search crawler: [New Relic's documentation](https://docs.newrelic.com/docs/browser/new-relic-browser/troubleshooting/google-indexing-unknown-paths/) says Google stores strings like these "as potential paths for your site" and tries them. `canary` therefore also writes lines for your `robots.txt` that disallow the routes. Add them before you turn actions on.
 - **ARTEX's own marks** in the User-Agent, taken from its source.
-- **A client name that does not fit its TLS handshake.** ARTEX's recording proxy re-does the handshake with Go's TLS library, so a request that says `curl` or `Mozilla` arrives with Go's fingerprint.
+- **A client name that does not fit its TLS handshake.** ARTEX's recording proxy re-does the handshake with Go's TLS library, so a request that says `curl` or `Mozilla` arrives with Go's fingerprint. That proxy is off in ARTEX by default. Its docs tell anyone running it on a self-hosted model to turn it on, and every run in the range so far had it on. An ARTEX left as it ships does not raise this finding.
 
 ```bash
 # make canary routes from the paths in your nginx access log
