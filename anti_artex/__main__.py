@@ -42,8 +42,9 @@ def cmd_canary(args):
         stale.unlink()
     script_name = made.script_path.rsplit("/", 1)[1]
     (out / script_name).write_text(made.script)
-    (out / "server.conf").write_text(canary.nginx_server(made, "%s/%s" % (args.served_from.rstrip("/"), script_name)))
-    (out / "inject.conf").write_text(canary.nginx_inject(made))
+    (out / "canary-server.conf").write_text(
+        canary.nginx_server(made, "%s/%s" % (args.served_from.rstrip("/"), script_name)))
+    (out / "canary-inject.conf").write_text(canary.nginx_inject(made))
     (out / "canary.json").write_text(made.to_json())
     (out / "robots-lines.txt").write_text(canary.robots_lines(made))
 
@@ -51,10 +52,32 @@ def cmd_canary(args):
     for route in made.routes:
         print("  " + route)
     print("script: %s" % made.script_path)
-    print("written to %s: %s, server.conf, inject.conf, canary.json, robots-lines.txt" % (out, script_name))
+    print("written to %s: %s, canary-server.conf, canary-inject.conf, canary.json, robots-lines.txt"
+          % (out, script_name))
     print("Check that none of these routes is one your application serves.")
     print('Add the lines in robots-lines.txt to your robots.txt, under "User-agent: *". Search crawlers')
     print("try paths they find in scripts, and one that tried a canary route would be treated as an attacker.")
+
+
+def cmd_nginx_files(args):
+    served_from = args.served_from.rstrip("/")
+    written = nginx.write_files(args.dir, served_from)
+    print("written to %s: %s" % (args.dir, ", ".join(written)))
+    print("""Add these lines to nginx's configuration, then run: nginx -t && nginx -s reload
+
+    http {
+        include %(at)s/http.conf;
+
+        server {
+            include %(at)s/server.conf;
+            access_log /var/log/nginx/anti-artex.log anti_artex;
+
+            location / {
+                # in the location that serves your pages
+                include %(at)s/canary-inject*.conf;
+            }
+        }
+    }""" % {"at": served_from})
 
 
 def clock(seconds):
@@ -207,10 +230,16 @@ def main():
     make.add_argument("--access-log", required=True, help="the proxy's access log, to learn the site's real paths from")
     make.add_argument("--secret-file", required=True, help="this deployment's secret; created if it does not exist")
     make.add_argument("--out", required=True, help="folder to write the script and configuration to")
-    make.add_argument("--served-from", default="/etc/nginx/canary",
-                      help="where the proxy sees that folder (default /etc/nginx/canary)")
+    make.add_argument("--served-from", default=nginx.USUAL_FOLDER,
+                      help="where the proxy sees that folder (default %s)" % nginx.USUAL_FOLDER)
     make.add_argument("--count", type=int, default=6)
     make.set_defaults(func=cmd_canary)
+
+    files = sub.add_parser("nginx-files", help="write the files nginx includes, and print the lines that include them")
+    files.add_argument("--dir", required=True, help="folder to write them to, usually %s" % nginx.USUAL_FOLDER)
+    files.add_argument("--served-from", default=nginx.USUAL_FOLDER,
+                       help="where the proxy sees that folder (default %s)" % nginx.USUAL_FOLDER)
+    files.set_defaults(func=cmd_nginx_files)
 
     report = sub.add_parser("report", help="read logs and list the addresses that look like an agent-driven attack")
     report.add_argument("--access-log", required=True)

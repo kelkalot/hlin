@@ -21,16 +21,16 @@ Four things, none of them dependent on how fast the attacker's model is. All but
 
 ```bash
 # make canary routes from the paths in your nginx access log
-python3 -m anti_artex canary --access-log access.log --secret-file anti-artex.secret --out canary/
+python3 -m anti_artex canary --access-log access.log --secret-file anti-artex.secret --out /etc/nginx/anti-artex
 
 # list the addresses that look like an agent-driven attack
-python3 -m anti_artex report --access-log access.log --ssl-log ssl.log --canary canary/canary.json
+python3 -m anti_artex report --access-log access.log --ssl-log ssl.log --canary /etc/nginx/anti-artex/canary.json
 
 # or follow the logs and print each finding when it first appears
-python3 -m anti_artex watch --access-log access.log --ssl-log ssl.log --canary canary/canary.json
+python3 -m anti_artex watch --access-log access.log --ssl-log ssl.log --canary /etc/nginx/anti-artex/canary.json
 ```
 
-The access log has to be in the JSON format defined in [range/edge/nginx.conf](range/edge/nginx.conf), and `ssl.log` comes from the sensor. Python 3.9 or later, no other dependencies.
+The access log is one that nginx writes for anti-artex in a JSON format of its own, set up [below](#setting-nginx-up), and `ssl.log` comes from the sensor. Python 3.9 or later, no other dependencies.
 
 On everything the range has recorded so far the report flags the attacker's address and neither of the two shoppers. That is one attacker, one target and a few hundred requests, so it shows the signals work, not how often they are wrong.
 
@@ -69,9 +69,41 @@ python3 -m anti_artex undo 3 --profile profile.json
 
 The open actions and an audit log of everything done or skipped are kept beside the profile, in `actions.json` and `audit.log`.
 
-To set nginx up, copy [nginx/http.conf](nginx/http.conf) and [nginx/server.conf](nginx/server.conf) to `/etc/nginx/anti-artex/`, create an empty `actors.map` beside them, and include the first in your `http` block and the second in each `server` block to protect. This was tested on nginx 1.27.4.
+## Setting nginx up
 
-Three limits:
+Everything nginx reads from anti-artex is in one folder, `/etc/nginx/anti-artex/`. This writes [http.conf](anti_artex/conf/http.conf), [server.conf](anti_artex/conf/server.conf) and an empty `actors.map` there:
+
+```bash
+python3 -m anti_artex nginx-files --dir /etc/nginx/anti-artex
+```
+
+Then add four lines to your configuration:
+
+```nginx
+http {
+    include /etc/nginx/anti-artex/http.conf;
+
+    server {
+        include /etc/nginx/anti-artex/server.conf;
+        access_log /var/log/nginx/anti-artex.log anti_artex;
+
+        location / {
+            # in the location that serves your pages
+            include /etc/nginx/anti-artex/canary-inject*.conf;
+        }
+    }
+}
+```
+
+The two `.conf` files carry out the actions, answer the canary routes and define the log format.
+
+The `access_log` line writes the log anti-artex reads. nginx stops writing a log that is set in the `http` block for any server that sets one of its own, so if yours is set there, repeat it beside this one.
+
+The last line adds the canary script to your pages. It also makes nginx ask your application for uncompressed pages, because nginx cannot add to a compressed one, so turn `gzip` on in nginx if your application was the one compressing.
+
+This setup was tested on nginx 1.27.4.
+
+## Limits of the actions
 
 - An action applies to an address. An attacker who moves to another address is not slowed or blocked there until a finding is raised for it, and anyone who shares the address with the attacker gets the action too.
 - Expiry is the watcher's work. If the watcher stops, actions in force stay in force until it runs again or you run the `actions` command.

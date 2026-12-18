@@ -1,14 +1,38 @@
 """Carry out the gate's actions through nginx.
 
-anti-artex writes a map of addresses to actions, and nginx/http.conf and
-nginx/server.conf in this repository tell nginx what each action means. The
-map is replaced whole and nginx is asked to reload, which it does without
-dropping connections.
+anti-artex writes a map of addresses to actions, and conf/http.conf and
+conf/server.conf beside this file tell nginx what each action means. The map
+is replaced whole and nginx is asked to reload, which it does without dropping
+connections.
 """
 import ipaddress
 import os
 import subprocess
 import tempfile
+from pathlib import Path
+
+CONF = Path(__file__).parent / "conf"
+# Where the files in conf/ expect nginx to find them.
+USUAL_FOLDER = "/etc/nginx/anti-artex"
+
+
+def write_files(folder, served_from=USUAL_FOLDER):
+    """Put http.conf and server.conf in `folder`, with an empty actors.map if it has none.
+
+    `served_from` is the path nginx knows the folder by, which differs from
+    `folder` when nginx runs in a container. Returns the names written.
+    """
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    written = []
+    for name in ("http.conf", "server.conf"):
+        text = (CONF / name).read_text().replace(USUAL_FOLDER, served_from.rstrip("/"))
+        (folder / name).write_text(text)
+        written.append(name)
+    if not (folder / "actors.map").exists():
+        (folder / "actors.map").write_text("")
+        written.append("actors.map")
+    return written
 
 
 def actors_map(actions):
