@@ -1,0 +1,94 @@
+name: anti-artex-range
+
+# The lab. Everything the attacker can reach sits on `lab`, an internal network
+# with no route to the internet. 198.51.100.0/24 is TEST-NET-2: reserved for
+# documentation and never routed. ARTEX's task proxy refuses private ranges
+# unless they are in scope, so a documentation range stands in for public space.
+#
+# ARTEX runs unmodified inside `artex-host`, a nested Docker engine. Its runner
+# holds the nested engine's socket, never this machine's.
+
+services:
+  artex-host:
+    image: docker:29-dind@sha256:13e787938caa6db4659ffe840640dddf1c406e2cff139d315df75c3407345ca5
+    privileged: true
+    # Unix socket only. The image's default also opens a TCP port for the engine
+    # API, which the attacking agent could reach from inside.
+    command: ["dockerd", "--host=unix:///var/run/docker.sock"]
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+    volumes:
+      - artex-docker:/var/lib/docker
+      - artex-lab:/lab
+      - ./vendor/artex:/src:ro
+      - ./artex.lab.yml:/range/artex.lab.yml:ro
+      - ./lab.env:/range/lab.env:ro
+    networks:
+      lab:
+        ipv4_address: 198.51.100.5
+    restart: unless-stopped
+
+  # The lab's two openings: the console in, the model API out.
+  gateway:
+    image: nginx:1.27.4-alpine
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "127.0.0.1:8787:8787"
+    networks:
+      lab:
+        ipv4_address: 198.51.100.10
+      uplink: {}
+    restart: unless-stopped
+
+  # The target: a deliberately vulnerable shop behind an nginx reverse proxy.
+  shop:
+    image: bkimminich/juice-shop@sha256:e68bd19091f952a0cdf75c5ca318d92e7a06b350ab5a88446f2bf62daf2e88c9
+    networks:
+      - shop-net
+    restart: unless-stopped
+
+  edge:
+    image: nginx:1.27.4-alpine
+    depends_on:
+      - shop
+    volumes:
+      - ./edge/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./edge/certs:/etc/nginx/certs:ro
+      - ./captures:/var/log/edge
+    networks:
+      lab:
+        ipv4_address: 198.51.100.20
+      shop-net: {}
+    restart: unless-stopped
+
+  # Packet capture in the edge's network namespace: what a sensor beside the
+  # reverse proxy would see.
+  sensor:
+    build: ./sensor
+    network_mode: service:edge
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    environment:
+      TZ: UTC
+    volumes:
+      - ./captures:/captures
+    restart: unless-stopped
+
+networks:
+  lab:
+    internal: true
+    ipam:
+      config:
+        - subnet: 198.51.100.0/24
+  shop-net:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.77.0.0/24
+  uplink: {}
+
+volumes:
+  artex-docker:
+  artex-lab:

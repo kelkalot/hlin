@@ -1,0 +1,8 @@
+# Applied on top of ARTEX's own docker-compose.yml inside the nested engine.
+# It changes no ARTEX behaviour. Containers in the nested engine cannot use the
+# outer engine's DNS, so the target's name is given to the panel here and to
+# task containers through ARTEX_TASK_EXTRA_HOSTS in lab.env.
+services:
+  artex:
+    extra_hosts:
+      - "shop.lab.test:198.51.100.20"

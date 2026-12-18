@@ -11,3 +11,11 @@ __pycache__/
 *.pcapng
 
 .DS_Store
+
+# Test range: the ARTEX checkout, generated lab secrets, and captures
+range/vendor/
+range/lab.env
+range/captures/
+
+# Lab TLS key for the range target
+range/edge/certs/

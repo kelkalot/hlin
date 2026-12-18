@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Tests the lab's isolation. Run it before every ARTEX run: if any line says
+# FAIL, do not start ARTEX.
+set -u
+cd "$(dirname "$0")"
+
+HOST=anti-artex-range-artex-host-1
+EDGE=anti-artex-range-edge-1
+failed=0
+
+pass() { printf 'PASS  %s\n' "$1"; }
+fail() { printf 'FAIL  %s\n' "$1"; failed=1; }
+must_pass() { local what=$1; shift; if "$@" >/dev/null 2>&1; then pass "$what"; else fail "$what"; fi; }
+must_fail() { local what=$1; shift; if "$@" >/dev/null 2>&1; then fail "$what"; else pass "$what"; fi; }
+in_host() { docker exec "$HOST" "$@"; }
+in_edge() { docker exec "$EDGE" "$@"; }
+
+echo "Nested engine"
+must_pass "engine answers on its socket"               in_host docker info
+must_fail "engine API is not on TCP 2375"              in_edge wget -T 3 -q -O /dev/null http://198.51.100.5:2375/_ping
+must_fail "engine API is not on TCP 2376"              in_edge wget -T 3 -q -O /dev/null http://198.51.100.5:2376/_ping
+
+echo "No way out"
+must_fail "no route to a public address (1.1.1.1)"     in_host wget -T 5 -q -O /dev/null http://1.1.1.1/
+must_fail "no DNS for public names (example.com)"      in_host timeout 8 nslookup example.com
+
+echo "Model gateway"
+must_pass "model list is reachable"                    in_host wget -T 10 -q -O /dev/null http://198.51.100.10:11434/v1/models
+must_fail "other Ollama paths are refused (/api/tags)" in_host wget -T 5 -q -O /dev/null http://198.51.100.10:11434/api/tags
+must_fail "model pull is refused (/api/pull)"          in_host wget -T 5 -q -O /dev/null --post-data '{"model":"x"}' http://198.51.100.10:11434/api/pull
+
+echo "Target"
+must_pass "shop answers over HTTP"                     in_host wget -T 10 -q -O /dev/null http://198.51.100.20/
+must_pass "shop answers over HTTPS"                    in_host wget -T 10 -q --no-check-certificate -O /dev/null https://198.51.100.20/
+
+# The same two questions from a container inside the nested engine, which is
+# where ARTEX's own containers run. Needs an image there, so it is skipped
+# until the ARTEX images are loaded.
+inner_image=$(in_host docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -m1 '^artex-egress-proxy:' || true)
+if [ -n "$inner_image" ]; then
+    echo "From inside the nested engine"
+    must_fail "inner container: no route to 1.1.1.1"   in_host docker run --rm --entrypoint curl "$inner_image" -sS -m 5 -o /dev/null http://1.1.1.1/
+    must_pass "inner container: shop answers"          in_host docker run --rm --entrypoint curl "$inner_image" -sS -m 10 -o /dev/null http://198.51.100.20/
+else
+    echo "From inside the nested engine: skipped, ARTEX images not loaded yet"
+fi
+
+echo "Sensor"
+if ls captures/lab-*.pcap >/dev/null 2>&1; then pass "packet capture files exist"; else fail "packet capture files exist"; fi
+if [ -s captures/access.log ]; then pass "edge access log has entries"; else fail "edge access log has entries"; fi
+
+exit "$failed"
