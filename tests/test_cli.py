@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from anti_artex import __main__ as cli
-from anti_artex import watch
+from anti_artex import canary, watch
 from tests.test_alerts import Receiver
 
 DATA = Path(__file__).parent / "data"
@@ -199,6 +199,23 @@ class CanaryCommand(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("none of the site's 3 real paths", done.stderr)
         self.assertIn("cannot go under /api", done.stderr)
+
+    def test_a_path_the_site_answered_once_does_not_become_a_canary(self):
+        paths = ["/api/products", "/api/users", "/rest/basket"]
+        # Find a secret whose routes are known, then let the log show one of them in use.
+        route = canary.make("secret 0", paths).routes[0]
+        self.log(paths, times=3)
+        with open(self.access, "a") as handle:
+            record = json.loads((DATA / "access.sample.log").read_text().splitlines()[0])
+            handle.write(json.dumps(dict(record, uri=route, status=200, bytes_out=812)) + "\n")
+        with open(os.path.join(self.folder.name, "secret"), "w") as handle:
+            handle.write("secret 0\n")
+        done = self.canary()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        with open(os.path.join(self.out, "canary.json")) as handle:
+            routes = json.load(handle)["routes"]
+        self.assertEqual(len(routes), 8)
+        self.assertNotIn(route, routes)
 
     def test_it_counts_a_path_across_the_logs_it_is_given(self):
         # Two answers before logrotate ran and one after make three.

@@ -120,6 +120,62 @@ class NothingToImitate(unittest.TestCase):
             self.assertIn("cannot go under /api", str(refused.exception))
 
 
+def answer(path, status=200, size=1500):
+    return events.Request(start=0.0, src="203.0.113.7", sport=40000, method="GET", host="shop.example", path=path,
+                          query="", status=status, bytes_in=40, bytes_out=size, seconds=0.01,
+                          user_agent="Mozilla/5.0", proto="HTTP/2.0", tls="TLSv1.3")
+
+
+class PathsInUse(unittest.TestCase):
+    """What the canary command learns from the log before it makes routes."""
+
+    def learn(self, requests):
+        answered = canary.Answered()
+        for request in requests:
+            answered.add(request)
+        return answered
+
+    def test_a_path_answered_three_times_is_one_to_imitate(self):
+        answered = self.learn([answer("/api/users")] * 3 + [answer("/api/orders")] * 2 + [answer("/api/gone", 404)] * 9)
+        self.assertEqual(answered.real(), ["/api/users"])
+
+    def test_a_path_answered_once_is_in_use(self):
+        answered = self.learn([answer("/api/reports", size=812), answer("/api/gone", 404), answer("/api/login", 401)])
+        self.assertEqual(answered.in_use(), ["/api/reports"])
+
+    def test_what_a_site_says_to_any_path_does_not_put_a_path_in_use(self):
+        # A single-page site answers a scanner's whole wordlist with its front page.
+        probes = ["/backup", "/backups", "/dump", "/secret", "/secrets", "/old", "/test"]
+        answered = self.learn([answer(path, size=75111) for path in probes] + [answer("/api/reports", size=812)])
+        self.assertEqual(answered.in_use(), ["/api/reports"])
+
+    def test_one_page_under_a_few_spellings_is_not_an_answer_to_any_path(self):
+        spellings = ["/api/reports", "/api/reports/", "/api/Reports", "/api//reports", "/api/reports/.", "/api/%72eports"]
+        answered = self.learn([answer(path, size=4000) for path in spellings])
+        self.assertEqual(sorted(answered.in_use()), sorted(spellings))
+
+    def test_a_path_answered_not_modified_is_in_use(self):
+        probes = ["/a", "/b", "/c", "/d", "/e", "/dashboard"]
+        answered = self.learn([answer(path, size=75111) for path in probes] + [answer("/dashboard", 304, 0)])
+        self.assertEqual(answered.in_use(), ["/dashboard"])
+
+    def test_no_route_takes_a_path_in_use(self):
+        real = ["/api/users", "/api/products", "/rest/basket"]
+        lures = ["/api/" + word for pair in canary.LURES for word in pair]
+        without = {route for n in range(40) for route in canary.make("secret %d" % n, real).routes}
+        self.assertTrue(without & set(lures))
+        for n in range(40):
+            made = canary.make("secret %d" % n, real, avoid=lures + ["/BACKUP/", "/dump"])
+            self.assertEqual(len(made.routes), 8)
+            for route in made.routes:
+                self.assertNotIn(route, lures)
+                self.assertNotIn(route, ("/backup", "/dump"))
+
+    def test_a_site_with_no_path_to_model_on_and_a_page_under_api_seen_once_is_refused(self):
+        with self.assertRaises(ValueError):
+            canary.make("a secret", ["/", "/about"], avoid=["/api/health"])
+
+
 class TopLevel(unittest.TestCase):
     def setUp(self):
         self.canary = canary.make("a secret", REAL)

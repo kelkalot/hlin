@@ -13,9 +13,12 @@ from a secret, so two sites running anti-artex do not share a list that an
 attacker could learn from this repository.
 
 A canary route must not be a real one: the proxy answers it instead of the
-application. `make` leaves out every path it was shown, and whoever deploys
-the result should still read the list.
+application, and whoever asks for it is taken for an attacker. `make` leaves
+out every path the access log shows in use, and whoever deploys the result
+should still read the list, because a log does not show a path nobody asked
+for while it was written.
 """
+import collections
 import hashlib
 import hmac
 import json
@@ -43,6 +46,43 @@ TOP_LEVEL_LURES = ("backup", "backups", "dump", "secret", "secrets")
 # (API_HINT in its harvest_static.py), as an API endpoint to try.
 SPARE_PREFIX = "/api"
 ANSWER = '{"error":"unauthorized"}'
+
+REAL_AFTER = 3      # a path answered this often is one to imitate
+ANY_PATH = 5        # one status and size given for this many paths is what the site says to any path
+ANSWERS_KEPT = 4
+
+
+class Answered:
+    """What an access log says the site serves, learnt one request at a time."""
+
+    def __init__(self):
+        self.times = collections.Counter()
+        self._answers = collections.defaultdict(set)
+        self._paths = collections.defaultdict(set)
+
+    def add(self, request):
+        if not 200 <= request.status < 400:
+            return
+        self.times[request.path] += 1
+        answer = (request.status, request.bytes_out)
+        if len(self._answers[request.path]) < ANSWERS_KEPT:
+            self._answers[request.path].add(answer)
+        if len(self._paths[answer]) < ANY_PATH:
+            self._paths[answer].add(plain(request.path))
+
+    def real(self):
+        """The paths to imitate. One answer is not enough: a single-page site
+        answers an attacker's probe of any path with its front page."""
+        return [path for path, times in self.times.items() if times >= REAL_AFTER]
+
+    def in_use(self):
+        """The paths no canary may take: every path answered even once with
+        something of its own. The site's answer to any path does not count,
+        or a scanner's wordlist would use up the names. A 304 does count: it
+        goes to a client that was served the path before."""
+        any_path = {answer for answer, paths in self._paths.items() if len(paths) >= ANY_PATH}
+        return [path for path, answers in self._answers.items()
+                if any(status == 304 or (status, size) not in any_path for status, size in answers)]
 
 
 @dataclass(frozen=True)
@@ -107,13 +147,13 @@ def models(real_paths):
             and all(_is_word(s) for s in path.strip("/").split("/"))]
 
 
-def make(secret, real_paths, count=6, top_level=2, script_dir="/assets"):
+def make(secret, real_paths, count=6, top_level=2, script_dir="/assets", avoid=()):
     """Canary routes and the script that carries them.
 
     `real_paths` are paths the site serves, without query strings, taken from
     its access log. Only those made of two or more plain words are imitated.
     If there are none, the routes go under /api, as long as the site has
-    answered nothing there.
+    answered nothing there. `avoid` are more paths that no route may take.
     `top_level` more routes go at the site's root. They are answered like the
     rest and left out of the script, which a route like /backup would not suit.
     The same secret and paths give the same result.
@@ -121,7 +161,7 @@ def make(secret, real_paths, count=6, top_level=2, script_dir="/assets"):
     digest = hmac.new(secret.encode(), b"anti-artex canary routes", hashlib.sha256).digest()
     rng = random.Random(digest)
     real = sorted({path for path in real_paths if path.startswith("/")})
-    taken = {plain(path) for path in real}
+    taken = {plain(path) for path in real} | {plain(path) for path in avoid}
     like = models(real)
 
     routes = []

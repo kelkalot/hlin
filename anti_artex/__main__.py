@@ -1,6 +1,5 @@
 """Command line for anti-artex. Run `anti-artex -h`, or `python3 -m anti_artex -h` from a checkout."""
 import argparse
-import collections
 import ipaddress
 import json
 import os
@@ -29,22 +28,19 @@ def load_secret(path):
 
 
 def cmd_canary(args):
-    # A path counts as real once the site has answered it three times. An
-    # attacker's one-off probes that happened to get a 200 do not qualify.
-    seen = collections.Counter()
+    answered = canary.Answered()
     skipped = events.Skipped()
     for path in args.access_log:
         with events.open_log(path) as log:
             for request in events.read(log, events.parse_request, skipped):
-                if 200 <= request.status < 400:
-                    seen[request.path] += 1
-    real = [path for path, times in seen.items() if times >= 3]
+                answered.add(request)
+    real = answered.real()
     if not real:
         sys.exit("anti-artex: canary routes are modelled on paths the site has answered three times or more, "
                  "and %s has none yet (%d answered requests). Run this again when it has more traffic."
-                 % (" and ".join(args.access_log), sum(seen.values())))
+                 % (" and ".join(args.access_log), sum(answered.times.values())))
 
-    made = canary.make(load_secret(Path(args.secret_file)), real, count=args.count)
+    made = canary.make(load_secret(Path(args.secret_file)), real, count=args.count, avoid=answered.in_use())
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     for stale in out.glob("routes.*.js"):
