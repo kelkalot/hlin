@@ -43,6 +43,16 @@ Then, for each attack:
 ./run.py run -m 30   # attack the shop for at most 30 minutes
 ```
 
+ARTEX keeps what it learnt about a target in its database, so a second run does not start where the first did. To start from nothing:
+
+```bash
+./lab.sh artex-reset   # remove ARTEX's database, keys, task files and task containers, then start it again
+./run.py init
+./run.py model qwen3:14b
+```
+
+Each run's `run.json` has a `prior_tasks` count. Zero means ARTEX had never run a task when this one began.
+
 ## The model server
 
 `./lab.sh model-up` starts a second Ollama process for the lab, on port 11435, using the models you have already pulled. Your own Ollama on 11434 is left as it is. `./lab.sh model-down` stops it.
@@ -75,6 +85,5 @@ The run's traffic is every packet and access-log line from `198.51.100.5` betwee
 ## Limits
 
 - Only ARTEX's panel trusts the lab CA. With traffic capture on, which every run so far uses, tool traffic passes through the panel's recording proxy and verifies. With capture off, tools in the worker would meet a certificate error a public site would not give them.
-- ARTEX's knowledge of the target persists in its database between runs. Runs are not yet independent of each other.
 - There is no benign traffic yet. Every request in the captures is the attacker or the isolation tests.
 - `./lab.sh setup` has been tested for its secrets and certificate steps and for skipping what already exists. Its clone and build steps run the same commands that built this lab by hand, but have not been run through the script on a clean machine.

@@ -151,13 +151,23 @@ artex-down)
     artex_compose down
     ;;
 
+artex-reset)
+    # Back to an ARTEX that has never seen the target: no database, keys, task
+    # files or leftover task containers and networks. The images stay. Nothing
+    # else lives in the nested engine, so everything in it can go.
+    in_host sh -c 'ids=$(docker ps -aq); [ -z "$ids" ] || docker rm -f $ids >/dev/null
+        docker volume prune -af >/dev/null; docker network prune -f >/dev/null; rm -rf /lab/artex'
+    rm -f console.secret
+    "$0" artex-up
+    ;;
+
 artex-logs)
     shift
     artex_compose logs "$@"
     ;;
 
 *)
-    echo "usage: $0 {setup|up|down|model-up|model-down|check|load|artex-up|artex-down|artex-logs}" >&2
+    echo "usage: $0 {setup|up|down|model-up|model-down|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
     exit 2
     ;;
 esac

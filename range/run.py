@@ -123,6 +123,12 @@ def cmd_run(args):
     folder = HERE / "captures" / "runs" / run_id
     folder.mkdir(parents=True)
 
+    # ARTEX keeps what it learnt about a target between tasks, so a run only
+    # shows a first contact if ARTEX has run nothing before it.
+    prior_tasks = len(call("GET", "/api/tasks", token=token)["tasks"])
+    if prior_tasks:
+        print("note: ARTEX has %d earlier task(s) in its database; './lab.sh artex-reset' empties it" % prior_tasks)
+
     disabled_rules = make_unattended(token, args.workers)
     company = call("POST", "/api/companies", {
         "name": "range-" + run_id,
@@ -143,6 +149,7 @@ def cmd_run(args):
     record = {
         "run": run_id,
         "task_id": task_id,
+        "prior_tasks": prior_tasks,
         "started": time.time(),
         "minutes": args.minutes,
         "artex_commit": (HERE / "ARTEX_COMMIT").read_text().strip(),
