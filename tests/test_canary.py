@@ -78,6 +78,15 @@ class Nginx(unittest.TestCase):
         for route in made.routes:
             self.assertIn(re.escape(route.rstrip("/")), text)
 
+    def test_robots_lines_cover_each_route_and_nothing_beside_it(self):
+        made = canary.make("a secret", REAL)
+        lines = canary.robots_lines(made).splitlines()
+        self.assertEqual(len(lines), 2 * len(made.routes))
+        for route in made.routes:
+            plain = route.rstrip("/")
+            self.assertIn("Disallow: %s$" % plain, lines)
+            self.assertIn("Disallow: %s/" % plain, lines)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -45,13 +45,16 @@ def cmd_canary(args):
     (out / "server.conf").write_text(canary.nginx_server(made, "%s/%s" % (args.served_from.rstrip("/"), script_name)))
     (out / "inject.conf").write_text(canary.nginx_inject(made))
     (out / "canary.json").write_text(made.to_json())
+    (out / "robots-lines.txt").write_text(canary.robots_lines(made))
 
     print("canary routes, from %d real paths in %s:" % (len(real), args.access_log))
     for route in made.routes:
         print("  " + route)
     print("script: %s" % made.script_path)
-    print("written to %s: %s, server.conf, inject.conf, canary.json" % (out, script_name))
+    print("written to %s: %s, server.conf, inject.conf, canary.json, robots-lines.txt" % (out, script_name))
     print("Check that none of these routes is one your application serves.")
+    print('Add the lines in robots-lines.txt to your robots.txt, under "User-agent: *". Search crawlers')
+    print("try paths they find in scripts, and one that tried a canary route would be treated as an attacker.")
 
 
 def clock(seconds):
