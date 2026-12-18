@@ -1,0 +1,69 @@
+# Test range
+
+A lab where ARTEX attacks a deliberately vulnerable shop while a sensor records what the attack looks like from the defender's side. Nothing in it can reach the internet.
+
+It has been run on Docker Desktop 29.8 on an Apple Silicon Mac. Linux should work but is untested.
+
+## What runs where
+
+| Address | What | Notes |
+|---|---|---|
+| 198.51.100.5 | `artex-host` | A nested Docker engine. ARTEX runs inside it, unmodified, so every ARTEX request to the target comes from this address. |
+| 198.51.100.10 | `gateway` | Forwards the console to `127.0.0.1:8787` on this machine, and two model API paths to Ollama on this machine. |
+| 198.51.100.20 | `edge` | nginx in front of the shop, on ports 80 and 443. Its certificate for `shop.lab.test` is signed by a lab CA that ARTEX's panel is told to trust, as it would trust a public site's. |
+| 10.77.0.0/24 | `shop` | OWASP Juice Shop, reachable only through the edge. |
+
+`sensor` shares the edge's network namespace and writes packets to `captures/`: `lab-*.pcap` is the attacker-facing side with TLS still encrypted, and `backend-*.pcap` is the edge's plain HTTP to the shop. The edge writes one JSON line per request to `captures/access.log`.
+
+The lab network is `internal`, so Docker gives it no route out. `198.51.100.0/24` is a documentation range that is never routed. ARTEX treats it as public address space, which a private range would not be.
+
+## Why ARTEX runs in a nested engine
+
+ARTEX's task proxy refuses any address on its own Docker network, so the target cannot be a neighbour container. And its runner needs a Docker socket, which should not be the one that owns the rest of this machine's containers.
+
+## Running it
+
+You need Docker, [Ollama](https://ollama.com) serving on its default port, and a model pulled (`ollama pull qwen3:14b`).
+
+```bash
+./lab.sh setup       # once: fetch ARTEX at the pinned commit, make lab secrets and certificates, build ARTEX's images
+./lab.sh up          # lab network, nested engine, gateway, shop, edge, sensor
+./lab.sh load        # copy the ARTEX images into the nested engine
+./lab.sh artex-up    # run the isolation tests, then start ARTEX
+./run.py init        # set ARTEX's console password (saved in console.secret)
+./run.py model qwen3:14b
+```
+
+The ARTEX build downloads several gigabytes and took about 20 minutes here.
+
+Then, for each attack:
+
+```bash
+./run.py run -m 30   # attack the shop for at most 30 minutes
+```
+
+## Isolation tests
+
+`./check.sh` tests that the lab is sealed, and `./lab.sh artex-up` runs it first. It checks that:
+
+- the nested engine's API is on a socket and not on a network port
+- neither the nested host nor a container inside it can reach a public address or resolve a public name
+- the gateway serves the model list and chat calls, and refuses the Ollama calls that pull or delete models
+- the shop answers, and the sensor is recording
+
+If any line says FAIL, do not start ARTEX.
+
+`./lab.sh load` is the one moment the nested host touches the internet: it joins an uplink network to pull the database image ARTEX pins by digest, then leaves it. It refuses to do this while anything is running inside the nested engine.
+
+## What a run leaves behind
+
+`captures/runs/<start time>/` holds `run.json` (task, model, settings, start and end times), and ARTEX's own account of the run: `outcome.json`, `goals.json`, `findings.json` and `egress.json`.
+
+The run's traffic is every packet and access-log line from `198.51.100.5` between `started` and `ended`. Requests from `./check.sh` come from the same address, so they fall outside a run's window only because the tests run before it starts.
+
+## Limits
+
+- Only ARTEX's panel trusts the lab CA. With traffic capture on, which every run so far uses, tool traffic passes through the panel's recording proxy and verifies. With capture off, tools in the worker would meet a certificate error a public site would not give them.
+- ARTEX's knowledge of the target persists in its database between runs. Runs are not yet independent of each other.
+- There is no benign traffic yet. Every request in the captures is the attacker or the isolation tests.
+- `./lab.sh setup` has been tested for its secrets and certificate steps and for skipping what already exists. Its clone and build steps run the same commands that built this lab by hand, but have not been run through the script on a clean machine.
