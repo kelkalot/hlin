@@ -135,6 +135,35 @@ class Bounds(GateCase):
         self.assertIsNone(g.consider(ATTACKER, finding("canary")))
 
 
+class TurningActionsOn(GateCase):
+    """A shadow period, and then the same state file with actions on."""
+
+    def test_what_shadow_mode_recorded_does_not_stand_in_for_an_action(self):
+        recorded = self.gate(actions="shadow").consider(ATTACKER, finding("canary"))
+        self.assertEqual(recorded["state"], "shadow")
+        # The watcher starts again with actions on, and the address comes back.
+        action = self.gate().consider(ATTACKER, finding("canary"))
+        self.assertEqual((action["kind"], action["state"]), ("block", "active"))
+        self.assertEqual(self.enforced[-1], [(ATTACKER, "block")])
+        self.assertEqual([a["state"] for a in self.gate().actions()], ["replaced", "active"])
+
+    def test_what_shadow_mode_recorded_does_not_use_up_the_cap(self):
+        shadow = self.gate(actions="shadow", cap_per_hour=2)
+        shadow.consider("203.0.113.1", finding("canary"))
+        shadow.consider("203.0.113.2", finding("canary"))
+        self.assertIsNone(shadow.consider("203.0.113.3", finding("canary")))
+        self.assertIsNotNone(self.gate(cap_per_hour=2).consider(ATTACKER, finding("canary")))
+
+    def test_shadow_mode_takes_nothing_away_from_an_action_in_force(self):
+        self.gate().consider(ATTACKER, finding("artex-user-agent"))
+        shadow = self.gate(actions="shadow")
+        recorded = shadow.consider(ATTACKER, finding("canary"))
+        self.assertEqual((recorded["kind"], recorded["state"]), ("block", "shadow"))
+        self.assertEqual(self.enforced[-1], [(ATTACKER, "slow")])
+        self.assertEqual(sorted((a["kind"], a["state"]) for a in shadow.actions()),
+                         [("block", "shadow"), ("slow", "active")])
+
+
 class Housekeeping(GateCase):
     def test_an_ended_action_leaves_the_state_file_after_a_day_and_its_id_is_not_reused(self):
         g = self.gate()

@@ -151,18 +151,24 @@ class Gate:
             self._audit("skipped", src=src, signal=finding.signal, why="address is on the protected list")
             return None
 
+        shadow = self.profile["actions"] == "shadow"
         with self._state() as state:
             actions = state["actions"]
             current = [a for a in actions if a["src"] == src and a["state"] in OPEN]
-            if any(STRENGTH[a["kind"]] >= STRENGTH[kind] for a in current):
+            # What shadow mode recorded was never done. Once actions are on it
+            # neither stands in for a real action nor counts towards the cap.
+            if any(STRENGTH[a["kind"]] >= STRENGTH[kind] and (shadow or a["state"] == IN_FORCE) for a in current):
                 return None
-            recent = sum(1 for a in actions if a["kind"] == kind and now - a["created"] < 3600)
+            recent = sum(1 for a in actions
+                         if a["kind"] == kind and a.get("shadow", False) == shadow and now - a["created"] < 3600)
             if recent >= self.profile["cap_per_hour"]:
                 self._audit("skipped", src=src, signal=finding.signal,
                             why="%d %ss in the last hour, the cap is %d" % (recent, kind, self.profile["cap_per_hour"]))
                 return None
 
             for old in current:
+                if shadow and old["state"] == IN_FORCE:
+                    continue    # shadow mode takes nothing away from an action in force
                 old["state"] = "replaced"
                 old["ended"] = now
             action = {
@@ -171,10 +177,12 @@ class Gate:
                 "kind": kind,
                 "signal": finding.signal,
                 "why": finding.summary,
-                "state": "shadow" if self.profile["actions"] == "shadow" else IN_FORCE,
+                "state": "shadow" if shadow else IN_FORCE,
                 "created": now,
                 "expires": now + self.profile["%s_seconds" % kind],
             }
+            if shadow:
+                action["shadow"] = True     # kept when the state moves on to expired or replaced
             actions.append(action)
             state["next_id"] += 1
         self._audit("action", **action)
