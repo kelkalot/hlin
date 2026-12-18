@@ -1,6 +1,7 @@
 """The watch, actions and undo commands working together on one profile."""
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,7 @@ from pathlib import Path
 
 from anti_artex import __main__ as cli
 from anti_artex import watch
+from tests.test_alerts import Receiver
 
 DATA = Path(__file__).parent / "data"
 REPO = Path(__file__).parent.parent
@@ -77,6 +79,24 @@ class Commands(unittest.TestCase):
         self.assertIn("action 1: slow %s until" % ATTACKER, lines[0])
         self.assertIn("api-recon", lines[1])
         self.assertIn("spa-api-recon", lines[2])
+
+    def test_a_watcher_told_to_stop_sends_the_alerts_it_was_holding(self):
+        receiver = Receiver()
+        self.addCleanup(receiver.close)
+        self.write_profile(alerts={"webhook": receiver.url})
+        watcher = subprocess.Popen(
+            [sys.executable, "-m", "anti_artex", "watch", "--access-log", self.access, "--from-start",
+             "--profile", self.profile], cwd=str(REPO), stdout=subprocess.PIPE, text=True)
+        self.addCleanup(watcher.stdout.close)
+        self.addCleanup(watcher.kill)
+        for line in watcher.stdout:
+            if "action 1" in line:
+                break
+        self.assertEqual(receiver.got, [])      # alerts go out every few seconds, and none has yet
+        watcher.send_signal(signal.SIGTERM)     # what systemd sends to stop a service
+        self.assertEqual(watcher.wait(timeout=10), 0)
+        self.assertEqual(len(receiver.got), 1)
+        self.assertIn("would slow %s" % ATTACKER, receiver.got[0][1]["text"])
 
     def test_a_profile_with_a_plain_http_webhook_is_refused(self):
         self.write_profile(alerts={"webhook": "http://hooks.example/secret"})

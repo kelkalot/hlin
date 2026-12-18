@@ -3,6 +3,7 @@ import argparse
 import collections
 import os
 import secrets
+import signal
 import sys
 from pathlib import Path
 
@@ -185,6 +186,12 @@ def cmd_watch(args):
         notes = alerts.Alerts(the_gate.profile["alerts"]["webhook"])
         notes.start()
         say("alerts go to the profile's webhook")
+
+    # A service manager stops a service with SIGTERM. Taken as Ctrl-C is, it
+    # lets the alerts still waiting go out.
+    def stop(signum, frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, stop)
 
     problem = None
     alert_problem = None
