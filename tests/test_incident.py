@@ -109,6 +109,11 @@ class Command(unittest.TestCase):
         self.assertIn("%s: 1 request," % ATTACKER, done.stdout)
         self.assertNotIn("application-configuration", done.stdout)
 
+    def test_until_leaves_out_what_came_after(self):
+        done = self.incident(ATTACKER, "--until", "2026-12-18 22:00:00")
+        self.assertIn("%s: 1 request," % ATTACKER, done.stdout)
+        self.assertNotIn("/api/Users/", done.stdout)
+
     def test_an_address_with_no_requests_says_so(self):
         self.assertIn("203.0.113.1: no requests in the log", self.incident("203.0.113.1").stdout)
 

@@ -128,11 +128,13 @@ def cmd_report(args):
 
 def cmd_incident(args):
     src = str(ipaddress.ip_address(args.address))
-    since = 0.0
-    if args.since:
-        text = args.since.replace("T", " ")
+    def moment(text):
+        text = text.replace("T", " ")
         form = "%Y-%m-%d %H:%M:%S" if text.count(":") == 2 else "%Y-%m-%d %H:%M"
-        since = datetime.strptime(text, form).replace(tzinfo=timezone.utc).timestamp()
+        return datetime.strptime(text, form).replace(tzinfo=timezone.utc).timestamp()
+
+    since = moment(args.since) if args.since else 0.0
+    until = moment(args.until) if args.until else float("inf")
     planted = canary.load(Path(args.canary).read_text()) if args.canary else None
     requests = []
 
@@ -140,7 +142,7 @@ def cmd_incident(args):
         for path in args.access_log:
             with incident.open_log(path) as log:
                 for request in events.read(log, events.parse_request):
-                    if request.src == src and request.start >= since:
+                    if request.src == src and since <= request.start <= until:
                         requests.append(request)
                     yield request
 
@@ -164,7 +166,7 @@ def cmd_incident(args):
                     entry = json.loads(line)
                 except ValueError:
                     continue
-                if entry.get("src") == src and entry.get("ts", 0) >= since:
+                if entry.get("src") == src and since <= entry.get("ts", 0) <= until:
                     audit.append(entry)
 
     for line in incident.describe(src, requests, findings, audit, any_path):
@@ -348,6 +350,7 @@ def main():
     one.add_argument("--profile", help="the profile, to show what anti-artex did about the address")
     one.add_argument("--since", metavar="'YYYY-MM-DD HH:MM'",
                      help="leave out what came before this time, in UTC; seconds may be given")
+    one.add_argument("--until", metavar="'YYYY-MM-DD HH:MM'", help="leave out what came after this time")
     one.set_defaults(func=cmd_incident)
 
     live = sub.add_parser("watch", help="follow the logs and print each finding when it first appears")

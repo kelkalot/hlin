@@ -277,7 +277,7 @@ In order
   ...
 ```
 
-A scanner's burst is one line under "In order". "What it was sent" leaves out the answers the site gives to any path, which on a single-page site is its front page with status 200, so the list starts with the answers that carried something. Logs that logrotate has compressed are read too, and `--since '2026-12-18 22:00'` leaves out what came before that time.
+A scanner's burst is one line under "In order". "What it was sent" leaves out the answers the site gives to any path, which on a single-page site is its front page with status 200, so the list starts with the answers that carried something. Logs that logrotate has compressed are read too, and `--since '2026-12-18 22:00'` and `--until` keep it to one stretch of time, in UTC.
 
 ## Tests
 
