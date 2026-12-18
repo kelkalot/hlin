@@ -36,6 +36,24 @@ class AccessLog(unittest.TestCase):
         lines = ['{"ts":1.0,"src":"198.51.100.5"', "not json", '{"ts":"x"}', "", "[]"]
         self.assertEqual(list(events.read(lines, events.parse_request, skipped)), [])
         self.assertEqual(skipped.count, 4)
+        self.assertEqual(skipped.latest, "[]")
+
+    # Two lines written by nginx 1.27.4 with the format in conf/http.conf, behind
+    # "set_real_ip_from 127.0.0.1; real_ip_header X-Forwarded-For;".
+    FORWARDED = ('{"ts":1797634350.796,"src":"203.0.113.9","sport":"","method":"GET","proto":"HTTP/1.1",'
+                 '"host":"127.0.0.1","uri":"/api/a","status":"200","bytes_in":143,"bytes_out":3,"rt":0.000,'
+                 '"ua":"Mozilla/5.0 (spa-api-recon)","tls":"","cipher":"","conn":1,"conn_reqs":1}')
+    DIRECT = ('{"ts":1797634350.797,"src":"127.0.0.1","sport":"42814","method":"GET","proto":"HTTP/1.1",'
+              '"host":"127.0.0.1","uri":"/c","status":"200","bytes_in":86,"bytes_out":3,"rt":0.000,'
+              '"ua":"Wget","tls":"","cipher":"","conn":3,"conn_reqs":1}')
+
+    def test_a_visitor_behind_a_load_balancer_has_an_address_and_no_port(self):
+        request = events.parse_request(self.FORWARDED)
+        self.assertEqual((request.src, request.sport, request.status), ("203.0.113.9", None, 200))
+
+    def test_a_visitor_who_connects_directly_has_both(self):
+        request = events.parse_request(self.DIRECT)
+        self.assertEqual((request.src, request.sport, request.status), ("127.0.0.1", 42814, 200))
 
 
 class SslLog(unittest.TestCase):

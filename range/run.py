@@ -276,7 +276,10 @@ def cmd_summary(args):
     for line in lines_of(HERE / "captures" / "access.log"):
         try:
             entry = json.loads(line)
-        except ValueError:
+            # The edge writes these two in quotes since 2026-12-18. Lines from before have numbers.
+            entry["status"] = int(entry["status"])
+            entry["sport"] = int(entry["sport"]) if entry["sport"] != "" else None
+        except (ValueError, KeyError):
             continue
         if inside(entry["ts"]):
             by_src.setdefault(entry["src"], []).append(entry)

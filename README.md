@@ -28,7 +28,7 @@ anti-artex needs Python 3.9 or later and uses only the standard library. pip fet
 
 On the host that runs nginx, as root. [tests/install/check.sh](tests/install/check.sh) goes through these steps on fresh hosts.
 
-1. Write the files nginx reads, add four lines to its configuration as shown [below](#setting-nginx-up), and reload it:
+1. Write the files nginx reads, add four lines to its configuration as shown [below](#setting-nginx-up), and reload it. If nginx is behind a load balancer or a CDN, that section has two more lines you need.
 
    ```bash
    anti-artex nginx-files --dir /etc/nginx/anti-artex
@@ -164,6 +164,17 @@ http {
 The two `.conf` files carry out the actions, answer the canary routes and define the log format. On Debian and Ubuntu the first line can go in a file of its own, `/etc/nginx/conf.d/anti-artex.conf`.
 
 The `access_log` line writes the log anti-artex reads. nginx stops writing a log that is set in the `http` block for any server that sets one of its own, so if yours is set there, repeat it beside this one.
+
+If nginx is behind a load balancer or a CDN, it has to take the visitor's address from the header the load balancer sets, with its `realip` module:
+
+```nginx
+http {
+    set_real_ip_from 10.0.0.0/8;       # your load balancer's addresses
+    real_ip_header X-Forwarded-For;
+}
+```
+
+Without this every request seems to come from the load balancer, and one action would slow or block all your visitors at once. Put the load balancer's addresses on the profile's protected list too, so that a mistake here cannot do that. The handshake check does not work behind a load balancer that ends TLS itself, because the sensor then sees the load balancer's handshake and not the visitor's.
 
 The last line adds the canary script to your pages. It also makes nginx ask your application for uncompressed pages, because nginx cannot add to a compressed one, so turn `gzip` on in nginx if your application was the one compressing.
 

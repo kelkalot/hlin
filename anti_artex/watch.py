@@ -37,7 +37,7 @@ class Watcher:
         # waiting for its handshake holds back those behind it.
         while self._waiting:
             read_at, request = self._waiting[0]
-            waits = (self._ssl is not None and request.tls
+            waits = (self._ssl is not None and request.tls and request.sport is not None
                      and not self.sessions.knows_handshake(request.src, request.sport)
                      and now - read_at < HOLD_SECONDS)
             if waits:

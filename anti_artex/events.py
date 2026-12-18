@@ -1,20 +1,20 @@
 """What the sensors report: HTTP requests from the proxy's access log and TLS
 handshakes from Zeek's ssl.log.
 
-The access log is nginx's, in the JSON format that range/edge/nginx.conf
-defines. Both readers skip lines they cannot use and count them, because a
-log that is being written has a half line at its end and a real log has
-whatever else the proxy was told to put there.
+The access log is nginx's, in the JSON format that conf/http.conf defines.
+Both readers skip lines they cannot use and count them, because a real log
+has whatever else the proxy was told to put there.
 """
 import json
 from dataclasses import dataclass
+from typing import Optional
 
 
 @dataclass(frozen=True)
 class Request:
     start: float      # seconds since the epoch, when the request arrived
     src: str
-    sport: int
+    sport: Optional[int]    # None behind a load balancer, where nginx knows the visitor's address and not the port
     method: str
     host: str
     path: str         # without the query string
@@ -38,10 +38,11 @@ class Handshake:
 
 
 class Skipped:
-    """Counts the lines a reader could not use."""
+    """Counts the lines a reader could not use, and keeps the latest of them."""
 
     def __init__(self):
         self.count = 0
+        self.latest = None
 
 
 def parse_request(line):
@@ -54,7 +55,7 @@ def parse_request(line):
             # nginx stamps a request when it finishes writing the log line.
             start=float(entry["ts"]) - seconds,
             src=entry["src"],
-            sport=int(entry["sport"]),
+            sport=int(entry["sport"]) if entry["sport"] != "" else None,
             method=entry["method"],
             host=entry["host"],
             path=path,
@@ -100,5 +101,6 @@ def read(lines, parse, skipped=None):
         if event is None:
             if skipped is not None:
                 skipped.count += 1
+                skipped.latest = line
             continue
         yield event

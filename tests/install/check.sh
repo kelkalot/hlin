@@ -29,7 +29,7 @@ if [ "${1:-}" = restarted ]; then
     is "nginx is running" "$(systemctl is-active nginx)" active
     is "anti-artex is running" "$(systemctl is-active anti-artex)" active
     is "the blocked address is still refused" "$(status "http://$me/shop/")" 403
-    id=$(anti-artex actions --profile $profile | awk '$2 == "block" {print $1}')
+    id=$(anti-artex actions --profile $profile | awk -v me="$me" '$2 == "block" && $3 == me {print $1}')
     anti-artex undo "$id" --profile $profile > /dev/null
     sleep 1
     is "undone, it is served again" "$(status "http://$me/shop/")" 200
@@ -52,7 +52,12 @@ fi
 echo "== nginx"
 began=$(date +%s)
 anti-artex nginx-files --dir /etc/nginx/anti-artex > /dev/null
-echo 'include /etc/nginx/anti-artex/http.conf;' > /etc/nginx/conf.d/anti-artex.conf
+# 127.0.0.1 stands in for a load balancer that names the visitor in a header.
+cat > /etc/nginx/conf.d/anti-artex.conf <<'HTTP'
+set_real_ip_from 127.0.0.1;
+real_ip_header X-Forwarded-For;
+include /etc/nginx/anti-artex/http.conf;
+HTTP
 cat > /etc/nginx/sites-available/default <<'SITE'
 server {
     listen 80 default_server;
@@ -147,6 +152,15 @@ sleep 3
 is "and starts a block" "$(anti-artex actions --profile $profile | grep -c "block *$me *active")" 1
 is "the address is refused" "$(status "http://$me/shop/")" 403
 is "another address is not" "$(status http://127.0.0.1/shop/)" 200
+
+echo "== visitors behind a load balancer"
+forwarded() { status -H "X-Forwarded-For: $1" "http://127.0.0.1$2"; }
+is "a canary route answers a forwarded visitor" "$(forwarded 203.0.113.9 "$route")" 401
+sleep 3
+is "which starts a block for the visitor's own address" "$(anti-artex actions --profile $profile | grep -c "block *203.0.113.9 *active")" 1
+is "that visitor is refused" "$(forwarded 203.0.113.9 /shop/)" 403
+is "another visitor behind the same load balancer is not" "$(forwarded 203.0.113.10 /shop/)" 200
+is "the watcher read every line of the log" "$(journalctl -u anti-artex --no-pager -o cat | grep -c 'could not be read')" 0
 
 echo "== files"
 is "audit.log is private" "$(stat -c %a $state/audit.log)" 600
