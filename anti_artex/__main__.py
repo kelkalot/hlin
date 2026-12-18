@@ -1,6 +1,8 @@
 """Command line for anti-artex. Run `anti-artex -h`, or `python3 -m anti_artex -h` from a checkout."""
 import argparse
 import collections
+import ipaddress
+import json
 import os
 import secrets
 import signal
@@ -11,7 +13,7 @@ from datetime import datetime, timezone
 
 import time
 
-from . import alerts, canary, dashboard, events, gate, nginx
+from . import alerts, canary, dashboard, events, gate, incident, nginx
 from .sessions import Sessions
 from .watch import Watcher
 
@@ -122,6 +124,53 @@ def cmd_report(args):
         print("no canary file given: the canary check did not run")
     if skipped.count:
         print("%d access-log lines could not be read" % skipped.count)
+
+
+def cmd_incident(args):
+    src = str(ipaddress.ip_address(args.address))
+    since = 0.0
+    if args.since:
+        text = args.since.replace("T", " ")
+        form = "%Y-%m-%d %H:%M:%S" if text.count(":") == 2 else "%Y-%m-%d %H:%M"
+        since = datetime.strptime(text, form).replace(tzinfo=timezone.utc).timestamp()
+    planted = canary.load(Path(args.canary).read_text()) if args.canary else None
+    requests = []
+
+    def everyone():
+        for path in args.access_log:
+            with incident.open_log(path) as log:
+                for request in events.read(log, events.parse_request):
+                    if request.src == src and request.start >= since:
+                        requests.append(request)
+                    yield request
+
+    any_path = incident.any_path_answers(everyone())
+    requests.sort(key=lambda r: r.start)
+    handshakes = []
+    if args.ssl_log:
+        with incident.open_log(args.ssl_log) as log:
+            handshakes = [h for h in events.read(log, events.parse_handshake) if h.src == src]
+
+    sessions = Sessions(planted)
+    sessions.feed(requests, handshakes)
+    findings = sessions.by_src[src].findings.values() if src in sessions.by_src else ()
+
+    audit = []
+    if args.profile:
+        audit_file = Path(args.profile).resolve().parent / "audit.log"
+        if audit_file.exists():
+            for line in audit_file.read_text().splitlines():
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if entry.get("src") == src and entry.get("ts", 0) >= since:
+                    audit.append(entry)
+
+    for line in incident.describe(src, requests, findings, audit, any_path):
+        print(line)
+    if planted is None:
+        print("\nno canary file given: the canary check did not run")
 
 
 def open_gate(profile_path):
@@ -289,6 +338,17 @@ def main():
     report.add_argument("--ssl-log", help="Zeek's ssl.log from the sensor, for the handshake check")
     report.add_argument("--canary", help="canary.json from the canary command, for the canary check")
     report.set_defaults(func=cmd_report)
+
+    one = sub.add_parser("incident", help="show everything one address did, in order")
+    one.add_argument("address")
+    one.add_argument("--access-log", required=True, nargs="+",
+                     help="one or more access logs, oldest first; logs that logrotate has compressed are read too")
+    one.add_argument("--ssl-log", help="Zeek's ssl.log from the sensor, for the handshake check")
+    one.add_argument("--canary", help="canary.json from the canary command, for the canary check")
+    one.add_argument("--profile", help="the profile, to show what anti-artex did about the address")
+    one.add_argument("--since", metavar="'YYYY-MM-DD HH:MM'",
+                     help="leave out what came before this time, in UTC; seconds may be given")
+    one.set_defaults(func=cmd_incident)
 
     live = sub.add_parser("watch", help="follow the logs and print each finding when it first appears")
     live.add_argument("--access-log", required=True)

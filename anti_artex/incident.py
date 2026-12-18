@@ -1,0 +1,181 @@
+"""Everything one address did, in order: what to read when an alert names an address.
+
+It answers the two questions that come after "who": what was the address
+sent, and what did it do before and after the finding. A scanner's thousand
+requests are one line here, and the answers a single-page site gives to any
+path are kept apart from the answers that carried something.
+"""
+import collections
+import gzip
+from datetime import datetime, timezone
+
+from .events import printable
+
+BURST_GAP_SECONDS = 2.0     # requests under one client name with no gap this long are one line
+BURST_SHOWN_WHOLE = 3       # a run of up to this many is still shown request by request
+ANY_PATH_ANSWERS = 3        # one status and size given for this many paths is the answer to any path,
+ANY_PATH_LARGE = 1000       # or for two paths when it is at least this many bytes
+ROWS_SHOWN = 20
+
+
+def open_log(path):
+    """A log file as text, also after logrotate has compressed it."""
+    if str(path).endswith(".gz"):
+        return gzip.open(path, "rt", errors="replace")
+    return open(path, errors="replace")
+
+
+def _day(seconds):
+    return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _time(seconds):
+    return datetime.fromtimestamp(seconds, timezone.utc).strftime("%H:%M:%S")
+
+
+def _count(count, noun):
+    return "%s %s%s" % (format(count, ","), noun, "" if count == 1 else "s")
+
+
+def _times(count):
+    return "once" if count == 1 else "%d times" % count
+
+
+def any_path_answers(requests):
+    """The (status, size) pairs given for many different paths.
+
+    A single-page site answers a path it does not know with its front page
+    and status 200, so a scanner's whole wordlist "exists". Those answers
+    gave the address nothing. They are best learnt from everyone's requests:
+    one address may have asked for a single unknown path.
+    """
+    paths = collections.defaultdict(set)
+    for request in requests:
+        seen = paths[(request.status, request.bytes_out)]
+        if len(seen) < ANY_PATH_ANSWERS:
+            seen.add(request.path)
+    return {(status, size) for (status, size), seen in paths.items()
+            if len(seen) >= ANY_PATH_ANSWERS or (len(seen) == 2 and size >= ANY_PATH_LARGE)}
+
+
+def given(requests, any_path):
+    """What the address was sent: for each method and path answered 2xx with a body of its own,
+    (method, path, times, largest body), largest first."""
+    rows = {}
+    for request in requests:
+        if 200 <= request.status < 300 and request.bytes_out and (request.status, request.bytes_out) not in any_path:
+            row = rows.setdefault((request.method, request.path), [0, 0])
+            row[0] += 1
+            row[1] = max(row[1], request.bytes_out)
+    return sorted(((method, path, times, size) for (method, path), (times, size) in rows.items()),
+                  key=lambda row: (-row[3], row[1]))
+
+
+def refused(requests):
+    """(status, method, path, times) for what was answered 400 or above, most frequent first."""
+    rows = collections.Counter((r.status, r.method, r.path) for r in requests if r.status >= 400)
+    return [(status, method, path, times) for (status, method, path), times in rows.most_common()]
+
+
+def runs(requests):
+    """The requests in order, grouped where one client name sent them with no gap of two seconds."""
+    groups = []
+    for request in requests:
+        last = groups[-1][-1] if groups else None
+        if last and last.user_agent == request.user_agent and request.start - last.start < BURST_GAP_SECONDS:
+            groups[-1].append(request)
+        else:
+            groups.append([request])
+    return groups
+
+
+def describe(src, requests, findings=(), audit=(), any_path=None):
+    """The lines of the report for one address.
+
+    `requests` are the address's own, in time order. `findings` are the
+    session's. `audit` are the audit log's entries for the address.
+    `any_path` is what any_path_answers made of the whole log, or None to
+    go by this address's requests alone.
+    """
+    if not requests:
+        return ["%s: no requests in the log" % src]
+    lines = ["%s: %s, %s to %s UTC" % (
+        src, _count(len(requests), "request"), _day(requests[0].start), _day(requests[-1].start))]
+    names = collections.Counter(r.user_agent for r in requests)
+    lines.append("as " + ", ".join("%s (%s)" % (printable(name) or "no User-Agent", format(count, ","))
+                                   for name, count in names.most_common(5))
+                 + (" and %d more names" % (len(names) - 5) if len(names) > 5 else ""))
+
+    lines += ["", "Findings"]
+    for finding in sorted(findings, key=lambda f: f.first):
+        lines.append("  %s  %-6s %s (%s)" % (_time(finding.first), finding.confidence.upper(), finding.summary,
+                                            _times(finding.count)))
+    if not findings:
+        lines.append("  none")
+
+    if audit:
+        lines += ["", "What anti-artex did"]
+        for entry in audit:
+            if entry["event"] == "action":
+                what = "%s%s, until %s UTC" % ("would " if entry.get("state") == "shadow" else "", entry["kind"],
+                                               _day(entry["expires"]))
+            elif entry["event"] == "skipped":
+                what = "no action: %s" % entry.get("why", "")
+            elif entry["event"] in ("undone", "expired"):
+                what = "action %s %s" % (entry.get("id"), entry["event"])
+            else:
+                continue
+            lines.append("  %s  %s" % (_time(entry["ts"]), what))
+
+    if any_path is None:
+        any_path = any_path_answers(requests)
+    rows = given(requests, any_path)
+    lines += ["", "What it was sent"]
+    for method, path, times, size in rows[:ROWS_SHOWN]:
+        lines.append("  %9s bytes  %-4s %s%s" % (format(size, ","), method, printable(path),
+                                               "  (%s)" % _times(times) if times > 1 else ""))
+    if len(rows) > ROWS_SHOWN:
+        lines.append("  and %d more paths with smaller answers" % (len(rows) - ROWS_SHOWN))
+    if not rows:
+        lines.append("  nothing with a body of its own")
+    same = [r for r in requests if 200 <= r.status < 300 and (r.status, r.bytes_out) in any_path]
+    if same:
+        paths = len({r.path for r in same})
+        sizes = sorted({r.bytes_out for r in same})
+        lines.append("  %s for %s got what the site answers to any path (%s bytes)" % (
+            _count(len(same), "request"), _count(paths, "path"),
+            ", ".join(format(size, ",") for size in sizes[:-1]) + (" or " if len(sizes) > 1 else "")
+            + format(sizes[-1], ",")))
+
+    rows = refused(requests)
+    if rows:
+        lines += ["", "What it was refused"]
+        for status, method, path, times in rows[:ROWS_SHOWN]:
+            lines.append("  %d  %-4s %s  (%s)" % (status, method, printable(path) or "a request nginx could not read",
+                                                  _times(times)))
+        if len(rows) > ROWS_SHOWN:
+            lines.append("  and %d more" % (len(rows) - ROWS_SHOWN))
+
+    lines += ["", "In order"]
+    for run in runs(requests):
+        if len(run) <= BURST_SHOWN_WHOLE:
+            for request in run:
+                lines.append("  %s  %-4s %s  %d  %s bytes  [%s]" % (
+                    _time(request.start), request.method, printable(request.path) or "a request nginx could not read",
+                    request.status,
+                    format(request.bytes_out, ","), printable(request.user_agent)))
+            continue
+        statuses = collections.Counter(r.status for r in run)
+        paths = []
+        for request in run:
+            if request.path not in paths:
+                paths.append(request.path)
+        lines.append("  %s  %s in %.1f s  [%s]" % (
+            _time(run[0].start), _count(len(run), "request"), run[-1].start - run[0].start,
+            printable(run[0].user_agent)))
+        lines.append("            answered %s" % ", ".join("%d %s" % (status, _times(count))
+                                                           for status, count in statuses.most_common()))
+        lines.append("            for %s" % (", ".join(printable(path) for path in paths[:4])
+                                             + (" and %s more paths" % format(len(paths) - 4, ",")
+                                                if len(paths) > 4 else "")))
+    return lines

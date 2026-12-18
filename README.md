@@ -234,6 +234,51 @@ ssh -L 8750:127.0.0.1:8750 you@proxy-host
 
 Paths and User-Agents are the attacker's own text. The page was tested in Chromium 161 with a path and a User-Agent made of HTML and script tags: they were shown as text and nothing ran.
 
+## Looking into an address
+
+When an alert or the dashboard names an address, `incident` shows everything that address did:
+
+```bash
+anti-artex incident 198.51.100.5 \
+    --access-log /var/log/nginx/anti-artex.log.1 /var/log/nginx/anti-artex.log \
+    --canary /etc/nginx/anti-artex/canary.json --profile /var/lib/anti-artex/profile.json
+```
+
+This is its report on the first twelve minutes of an ARTEX run in the range, up to the block:
+
+```
+198.51.100.5: 40 requests, 2026-12-18 22:50:31 to 2026-12-18 23:02:03 UTC
+as curl/7.88.1 (39), Go-http-client/2.0 (1)
+
+Findings
+  22:55:31  MEDIUM 5 POSTs to /rest/user/login were refused within 5 seconds, faster than a person signs in (17 times)
+  23:02:03  HIGH   asked for a canary route, which only the site's JavaScript mentions and no page uses (2 times)
+
+What anti-artex did
+  23:02:04  block, until 2026-12-19 23:02:04 UTC
+
+What it was sent
+        526 bytes  GET  /assets/routes.84eb5ef4.js
+         47 bytes  GET  /rest/captcha/
+  5 requests for 4 paths got what the site answers to any path (11,932, 11,945 or 75,111 bytes)
+
+What it was refused
+  401  POST /rest/user/login  (26 times)
+  500  POST /rest/user/signup  (3 times)
+  ...
+
+In order
+  22:50:31  GET  /  200  11,932 bytes  [Go-http-client/2.0]
+  22:54:43  GET  /signin  200  75,111 bytes  [curl/7.88.1]
+  22:55:18  POST /rest/user/login  401  26 bytes  [curl/7.88.1]
+  22:55:31  6 requests in 0.1 s  [curl/7.88.1]
+            answered 401 6 times
+            for /rest/user/login
+  ...
+```
+
+A scanner's burst is one line under "In order". "What it was sent" leaves out the answers the site gives to any path, which on a single-page site is its front page with status 200, so the list starts with the answers that carried something. Logs that logrotate has compressed are read too, and `--since '2026-12-18 22:00'` leaves out what came before that time.
+
 ## Tests
 
 ```bash
