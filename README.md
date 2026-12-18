@@ -12,13 +12,17 @@ The design is in [DESIGN.md](DESIGN.md). It is being built in the order given th
 
 ## Install
 
-From a clone of this repository:
+From a clone of this repository, as root:
 
 ```bash
-python3 -m pip install .
+python3 -m venv /opt/anti-artex
+/opt/anti-artex/bin/pip install .
+ln -s /opt/anti-artex/bin/anti-artex /usr/local/bin/
 ```
 
-That gives you the `anti-artex` command used below. It needs Python 3.9 or later and nothing from PyPI. Without installing, `python3 -m anti_artex` from the clone is the same command.
+That gives you the `anti-artex` command used below. The virtual environment is there because Debian and Ubuntu refuse a `pip install` into the system's Python. On Debian and Ubuntu, `python3 -m venv` needs the `python3-venv` package.
+
+anti-artex needs Python 3.9 or later and uses only the standard library. pip fetches setuptools to build it. Without installing, `python3 -m anti_artex` from the clone is the same command.
 
 ## What it detects today
 
@@ -78,7 +82,7 @@ anti-artex actions --profile profile.json
 anti-artex undo 3 --profile profile.json
 ```
 
-The open actions are kept beside the profile in `actions.json`. So is `audit.log`, which has one JSON line for every finding and for everything done or skipped because of it, in a form a SIEM can read.
+The open actions are kept beside the profile in `actions.json`. So is `audit.log`, which has one JSON line for every finding and for everything done or skipped because of it, in a form a SIEM can read. Both are created readable only by the user anti-artex runs as. `audit.log` keeps a mode you give it later, so you can open it to a log shipper.
 
 ## Setting nginx up
 
@@ -106,13 +110,13 @@ http {
 }
 ```
 
-The two `.conf` files carry out the actions, answer the canary routes and define the log format.
+The two `.conf` files carry out the actions, answer the canary routes and define the log format. On Debian and Ubuntu the first line can go in a file of its own, `/etc/nginx/conf.d/anti-artex.conf`.
 
 The `access_log` line writes the log anti-artex reads. nginx stops writing a log that is set in the `http` block for any server that sets one of its own, so if yours is set there, repeat it beside this one.
 
 The last line adds the canary script to your pages. It also makes nginx ask your application for uncompressed pages, because nginx cannot add to a compressed one, so turn `gzip` on in nginx if your application was the one compressing.
 
-This setup was tested on nginx 1.27.4.
+[tests/install/run.sh](tests/install/run.sh) does all of this on a fresh Debian 12, Ubuntu 24.04 and Debian 13, with the nginx each one ships (1.22, 1.24 and 1.26), and then checks that an address is slowed, blocked and let back in. The setup was also tested on nginx 1.27.4.
 
 ## Limits of the actions
 
@@ -150,8 +154,14 @@ ssh -L 8750:127.0.0.1:8750 you@proxy-host
 
 Paths and User-Agents are the attacker's own text. The page was tested in Chromium 161 with a path and a User-Agent made of HTML and script tags: they were shown as text and nothing ran.
 
+## Tests
+
 ```bash
+# the unit tests, which need only Python
 python3 -m unittest discover -s tests -t .
+
+# the install check on fresh Debian and Ubuntu images, which needs Docker
+tests/install/run.sh
 ```
 
 Licensed under Apache-2.0. See [LICENSE](LICENSE).
