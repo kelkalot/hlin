@@ -30,11 +30,11 @@ class Commands(unittest.TestCase):
         with open(self.profile, "w") as handle:
             json.dump(settings, handle)
 
-    def watch_once(self):
+    def watch_once(self, alert=None):
         said = []
         watcher = watch.Watcher(self.access, from_start=True)
         self.addCleanup(watcher.close)
-        cli.watch_round(watcher, cli.open_gate(self.profile), said.append)
+        cli.watch_round(watcher, cli.open_gate(self.profile), said.append, alert)
         return "\n".join(said)
 
     def command(self, *words):
@@ -67,6 +67,22 @@ class Commands(unittest.TestCase):
         self.assertIn("action 1, shadow mode, nothing done: would slow %s" % ATTACKER, self.watch_once())
         self.assertFalse(os.path.exists(self.map_file))
         self.assertRegex(self.command("actions").stdout, r"1\s+slow\s+%s\s+shadow" % ATTACKER)
+
+    def test_an_action_is_alerted_with_its_reason_and_a_request(self):
+        self.write_profile(actions="on", nginx={"map_file": self.map_file, "reload": ["true"]})
+        alerted = []
+        self.watch_once(alerted.append)
+        self.assertEqual(len(alerted), 1)
+        lines = alerted[0].splitlines()
+        self.assertIn("action 1: slow %s until" % ATTACKER, lines[0])
+        self.assertIn("api-recon", lines[1])
+        self.assertIn("spa-api-recon", lines[2])
+
+    def test_a_profile_with_a_plain_http_webhook_is_refused(self):
+        self.write_profile(alerts={"webhook": "http://hooks.example/secret"})
+        listed = self.command("actions")
+        self.assertNotEqual(listed.returncode, 0)
+        self.assertIn("https://", listed.stderr)
 
     def test_a_reload_that_fails_is_reported_by_the_command(self):
         self.write_profile(actions="on", nginx={"map_file": self.map_file, "reload": ["false"]})

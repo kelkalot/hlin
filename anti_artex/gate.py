@@ -17,6 +17,7 @@ import subprocess
 import time
 from contextlib import contextmanager
 
+from .alerts import check as check_webhook
 from .sessions import SIGNALS
 
 # What each finding leads to. A signal that is not here is reported and
@@ -60,7 +61,7 @@ RETRY_SECONDS = 10
 def load_profile(path):
     with open(path) as handle:
         given = json.load(handle)
-    unknown = set(given) - set(DEFAULTS) - {"nginx"}
+    unknown = set(given) - set(DEFAULTS) - {"nginx", "alerts"}
     if unknown:
         raise ValueError("unknown profile settings: %s" % ", ".join(sorted(unknown)))
     profile = dict(DEFAULTS, **given)
@@ -75,6 +76,11 @@ def load_profile(path):
             raise ValueError('the profile\'s "playbook" names "%s"; the signals are %s' % (signal, ", ".join(SIGNALS)))
         if kind not in ("slow", "block", "none"):
             raise ValueError('the profile\'s "playbook" can map a signal to "slow", "block" or "none", not "%s"' % kind)
+    if "alerts" in profile:
+        webhook = profile["alerts"].get("webhook") if isinstance(profile["alerts"], dict) else None
+        if not isinstance(webhook, str):
+            raise ValueError('the profile\'s "alerts" section needs "webhook", an address to post to')
+        check_webhook(webhook)
     if "nginx" in profile:
         settings = profile["nginx"]
         command = settings.get("reload") if isinstance(settings, dict) else None

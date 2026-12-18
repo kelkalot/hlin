@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 import time
 
-from . import canary, dashboard, events, gate, nginx
+from . import alerts, canary, dashboard, events, gate, nginx
 from .sessions import Sessions
 from .watch import Watcher
 
@@ -134,14 +134,16 @@ def describe(action):
     return "action %d: %s" % (action["id"], what)
 
 
-def watch_round(watcher, the_gate, say):
-    """Read what is new, report each finding, and let the gate act on it."""
+def watch_round(watcher, the_gate, say, alert=None):
+    """Read what is new, report each finding, and let the gate act on it. `alert` is told of each action."""
     for session, finding in watcher.step():
         say("%s UTC  %s  %s  %s\n    %s" % (
             clock(finding.first), session.src, finding.confidence.upper(), finding.summary, finding.examples[0]))
         action = the_gate.consider(session.src, finding) if the_gate else None
         if action:
             say("    " + describe(action))
+            if alert:
+                alert("%s\n    %s\n    %s" % (describe(action), finding.summary, finding.examples[0]))
     if the_gate:
         the_gate.sync()
 
@@ -177,13 +179,25 @@ def cmd_watch(args):
         board.start()
         say("dashboard: %s" % board.url())
 
+    notes = None
+    if the_gate and "alerts" in the_gate.profile:
+        notes = alerts.Alerts(the_gate.profile["alerts"]["webhook"])
+        notes.start()
+        say("alerts go to the profile's webhook")
+
     problem = None
+    alert_problem = None
     try:
         while True:
-            watch_round(watcher, the_gate, say)
+            watch_round(watcher, the_gate, say, notes.add if notes else None)
             if the_gate and the_gate.problem != problem:
                 problem = the_gate.problem
                 say("anti-artex: %s" % (problem or "the proxy has the actions again"))
+                if notes:
+                    notes.add(problem or "the proxy has the actions again")
+            if notes and notes.problem != alert_problem:
+                alert_problem = notes.problem
+                say("anti-artex: %s" % (alert_problem or "alerts are going out again"))
             if board:
                 board.publish(dashboard.view(watcher.sessions, the_gate.actions() if the_gate else [],
                                              mode, problem, time.time()))
@@ -194,6 +208,8 @@ def cmd_watch(args):
         watcher.close()
         if board:
             board.close()
+        if notes:
+            notes.close()
 
 
 def cmd_actions(args):

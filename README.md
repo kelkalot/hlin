@@ -8,7 +8,7 @@ The design is in [DESIGN.md](DESIGN.md). It is being built in the order given th
 - A [sensor](sensor/README.md): Zeek with JA4 TLS fingerprints.
 - Detection that follows the proxy's access log and the sensor's TLS log as they are written.
 - A first response through nginx: slow an address or block it, inside fixed bounds.
-- A dashboard that shows the flagged addresses and the actions, with an undo button.
+- A dashboard that shows the flagged addresses and the actions, with an undo button, and alerts to a webhook.
 
 ## Install
 
@@ -119,6 +119,18 @@ This setup was tested on nginx 1.27.4.
 - An action applies to an address. An attacker who moves to another address is not slowed or blocked there until a finding is raised for it, and anyone who shares the address with the attacker gets the action too.
 - Expiry is the watcher's work. If the watcher stops, actions in force stay in force until it runs again or you run the `actions` command.
 - A reload that nginx refuses is reported by `watch` and tried again every ten seconds. Until it goes through, nginx keeps its previous list.
+
+## Alerts
+
+Add a webhook to the profile, and `watch` posts a message there for each action it takes, or in shadow mode would have taken, and when nginx refuses a reload.
+
+```json
+"alerts": {"webhook": "https://hooks.slack.com/services/..."}
+```
+
+The message is the JSON that Slack's incoming webhooks take. Messages are gathered for five seconds and sent as one, and cut off after 20 lines, so a wide attack does not flood the channel. Paths and User-Agents in a message are escaped, so an attacker cannot put a link or a channel mention in it.
+
+The profile then holds the webhook's secret address, so make the file readable by its owner only. This was tested against a stand-in on the same machine and not against Slack itself.
 
 ## Dashboard
 
