@@ -244,6 +244,20 @@ class NginxMap(unittest.TestCase):
             with open(os.path.join(folder, "actors.map")) as handle:
                 self.assertEqual(handle.read(), "198.51.100.5 block;\n")
 
+    def test_a_file_is_replaced_whole_and_stays_readable_by_nginx(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "server.conf")
+            nginx.write_whole(path, "first\n")
+            before = os.stat(path).st_ino
+            nginx.write_whole(path, "second\n")
+            with open(path) as handle:
+                self.assertEqual(handle.read(), "second\n")
+            # A new file took the old one's place, so a reader that had the old
+            # one open still has all of it.
+            self.assertNotEqual(os.stat(path).st_ino, before)
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o644)
+            self.assertEqual(os.listdir(folder), ["server.conf"])
+
     def test_the_files_name_the_folder_as_nginx_sees_it(self):
         with tempfile.TemporaryDirectory() as folder:
             nginx.write_files(folder, "/opt/nginx/conf/aa/")

@@ -41,12 +41,13 @@ def cmd_canary(args):
     for stale in out.glob("routes.*.js"):
         stale.unlink()
     script_name = made.script_path.rsplit("/", 1)[1]
-    (out / script_name).write_text(made.script)
-    (out / "canary-server.conf").write_text(
-        canary.nginx_server(made, "%s/%s" % (args.served_from.rstrip("/"), script_name)))
-    (out / "canary-inject.conf").write_text(canary.nginx_inject(made))
-    (out / "canary.json").write_text(made.to_json())
-    (out / "robots-lines.txt").write_text(canary.robots_lines(made))
+    # nginx may reload while this runs, so each file appears whole or not at all.
+    nginx.write_whole(out / script_name, made.script)
+    nginx.write_whole(out / "canary-server.conf",
+                      canary.nginx_server(made, "%s/%s" % (args.served_from.rstrip("/"), script_name)))
+    nginx.write_whole(out / "canary-inject.conf", canary.nginx_inject(made))
+    nginx.write_whole(out / "canary.json", made.to_json())
+    nginx.write_whole(out / "robots-lines.txt", canary.robots_lines(made))
 
     print("canary routes, from %d real paths in %s:" % (len(real), args.access_log))
     for route in made.routes:

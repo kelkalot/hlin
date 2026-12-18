@@ -16,6 +16,24 @@ CONF = Path(__file__).parent / "conf"
 USUAL_FOLDER = "/etc/nginx/anti-artex"
 
 
+def write_whole(path, text):
+    """Put `text` at `path` in one step, so nginx never reads half a file.
+
+    The watcher, its dashboard and the command line can each be writing, so
+    each writes a file of its own before moving it into place.
+    """
+    path = str(path)
+    fd, partial = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=os.path.basename(path) + ".", suffix=".new")
+    try:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(text)
+            os.fchmod(handle.fileno(), 0o644)   # nginx may run as another user
+        os.replace(partial, path)
+    except BaseException:
+        os.unlink(partial)
+        raise
+
+
 def write_files(folder, served_from=USUAL_FOLDER):
     """Put http.conf and server.conf in `folder`, with an empty actors.map if it has none.
 
@@ -27,10 +45,10 @@ def write_files(folder, served_from=USUAL_FOLDER):
     written = []
     for name in ("http.conf", "server.conf"):
         text = (CONF / name).read_text().replace(USUAL_FOLDER, served_from.rstrip("/"))
-        (folder / name).write_text(text)
+        write_whole(folder / name, text)
         written.append(name)
     if not (folder / "actors.map").exists():
-        (folder / "actors.map").write_text("")
+        write_whole(folder / "actors.map", "")
         written.append("actors.map")
     return written
 
@@ -54,17 +72,7 @@ def enforcer(settings):
     reload_command = settings["reload"]
 
     def enforce(actions):
-        # The watcher, its dashboard and the command line can each do this, so
-        # each writes a file of its own before putting it in place.
-        fd, partial = tempfile.mkstemp(dir=os.path.dirname(map_file) or ".", prefix="actors.", suffix=".new")
-        try:
-            with os.fdopen(fd, "w") as handle:
-                handle.write(actors_map(actions))
-                os.fchmod(handle.fileno(), 0o644)   # nginx may run as another user
-            os.replace(partial, map_file)
-        except BaseException:
-            os.unlink(partial)
-            raise
+        write_whole(map_file, actors_map(actions))
         done = subprocess.run(reload_command, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         if done.returncode != 0:
             said = done.stderr.strip() or "exit status %d" % done.returncode
