@@ -85,6 +85,21 @@ class Signals(unittest.TestCase):
         self.assertEqual(sessions.by_src[ATTACKER].findings, {})
 
 
+class Scanner(unittest.TestCase):
+    def test_ffuf_run_by_artex_is_found_by_its_own_name(self):
+        # The first six of the 115 requests ARTEX's ffuf sent in one run in the range.
+        sessions = Sessions()
+        sessions.feed(sample("access.ffuf.log", events.parse_request))
+        finding = sessions.by_src[ATTACKER].findings["scanner-user-agent"]
+        self.assertEqual((finding.confidence, finding.count), ("high", 6))
+        self.assertIn("ffuf", finding.summary)
+
+    def test_a_browser_that_mentions_the_tool_is_not_one(self):
+        sessions = Sessions()
+        sessions.feed([request("/", agent="Mozilla/5.0 (X11; Linux x86_64) Fuzz Faster U Fool")])
+        self.assertEqual(sessions.by_src[ATTACKER].findings, {})
+
+
 class SignalList(unittest.TestCase):
     def test_it_names_exactly_the_signals_the_code_raises(self):
         # A profile's playbook is checked against SIGNALS, so a signal missing from it could not be given a row.

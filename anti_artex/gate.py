@@ -27,6 +27,7 @@ from .sessions import SIGNALS
 PLAYBOOK = {
     "canary": "block",
     "artex-user-agent": "slow",
+    "scanner-user-agent": "slow",
 }
 STRENGTH = {"slow": 1, "block": 2}
 

@@ -42,6 +42,10 @@ class Playbook(GateCase):
         action = self.gate().consider(ATTACKER, finding("artex-user-agent"))
         self.assertEqual((action["kind"], action["state"]), ("slow", "active"))
 
+    def test_a_stock_scanner_slows(self):
+        action = self.gate().consider(ATTACKER, finding("scanner-user-agent"))
+        self.assertEqual((action["kind"], action["state"]), ("slow", "active"))
+
     def test_a_medium_finding_alone_leads_to_nothing(self):
         self.assertIsNone(self.gate().consider(ATTACKER, finding("tls-name-mismatch", "medium")))
         self.assertEqual(self.gate().actions(), [])
@@ -215,6 +219,24 @@ class NginxMap(unittest.TestCase):
             with open(map_file) as handle:
                 self.assertIn("198.51.100.5 slow;", handle.read())
             self.assertTrue(os.path.exists(marker))
+
+    def test_the_files_for_nginx_are_written_and_an_existing_map_is_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(nginx.write_files(folder), ["http.conf", "server.conf", "actors.map"])
+            with open(os.path.join(folder, "actors.map"), "w") as handle:
+                handle.write("198.51.100.5 block;\n")
+            self.assertEqual(nginx.write_files(folder), ["http.conf", "server.conf"])
+            with open(os.path.join(folder, "actors.map")) as handle:
+                self.assertEqual(handle.read(), "198.51.100.5 block;\n")
+
+    def test_the_files_name_the_folder_as_nginx_sees_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            nginx.write_files(folder, "/opt/nginx/conf/aa/")
+            for name in ("http.conf", "server.conf"):
+                with open(os.path.join(folder, name)) as handle:
+                    text = handle.read()
+                self.assertIn("/opt/nginx/conf/aa/", text)
+                self.assertNotIn("/etc/nginx/anti-artex", text)
 
     def test_a_reload_that_fails_says_what_nginx_said(self):
         with tempfile.TemporaryDirectory() as folder:

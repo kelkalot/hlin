@@ -3,8 +3,8 @@
 A session is everything seen from one source address. Each signal that fires
 leaves one finding on the session, with a count and a few example requests.
 
-The three signals here are the ones the test range has shown so far. None of
-them depends on how fast the attacker's model is.
+The signals here are the ones the test range has shown so far. None of them
+depends on how fast the attacker's model is.
 """
 import collections
 from dataclasses import dataclass, field
@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from . import artex
 
 # Every signal a session can raise. The gate's playbook is checked against this list.
-SIGNALS = ("canary", "artex-user-agent", "artex-announced", "tls-name-mismatch")
+SIGNALS = ("canary", "artex-user-agent", "scanner-user-agent", "artex-announced", "tls-name-mismatch")
 EXAMPLES_KEPT = 3
 HANDSHAKES_KEPT = 200000
 
@@ -60,6 +60,10 @@ class Session:
         for mark, owner in artex.USER_AGENT_MARKS.items():
             if mark in agent:
                 self._found("artex-user-agent", "high", "User-Agent carries the mark of %s" % owner, request)
+        for mark, tool in artex.SCANNER_USER_AGENTS.items():
+            if agent.startswith(mark):
+                self._found("scanner-user-agent", "high",
+                            "User-Agent is the stock one of %s, a scanner in ARTEX's worker image" % tool, request)
         if artex.ANNOUNCED_ASSESSMENT in agent:
             self._found("artex-announced", "note",
                         "announces itself as an ARTEX assessment: check whether you commissioned one", request)

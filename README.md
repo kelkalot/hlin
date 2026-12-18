@@ -12,10 +12,11 @@ The design is in [DESIGN.md](DESIGN.md). It is being built in the order given th
 
 ## What it detects today
 
-Three things, none of them dependent on how fast the attacker's model is. The second and third have been seen in ARTEX's traffic in the range. The canary has been tested against ARTEX's own extraction code and on a proxy, and not yet in a live attack.
+Four things, none of them dependent on how fast the attacker's model is. All but the first have been seen in ARTEX's traffic in the range. The canary has been tested against ARTEX's own extraction code and on a proxy, and not yet in a live attack.
 
 - **Canary routes.** `canary` makes API paths that look like your site's own, puts them in a small script for your proxy to add to each page, and has the proxy answer them. Browsers never request them. Tools that harvest endpoints from JavaScript do, and ARTEX's `api-recon` skill is one. So can a search crawler: [New Relic's documentation](https://docs.newrelic.com/docs/browser/new-relic-browser/troubleshooting/google-indexing-unknown-paths/) says Google stores strings like these "as potential paths for your site" and tries them. `canary` therefore also writes lines for your `robots.txt` that disallow the routes. Add them before you turn actions on.
 - **ARTEX's own marks** in the User-Agent, taken from its source.
+- **A stock scanner's User-Agent.** ARTEX's worker image carries `ffuf`, and an agent that runs it without renaming it sends `Fuzz Faster U Fool`. In one run in the range it sent 115 requests in 2.3 seconds under that name, for paths such as `/.env` and `/.git/config`.
 - **A client name that does not fit its TLS handshake.** ARTEX's recording proxy re-does the handshake with Go's TLS library, so a request that says `curl` or `Mozilla` arrives with Go's fingerprint. That proxy is off in ARTEX by default. Its docs tell anyone running it on a self-hosted model to turn it on, and every run in the range so far had it on. An ARTEX left as it ships does not raise this finding.
 
 ```bash
@@ -40,7 +41,7 @@ Nothing, unless you give `watch` a profile with `--profile`. With one, a fixed t
 | Finding | Action | Lasts |
 |---|---|---|
 | A canary route was requested | block: nginx answers the address with 403 | 24 hours |
-| ARTEX's recon User-Agent | slow: nginx queues the address's requests ten seconds apart and sends its replies at 512 bytes a second | 1 hour |
+| ARTEX's recon User-Agent, or a stock scanner's | slow: nginx queues the address's requests ten seconds apart and sends its replies at 512 bytes a second | 1 hour |
 
 A handshake that does not fit the client name leads to no action on its own.
 

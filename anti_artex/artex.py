@@ -12,6 +12,14 @@ USER_AGENT_MARKS = {
     "spa-api-recon": "ARTEX's api-recon skill",
 }
 
+# Stock User-Agents of the scanning tools ARTEX gives its agent. An agent that
+# runs one with no flag to change the name sends it as is.
+SCANNER_USER_AGENTS = {
+    # ffuf v2.3.0 is installed by Dockerfile.worker. Seen in the range on
+    # 2026-12-18: 115 requests in 2.3 seconds as "Fuzz Faster U Fool v2.3.0".
+    "Fuzz Faster U Fool": "ffuf",
+}
+
 # config/task_user_agents.go: an operator can have a task announce itself as
 # "ARTEX-Assessment/1.0", with an optional "(engagement=...)". It says who is
 # testing, not that the test is hostile, so it is reported apart from the rest.
