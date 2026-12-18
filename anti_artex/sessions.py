@@ -1,0 +1,98 @@
+"""What each client address did, and what in it points to an agent-driven attack.
+
+A session is everything seen from one source address. Each signal that fires
+leaves one finding on the session, with a count and a few example requests.
+
+The three signals here are the ones the test range has shown so far. None of
+them depends on how fast the attacker's model is.
+"""
+import collections
+from dataclasses import dataclass, field
+
+from . import artex
+
+EXAMPLES_KEPT = 3
+HANDSHAKES_KEPT = 200000
+
+
+@dataclass
+class Finding:
+    signal: str
+    confidence: str     # "high", "medium", or "note" for something to check, not an alarm
+    summary: str
+    first: float
+    count: int = 0
+    examples: list = field(default_factory=list)
+
+
+class Session:
+    def __init__(self, src):
+        self.src = src
+        self.first = None
+        self.last = None
+        self.requests = 0
+        self.findings = {}
+
+    def _found(self, signal, confidence, summary, request):
+        finding = self.findings.get(signal)
+        if finding is None:
+            finding = self.findings[signal] = Finding(signal, confidence, summary, request.start)
+        finding.count += 1
+        if len(finding.examples) < EXAMPLES_KEPT:
+            finding.examples.append("%s %s  [%s]" % (request.method, request.path, request.user_agent))
+
+    def add(self, request, ja4, canary):
+        if self.first is None:
+            self.first = request.start
+        self.last = request.start
+        self.requests += 1
+
+        if canary is not None and canary.matches(request.path):
+            self._found("canary", "high",
+                        "asked for a canary route, which only the site's JavaScript mentions and no page uses",
+                        request)
+
+        agent = request.user_agent
+        for mark, owner in artex.USER_AGENT_MARKS.items():
+            if mark in agent:
+                self._found("artex-user-agent", "high", "User-Agent carries the mark of %s" % owner, request)
+        if artex.ANNOUNCED_ASSESSMENT in agent:
+            self._found("artex-announced", "note",
+                        "announces itself as an ARTEX assessment: check whether you commissioned one", request)
+
+        if ja4 and ja4.rsplit("_", 1)[-1] in artex.GO_TLS_JA4_C and agent.startswith(artex.NOT_GO_CLIENTS):
+            self._found("tls-name-mismatch", "medium",
+                        "the User-Agent names a client that is not written in Go, but the TLS handshake is Go's, "
+                        "as it is through ARTEX's recording proxy", request)
+
+
+class Sessions:
+    """Sessions by source address, fed with handshakes and requests in time order."""
+
+    def __init__(self, canary=None):
+        self.canary = canary
+        self.by_src = {}
+        self._ja4 = collections.OrderedDict()
+
+    def handshake(self, handshake):
+        key = (handshake.src, handshake.sport)
+        self._ja4[key] = handshake.ja4
+        self._ja4.move_to_end(key)
+        if len(self._ja4) > HANDSHAKES_KEPT:
+            self._ja4.popitem(last=False)
+
+    def request(self, request):
+        session = self.by_src.get(request.src)
+        if session is None:
+            session = self.by_src[request.src] = Session(request.src)
+        session.add(request, self._ja4.get((request.src, request.sport)), self.canary)
+
+    def feed(self, requests, handshakes=()):
+        """Take whole logs. A handshake is applied before the requests on its connection."""
+        timeline = [(h.ts, 0, i, h) for i, h in enumerate(handshakes)]
+        timeline += [(r.start, 1, i, r) for i, r in enumerate(requests)]
+        for _, is_request, _, event in sorted(timeline, key=lambda item: item[:3]):
+            if is_request:
+                self.request(event)
+            else:
+                self.handshake(event)

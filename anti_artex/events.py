@@ -1,0 +1,104 @@
+"""What the sensors report: HTTP requests from the proxy's access log and TLS
+handshakes from Zeek's ssl.log.
+
+The access log is nginx's, in the JSON format that range/edge/nginx.conf
+defines. Both readers skip lines they cannot use and count them, because a
+log that is being written has a half line at its end and a real log has
+whatever else the proxy was told to put there.
+"""
+import json
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Request:
+    start: float      # seconds since the epoch, when the request arrived
+    src: str
+    sport: int
+    method: str
+    host: str
+    path: str         # without the query string
+    query: str
+    status: int
+    bytes_in: int
+    bytes_out: int
+    seconds: float    # how long the proxy took to answer
+    user_agent: str
+    proto: str        # "HTTP/1.1", "HTTP/2.0"
+    tls: str          # "TLSv1.3", or "" for plain HTTP
+
+
+@dataclass(frozen=True)
+class Handshake:
+    ts: float
+    src: str
+    sport: int
+    ja4: str
+    server_name: str
+
+
+class Skipped:
+    """Counts the lines a reader could not use."""
+
+    def __init__(self):
+        self.count = 0
+
+
+def parse_request(line):
+    """A Request from one access-log line, or None if the line is not one."""
+    try:
+        entry = json.loads(line)
+        path, _, query = entry["uri"].partition("?")
+        seconds = float(entry["rt"])
+        return Request(
+            # nginx stamps a request when it finishes writing the log line.
+            start=float(entry["ts"]) - seconds,
+            src=entry["src"],
+            sport=int(entry["sport"]),
+            method=entry["method"],
+            host=entry["host"],
+            path=path,
+            query=query,
+            status=int(entry["status"]),
+            bytes_in=int(entry["bytes_in"]),
+            bytes_out=int(entry["bytes_out"]),
+            seconds=seconds,
+            user_agent=entry["ua"],
+            proto=entry.get("proto", ""),
+            tls=entry.get("tls", ""),
+        )
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def parse_handshake(line):
+    """A Handshake from one line of Zeek's JSON ssl.log, or None.
+
+    A handshake Zeek could not fingerprint has no use here and gives None.
+    """
+    try:
+        entry = json.loads(line)
+        if not entry.get("ja4"):
+            return None
+        return Handshake(
+            ts=float(entry["ts"]),
+            src=entry["id.orig_h"],
+            sport=int(entry["id.orig_p"]),
+            ja4=entry["ja4"],
+            server_name=entry.get("server_name", ""),
+        )
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def read(lines, parse, skipped=None):
+    """Yield what `parse` makes of each line, leaving out the lines it rejects."""
+    for line in lines:
+        if not line.strip():
+            continue
+        event = parse(line)
+        if event is None:
+            if skipped is not None:
+                skipped.count += 1
+            continue
+        yield event

@@ -1,0 +1,152 @@
+"""Canary routes: API paths that appear only inside a script no page calls.
+
+Tools that map a site by reading its JavaScript pick the paths up. ARTEX's
+api-recon skill does it with a regular expression over every script the front
+page loads. A browser runs the script, which only defines a table, and
+requests nothing. So a request for one of these paths comes from something
+that read the site's code and acted on what it found.
+
+The routes are made by changing the last word of paths the site really
+serves, so they share its prefixes and its spelling. They are drawn from a
+secret, so two sites running anti-artex do not share a list that an attacker
+could learn from this repository.
+
+A canary route must not be a real one: the proxy answers it instead of the
+application. `make` leaves out every path it was shown, and whoever deploys
+the result should still read the list.
+"""
+import hashlib
+import hmac
+import json
+import random
+import re
+from dataclasses import dataclass
+
+# What an attacker hopes an API has. Singular and plural, to follow the word
+# each one replaces.
+LURES = [("backup", "backups"), ("export", "exports"), ("token", "tokens"),
+         ("secret", "secrets"), ("key", "keys"), ("audit", "audits"),
+         ("dump", "dumps"), ("credential", "credentials"), ("invoice", "invoices"),
+         ("report", "reports")]
+
+ANSWER = '{"error":"unauthorized"}'
+
+
+@dataclass(frozen=True)
+class Canary:
+    script_path: str
+    script: str
+    routes: tuple
+
+    def matches(self, path):
+        """True if `path` is one of the canary routes or lies under one."""
+        wanted = _plain(path)
+        return any(wanted == route or wanted.startswith(route + "/") for route in map(_plain, self.routes))
+
+    def to_json(self):
+        return json.dumps({"script_path": self.script_path, "routes": list(self.routes)}, indent=2) + "\n"
+
+
+def load(text):
+    """The canary that `Canary.to_json` wrote down. The script itself is not kept."""
+    saved = json.loads(text)
+    return Canary(script_path=saved["script_path"], script="", routes=tuple(saved["routes"]))
+
+
+def _plain(path):
+    return path.lower().rstrip("/")
+
+
+def _is_word(segment):
+    return bool(re.fullmatch(r"[A-Za-z][A-Za-z-]*", segment))
+
+
+def _dress(lure, like):
+    """Spell a lure the way the word it replaces is spelt."""
+    word = lure[1] if like.endswith("s") else lure[0]
+    if "-" in like:
+        word = like.rsplit("-", 1)[0] + "-" + word
+    if like[0].isupper():
+        word = word[0].upper() + word[1:]
+    return word
+
+
+def _name(path):
+    """A camel-case key for the route table, from the path's last two words."""
+    words = [w for segment in path.split("/") for w in segment.split("-") if _is_word(w)][-2:]
+    return words[0].lower() + "".join(w.capitalize() for w in words[1:])
+
+
+def make(secret, real_paths, count=6, script_dir="/assets"):
+    """Canary routes and the script that carries them.
+
+    `real_paths` are paths the site serves, without query strings, taken from
+    its access log. Only those made of two or more plain words are imitated.
+    The same secret and paths give the same result.
+    """
+    digest = hmac.new(secret.encode(), b"anti-artex canary routes", hashlib.sha256).digest()
+    rng = random.Random(digest)
+    real = sorted({path for path in real_paths if path.startswith("/")})
+    taken = {_plain(path) for path in real}
+    # A path with a number in it is one record's address, not a route.
+    models = [path for path in real
+              if len(path.strip("/").split("/")) >= 2 and all(_is_word(s) for s in path.strip("/").split("/"))]
+    if not models:
+        raise ValueError("no real paths to imitate: need paths like /api/users with two or more segments")
+
+    routes = []
+    for _ in range(count * 50):
+        if len(routes) == count:
+            break
+        model = rng.choice(models)
+        head, last = model.rstrip("/").rsplit("/", 1)
+        route = "%s/%s%s" % (head, _dress(rng.choice(LURES), last), "/" if model.endswith("/") else "")
+        if _plain(route) not in taken:
+            taken.add(_plain(route))
+            routes.append(route)
+    if len(routes) < count:
+        raise ValueError("could only make %d of %d canary routes from the paths given" % (len(routes), count))
+
+    # The table mixes the canaries with real routes, so it reads as part of
+    # the application to anything that looks at it.
+    entries = routes + rng.sample(models, min(len(models), count))
+    rng.shuffle(entries)
+    table = {}
+    for path in entries:
+        key = _name(path)
+        while key in table:
+            key += "Alt"
+        table[key] = path
+    script = "(function(){var r=%s;window.__routes=Object.freeze(r);})();\n" % json.dumps(table, separators=(",", ":"))
+    script_path = "%s/routes.%s.js" % (script_dir.rstrip("/"), digest.hex()[:8])
+    return Canary(script_path=script_path, script=script, routes=tuple(routes))
+
+
+def nginx_server(canary, script_file):
+    """nginx configuration for the server block: serve the script, answer the routes."""
+    pattern = "|".join(re.escape(route.rstrip("/")) for route in canary.routes)
+    return (
+        "# Generated by anti-artex from this deployment's secret. Keep it out of public view.\n"
+        "location = %s {\n"
+        "    default_type application/javascript;\n"
+        "    alias %s;\n"
+        "}\n"
+        "location ~* ^(%s)(/|$) {\n"
+        "    default_type application/json;\n"
+        "    return 401 '%s';\n"
+        "}\n" % (canary.script_path, script_file, pattern, ANSWER)
+    )
+
+
+def nginx_inject(canary):
+    """nginx configuration for the location that proxies the site's pages.
+
+    It adds the script to every page. nginx can only rewrite a page it
+    receives uncompressed, so the application is asked not to compress.
+    """
+    return (
+        "# Generated by anti-artex.\n"
+        "proxy_set_header Accept-Encoding \"\";\n"
+        "sub_filter '</head>' '<script src=\"%s\" defer></script></head>';\n"
+        "sub_filter_once on;\n" % canary.script_path
+    )

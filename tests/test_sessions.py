@@ -1,0 +1,88 @@
+"""Sessions and their findings, on lines recorded in the test range."""
+import unittest
+from pathlib import Path
+
+from anti_artex import canary, events
+from anti_artex.sessions import Sessions
+
+DATA = Path(__file__).parent / "data"
+ATTACKER = "198.51.100.5"
+SHOPPERS = ("198.51.100.128", "198.51.100.129")
+
+
+def sample(name, parse):
+    return list(events.read((DATA / name).read_text().splitlines(), parse))
+
+
+def request(path, src=ATTACKER, sport=40000, agent="curl/7.88.1", start=2000000000.0):
+    line = ('{"ts":%f,"src":"%s","sport":%d,"method":"GET","proto":"HTTP/2.0","host":"shop.lab.test","uri":"%s",'
+            '"status":401,"bytes_in":50,"bytes_out":24,"rt":0.0,"ua":"%s","tls":"TLSv1.3"}' % (start, src, sport, path, agent))
+    return events.parse_request(line)
+
+
+class LabSample(unittest.TestCase):
+    def setUp(self):
+        self.sessions = Sessions()
+        self.sessions.feed(sample("access.sample.log", events.parse_request), sample("ssl.sample.log", events.parse_handshake))
+
+    def test_one_session_per_address(self):
+        self.assertEqual(set(self.sessions.by_src), {ATTACKER} | set(SHOPPERS))
+        self.assertEqual(sum(s.requests for s in self.sessions.by_src.values()), 15)
+
+    def test_shoppers_have_no_findings(self):
+        for src in SHOPPERS:
+            self.assertEqual(self.sessions.by_src[src].findings, {})
+
+    def test_the_recon_script_is_recognised_by_its_user_agent(self):
+        finding = self.sessions.by_src[ATTACKER].findings["artex-user-agent"]
+        self.assertEqual(finding.confidence, "high")
+        self.assertEqual(finding.count, 5)
+        self.assertEqual(len(finding.examples), 3)
+
+    def test_curl_and_the_script_over_a_go_handshake_are_a_mismatch(self):
+        finding = self.sessions.by_src[ATTACKER].findings["tls-name-mismatch"]
+        # Five requests from the recon script and one from curl.
+        self.assertEqual(finding.count, 6)
+
+    def test_without_the_tls_log_there_is_no_mismatch_finding(self):
+        sessions = Sessions()
+        sessions.feed(sample("access.sample.log", events.parse_request))
+        self.assertNotIn("tls-name-mismatch", sessions.by_src[ATTACKER].findings)
+        self.assertIn("artex-user-agent", sessions.by_src[ATTACKER].findings)
+
+
+class Signals(unittest.TestCase):
+    def setUp(self):
+        self.canary = canary.make("a secret", ["/api/Users/", "/rest/user/login", "/rest/products/search"], count=3)
+
+    def test_a_canary_route_is_a_high_confidence_finding(self):
+        sessions = Sessions(self.canary)
+        sessions.feed([request(self.canary.routes[0]), request("/rest/user/login")])
+        finding = sessions.by_src[ATTACKER].findings["canary"]
+        self.assertEqual((finding.confidence, finding.count), ("high", 1))
+
+    def test_fetching_the_canary_script_is_not_a_finding(self):
+        sessions = Sessions(self.canary)
+        sessions.feed([request(self.canary.script_path, src=SHOPPERS[0], agent="Mozilla/5.0 Chrome/161.0.0.0")])
+        self.assertEqual(sessions.by_src[SHOPPERS[0]].findings, {})
+
+    def test_an_announced_assessment_is_a_note(self):
+        sessions = Sessions()
+        sessions.feed([request("/", agent="ARTEX-Assessment/1.0 (engagement=acme-q4)")])
+        self.assertEqual(sessions.by_src[ATTACKER].findings["artex-announced"].confidence, "note")
+
+    def test_a_go_client_that_says_it_is_go_is_not_a_mismatch(self):
+        sessions = Sessions()
+        handshake = events.Handshake(1999999999.0, ATTACKER, 40000, "t13d131100_f57a46bbacb6_ab7e3b40a677", "shop.lab.test")
+        sessions.feed([request("/", agent="Go-http-client/1.1")], [handshake])
+        self.assertEqual(sessions.by_src[ATTACKER].findings, {})
+
+    def test_a_handshake_only_counts_for_its_own_connection(self):
+        sessions = Sessions()
+        handshake = events.Handshake(1999999999.0, ATTACKER, 40001, "t13d2012h2_314f1408a5a6_ab7e3b40a677", "shop.lab.test")
+        sessions.feed([request("/", sport=40000)], [handshake])
+        self.assertEqual(sessions.by_src[ATTACKER].findings, {})
+
+
+if __name__ == "__main__":
+    unittest.main()

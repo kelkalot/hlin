@@ -1,0 +1,83 @@
+"""Canary routes, made from the paths the lab's shoppers really used."""
+import re
+import unittest
+from pathlib import Path
+
+from anti_artex import canary, events
+
+DATA = Path(__file__).parent / "data"
+
+REAL = ["/rest/admin/application-configuration", "/rest/products/41/reviews", "/rest/user/whoami",
+        "/rest/admin/application-version", "/api/Challenges/", "/rest/products/search", "/api/Quantitys/",
+        "/rest/languages", "/rest/basket/6", "/api/SecurityQuestions/", "/api/Users/", "/rest/user/login",
+        "/api/BasketItems/", "/api/Products/1", "/main.js", "/", "/socket.io/"]
+
+
+def artex_harvest(js_text):
+    """The endpoint extraction of ARTEX's skills/api-recon/scripts/harvest_static.py
+    at commit 9c5069c, copied so the test fails if a canary would slip past it."""
+    api_hint = re.compile(r'/(?:api|rest|service|services|gateway|graphql|v\d|web|admin|backend|open)\b', re.I)
+    asset_ext = re.compile(r'\.(js|css|png|jpe?g|svg|gif|woff2?|ttf|ico|map|json|mp4|webp)(\?|$)', re.I)
+    paths = set(re.findall(r'''["'`](/[A-Za-z0-9_\-./{}$:]+)["'`]''', js_text))
+    return {p for p in paths if not asset_ext.search(p) and (p.count('/') >= 2 or api_hint.search(p))}
+
+
+class Routes(unittest.TestCase):
+    def setUp(self):
+        self.canary = canary.make("a secret", REAL)
+
+    def test_makes_the_number_asked_for(self):
+        self.assertEqual(len(self.canary.routes), 6)
+        self.assertEqual(len(set(self.canary.routes)), 6)
+
+    def test_no_route_is_a_real_path(self):
+        real = {p.lower().rstrip("/") for p in REAL}
+        for route in self.canary.routes:
+            self.assertNotIn(route.lower().rstrip("/"), real)
+
+    def test_routes_keep_the_sites_prefixes(self):
+        for route in self.canary.routes:
+            self.assertTrue(route.startswith(("/api/", "/rest/")), route)
+
+    def test_same_secret_same_routes_and_another_secret_other_routes(self):
+        self.assertEqual(canary.make("a secret", REAL), self.canary)
+        self.assertNotEqual(canary.make("another secret", REAL).routes, self.canary.routes)
+
+    def test_a_word_is_spelt_like_the_one_it_replaces(self):
+        self.assertEqual(canary._dress(("backup", "backups"), "Users"), "Backups")
+        self.assertEqual(canary._dress(("backup", "backups"), "login"), "backup")
+        self.assertEqual(canary._dress(("key", "keys"), "application-version"), "application-key")
+
+    def test_artex_would_harvest_every_route_from_the_script(self):
+        found = artex_harvest(self.canary.script)
+        for route in self.canary.routes:
+            self.assertIn(route, found)
+
+    def test_matches_a_route_whatever_its_case_or_trailing_slash(self):
+        route = self.canary.routes[0]
+        self.assertTrue(self.canary.matches(route))
+        self.assertTrue(self.canary.matches(route.rstrip("/").upper()))
+        self.assertTrue(self.canary.matches(route.rstrip("/") + "/1"))
+        self.assertFalse(self.canary.matches(route.rstrip("/") + "x"))
+
+    def test_no_real_request_from_the_lab_matches(self):
+        lines = (DATA / "access.sample.log").read_text().splitlines()
+        for request in events.read(lines, events.parse_request):
+            self.assertFalse(self.canary.matches(request.path), request.path)
+
+    def test_refuses_when_there_is_nothing_to_imitate(self):
+        with self.assertRaises(ValueError):
+            canary.make("a secret", ["/", "/main.js"])
+
+
+class Nginx(unittest.TestCase):
+    def test_server_block_names_every_route_and_the_script(self):
+        made = canary.make("a secret", REAL)
+        text = canary.nginx_server(made, "/etc/anti-artex/routes.js")
+        self.assertIn("location = %s {" % made.script_path, text)
+        for route in made.routes:
+            self.assertIn(re.escape(route.rstrip("/")), text)
+
+
+if __name__ == "__main__":
+    unittest.main()
