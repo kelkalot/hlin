@@ -18,9 +18,11 @@ the result should still read the list.
 import hashlib
 import hmac
 import json
+import posixpath
 import random
 import re
 from dataclasses import dataclass
+from urllib.parse import unquote
 
 # What an attacker hopes an API has. Singular and plural, to follow the word
 # each one replaces.
@@ -54,7 +56,11 @@ def load(text):
 
 
 def _plain(path):
-    return path.lower().rstrip("/")
+    """A request path as nginx compares it to a location: escapes decoded,
+    repeated slashes merged and dot segments resolved. Without this, a request
+    for /rest//tokens would be answered as a canary and not counted as one."""
+    merged = re.sub("/+", "/", unquote(path))
+    return posixpath.normpath(merged).lower().rstrip("/")
 
 
 def _is_word(segment):

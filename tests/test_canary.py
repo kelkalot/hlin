@@ -60,6 +60,13 @@ class Routes(unittest.TestCase):
         self.assertTrue(self.canary.matches(route.rstrip("/") + "/1"))
         self.assertFalse(self.canary.matches(route.rstrip("/") + "x"))
 
+    def test_matches_a_route_written_the_ways_nginx_treats_as_the_same(self):
+        route = self.canary.routes[0].rstrip("/")
+        head, last = route.rsplit("/", 1)
+        for written in (head + "//" + last, head + "/./" + last, "/x/.." + route,
+                        head + "/%" + "%02x" % ord(last[0]) + last[1:]):
+            self.assertTrue(self.canary.matches(written), written)
+
     def test_no_real_request_from_the_lab_matches(self):
         lines = (DATA / "access.sample.log").read_text().splitlines()
         for request in events.read(lines, events.parse_request):
