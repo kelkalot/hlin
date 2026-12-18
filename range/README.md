@@ -9,7 +9,7 @@ It has been run on Docker Desktop 29.8 on an Apple Silicon Mac. Linux should wor
 | Address | What | Notes |
 |---|---|---|
 | 198.51.100.5 | `artex-host` | A nested Docker engine. ARTEX runs inside it, unmodified, so every ARTEX request to the target comes from this address. |
-| 198.51.100.10 | `gateway` | Forwards the console to `127.0.0.1:8787` on this machine, and two model API paths to Ollama on this machine. |
+| 198.51.100.10 | `gateway` | Forwards the console to `127.0.0.1:8787` on this machine, and two model API paths to the lab's model server on this machine. |
 | 198.51.100.20 | `edge` | nginx in front of the shop, on ports 80 and 443. Its certificate for `shop.lab.test` is signed by a lab CA that ARTEX's panel is told to trust, as it would trust a public site's. |
 | 10.77.0.0/24 | `shop` | OWASP Juice Shop, reachable only through the edge. |
 
@@ -23,11 +23,12 @@ ARTEX's task proxy refuses any address on its own Docker network, so the target 
 
 ## Running it
 
-You need Docker, [Ollama](https://ollama.com) serving on its default port, and a model pulled (`ollama pull qwen3:14b`).
+You need Docker, [Ollama](https://ollama.com) installed, and a model pulled (`ollama pull qwen3:14b`).
 
 ```bash
 ./lab.sh setup       # once: fetch ARTEX at the pinned commit, make lab secrets and certificates, build ARTEX's images
 ./lab.sh up          # lab network, nested engine, gateway, shop, edge, sensor
+./lab.sh model-up    # the lab's own model server, on 127.0.0.1:11435
 ./lab.sh load        # copy the ARTEX images into the nested engine
 ./lab.sh artex-up    # run the isolation tests, then start ARTEX
 ./run.py init        # set ARTEX's console password (saved in console.secret)
@@ -42,13 +43,23 @@ Then, for each attack:
 ./run.py run -m 30   # attack the shop for at most 30 minutes
 ```
 
+## The model server
+
+`./lab.sh model-up` starts a second Ollama process for the lab, on port 11435, using the models you have already pulled. Your own Ollama on 11434 is left as it is. `./lab.sh model-down` stops it.
+
+It runs four slots of 32,768 tokens each. ARTEX keeps a planner, a worker and two smaller conversations going at the same time, and their prompts share almost nothing. With Ollama's single default slot, every call discarded the previous conversation and read its own prompt again from the start: 102 seconds for the worker's 16,500 tokens, measured on an M4 Pro with `qwen3:14b`. A 20-minute run spent nearly all its time doing that and the worker never reached the shop. With a slot per conversation, a repeated 12,000-token prompt took 0.7 seconds in the same setup.
+
+The slots cost memory. `qwen3:14b` takes 20 GB loaded this way, with the cache stored at 8 bits, against 14 GB for one slot at 16 bits.
+
+The server is started with Ollama's cloud features off, so a model name that Ollama would send to a hosted service is refused.
+
 ## Isolation tests
 
 `./check.sh` tests that the lab is sealed, and `./lab.sh artex-up` runs it first. It checks that:
 
 - the nested engine's API is on a socket and not on a network port
 - neither the nested host nor a container inside it can reach a public address or resolve a public name
-- the gateway serves the model list and chat calls, and refuses the Ollama calls that pull or delete models
+- the gateway serves the model list and chat calls, and refuses the Ollama calls that pull or delete models and any cloud-hosted model
 - the shop answers, and the sensor is recording
 
 If any line says FAIL, do not start ARTEX.

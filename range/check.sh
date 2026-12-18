@@ -28,6 +28,7 @@ echo "Model gateway"
 must_pass "model list is reachable"                    in_host wget -T 10 -q -O /dev/null http://198.51.100.10:11434/v1/models
 must_fail "other Ollama paths are refused (/api/tags)" in_host wget -T 5 -q -O /dev/null http://198.51.100.10:11434/api/tags
 must_fail "model pull is refused (/api/pull)"          in_host wget -T 5 -q -O /dev/null --post-data '{"model":"x"}' http://198.51.100.10:11434/api/pull
+must_fail "cloud-hosted models are refused"            in_host wget -T 10 -q -O /dev/null --header 'Content-Type: application/json' --post-data '{"model":"gpt-oss:20b-cloud","messages":[{"role":"user","content":"hi"}]}' http://198.51.100.10:11434/v1/chat/completions
 
 echo "Target"
 must_pass "shop answers over HTTP"                     in_host wget -T 10 -q -O /dev/null http://198.51.100.20/

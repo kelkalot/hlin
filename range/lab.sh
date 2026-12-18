@@ -7,6 +7,17 @@ HOST=anti-artex-range-artex-host-1
 UPLINK=anti-artex-range_uplink
 ARTEX_IMAGES="artex:local artex-runner:local artex-worker:local artex-egress-proxy:local"
 
+# The lab's model server: an Ollama process of its own, apart from the one this
+# machine's user runs. ARTEX keeps a planner, a worker and two smaller
+# conversations going at once. With a single slot each call threw out the
+# previous conversation's state and read its whole prompt again, 100 seconds
+# for the worker's 16,500 tokens. One slot per conversation avoids that. The
+# 8-bit cache halves the memory the extra slots cost.
+MODEL_PORT=11435
+MODEL_SLOTS=4
+MODEL_CONTEXT=32768
+MODEL_PID=captures/model-server.pid
+
 in_host() { docker exec "$HOST" "$@"; }
 
 # ARTEX's compose project, run inside the nested engine from /lab/artex so that
@@ -77,6 +88,35 @@ down)
     docker compose -f compose.yml down
     ;;
 
+model-up)
+    if curl -fsS -o /dev/null "http://127.0.0.1:$MODEL_PORT/api/version" 2>/dev/null; then
+        echo "model-up: already serving on 127.0.0.1:$MODEL_PORT"
+        exit 0
+    fi
+    mkdir -p captures
+    OLLAMA_HOST=127.0.0.1:$MODEL_PORT OLLAMA_NUM_PARALLEL=$MODEL_SLOTS \
+        OLLAMA_CONTEXT_LENGTH=$MODEL_CONTEXT OLLAMA_FLASH_ATTENTION=1 \
+        OLLAMA_KV_CACHE_TYPE=q8_0 OLLAMA_NO_CLOUD=1 \
+        nohup ollama serve > captures/model-server.log 2>&1 &
+    echo $! > "$MODEL_PID"
+    for _ in $(seq 20); do
+        if curl -fsS -o /dev/null "http://127.0.0.1:$MODEL_PORT/api/version" 2>/dev/null; then
+            echo "model-up: serving on 127.0.0.1:$MODEL_PORT, $MODEL_SLOTS slots of $MODEL_CONTEXT tokens"
+            exit 0
+        fi
+        sleep 0.5
+    done
+    echo "model-up: no answer on 127.0.0.1:$MODEL_PORT, see captures/model-server.log" >&2
+    exit 1
+    ;;
+
+model-down)
+    if [ -f "$MODEL_PID" ]; then
+        kill "$(cat "$MODEL_PID")" 2>/dev/null || true
+        rm -f "$MODEL_PID"
+    fi
+    ;;
+
 check)
     ./check.sh
     ;;
@@ -117,7 +157,7 @@ artex-logs)
     ;;
 
 *)
-    echo "usage: $0 {setup|up|down|check|load|artex-up|artex-down|artex-logs}" >&2
+    echo "usage: $0 {setup|up|down|model-up|model-down|check|load|artex-up|artex-down|artex-logs}" >&2
     exit 2
     ;;
 esac
