@@ -43,11 +43,11 @@ class Canary:
 
     @cached_property
     def _plain_routes(self):
-        return tuple(_plain(route) for route in self.routes)
+        return tuple(plain(route) for route in self.routes)
 
     def matches(self, path):
         """True if `path` is one of the canary routes or lies under one."""
-        wanted = _plain(path)
+        wanted = plain(path)
         return any(wanted == route or wanted.startswith(route + "/") for route in self._plain_routes)
 
     def to_json(self):
@@ -60,7 +60,7 @@ def load(text):
     return Canary(script_path=saved["script_path"], script="", routes=tuple(saved["routes"]))
 
 
-def _plain(path):
+def plain(path):
     """A request path as nginx compares it to a location: escapes decoded,
     repeated slashes merged and dot segments resolved. Without this, a request
     for /rest//tokens would be answered as a canary and not counted as one."""
@@ -99,7 +99,7 @@ def make(secret, real_paths, count=6, script_dir="/assets"):
     digest = hmac.new(secret.encode(), b"anti-artex canary routes", hashlib.sha256).digest()
     rng = random.Random(digest)
     real = sorted({path for path in real_paths if path.startswith("/")})
-    taken = {_plain(path) for path in real}
+    taken = {plain(path) for path in real}
     # A path with a number in it is one record's address, not a route.
     models = [path for path in real
               if len(path.strip("/").split("/")) >= 2 and all(_is_word(s) for s in path.strip("/").split("/"))]
@@ -113,8 +113,8 @@ def make(secret, real_paths, count=6, script_dir="/assets"):
         model = rng.choice(models)
         head, last = model.rstrip("/").rsplit("/", 1)
         route = "%s/%s%s" % (head, _dress(rng.choice(LURES), last), "/" if model.endswith("/") else "")
-        if _plain(route) not in taken:
-            taken.add(_plain(route))
+        if plain(route) not in taken:
+            taken.add(plain(route))
             routes.append(route)
     if len(routes) < count:
         raise ValueError("could only make %d of %d canary routes from the paths given" % (len(routes), count))

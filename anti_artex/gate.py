@@ -28,6 +28,7 @@ PLAYBOOK = {
     "canary": "block",
     "artex-user-agent": "slow",
     "scanner-user-agent": "slow",
+    "secret-file": "slow",
 }
 STRENGTH = {"slow": 1, "block": 2}
 

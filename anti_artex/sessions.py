@@ -10,9 +10,11 @@ import collections
 from dataclasses import dataclass, field
 
 from . import artex
+from .canary import plain
 
 # Every signal a session can raise. The gate's playbook is checked against this list.
-SIGNALS = ("canary", "artex-user-agent", "scanner-user-agent", "artex-announced", "tls-name-mismatch")
+SIGNALS = ("canary", "artex-user-agent", "scanner-user-agent", "secret-file", "artex-announced",
+           "tls-name-mismatch")
 EXAMPLES_KEPT = 3
 HANDSHAKES_KEPT = 200000
 
@@ -55,6 +57,14 @@ class Session:
             self._found("canary", "high",
                         "asked for a canary route, which only the site's JavaScript mentions and no page uses",
                         request)
+
+        if "/." in request.path or "%" in request.path:
+            for name in plain(request.path).split("/"):
+                if name in artex.SECRET_FILES or name.startswith(".env."):
+                    self._found("secret-file", "high",
+                                "asked for %s, which holds secrets where it exists and which no page links to"
+                                % name, request)
+                    break
 
         agent = request.user_agent
         for mark, owner in artex.USER_AGENT_MARKS.items():

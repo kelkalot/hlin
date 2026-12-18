@@ -20,6 +20,12 @@ SCANNER_USER_AGENTS = {
     "Fuzz Faster U Fool": "ffuf",
 }
 
+# Files and folders that hold secrets where they exist, and that no page links
+# to. wordlists/common.txt, which ARTEX ships for ffuf, has the first four.
+# The list ARTEX's agent wrote for itself in the range on 2026-12-18 had all
+# five, at the top level and under other folders.
+SECRET_FILES = (".env", ".git", ".svn", ".htaccess", ".htpasswd")
+
 # config/task_user_agents.go: an operator can have a task announce itself as
 # "ARTEX-Assessment/1.0", with an optional "(engagement=...)". It says who is
 # testing, not that the test is hostile, so it is reported apart from the rest.

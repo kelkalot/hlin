@@ -100,6 +100,31 @@ class Scanner(unittest.TestCase):
         self.assertEqual(sessions.by_src[ATTACKER].findings, {})
 
 
+class SecretFiles(unittest.TestCase):
+    def found(self, path):
+        sessions = Sessions()
+        sessions.feed([request(path)])
+        return "secret-file" in sessions.by_src[ATTACKER].findings
+
+    def test_the_paths_artex_asked_for_in_the_range(self):
+        for path in ("/.env", "//.env", "/.git/HEAD", "/.git/config", "/.svn/entries", "/.htaccess", "/.htpasswd"):
+            self.assertTrue(self.found(path), path)
+
+    def test_the_same_files_under_a_folder_or_another_spelling(self):
+        for path in ("/api/.env", "/.env.production", "/.ENV", "/%2eenv", "/shop/.git/config"):
+            self.assertTrue(self.found(path), path)
+
+    def test_paths_that_only_look_alike(self):
+        for path in ("/.well-known/security.txt", "/repo.git/info/refs", "/.environment", "/env", "/docs/git",
+                     "/assets/app.env.js"):
+            self.assertFalse(self.found(path), path)
+
+    def test_the_finding_names_the_file(self):
+        sessions = Sessions()
+        sessions.feed([request("/.git/config")])
+        self.assertIn("asked for .git,", sessions.by_src[ATTACKER].findings["secret-file"].summary)
+
+
 class SignalList(unittest.TestCase):
     def test_it_names_exactly_the_signals_the_code_raises(self):
         # A profile's playbook is checked against SIGNALS, so a signal missing from it could not be given a row.
