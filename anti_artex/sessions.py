@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 
 from . import artex
 from .canary import plain
+from .events import printable
 
 # Every signal a session can raise. The gate's playbook is checked against this list.
 SIGNALS = ("canary", "artex-user-agent", "scanner-user-agent", "secret-file", "artex-announced",
@@ -52,7 +53,7 @@ class Session:
             self.fresh.append(finding)
         finding.count += 1
         if len(finding.examples) < EXAMPLES_KEPT:
-            finding.examples.append("%s %s  [%s]" % (request.method, request.path, request.user_agent))
+            finding.examples.append(printable("%s %s  [%s]" % (request.method, request.path, request.user_agent)))
 
     def add(self, request, ja4, canary):
         if self.first is None:
@@ -70,7 +71,7 @@ class Session:
                 if name in artex.SECRET_FILES or name.startswith(".env."):
                     self._found("secret-file", "high",
                                 "asked for %s, which holds secrets where it exists and which no page links to"
-                                % name, request)
+                                % printable(name), request)
                     break
 
         if request.method == "POST" and request.status in (401, 403):
@@ -82,7 +83,7 @@ class Session:
             if len(times) == REFUSED_BURST and times[-1] - times[0] <= REFUSED_BURST_SECONDS:
                 self._found("refused-burst", "medium",
                             "%d POSTs to %s were refused within %d seconds, faster than a person signs in"
-                            % (REFUSED_BURST, request.path, REFUSED_BURST_SECONDS), request)
+                            % (REFUSED_BURST, printable(request.path), REFUSED_BURST_SECONDS), request)
 
         agent = request.user_agent
         for mark, owner in artex.USER_AGENT_MARKS.items():

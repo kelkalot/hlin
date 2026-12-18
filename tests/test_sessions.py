@@ -162,6 +162,27 @@ class RefusedBurst(unittest.TestCase):
         self.assertLessEqual(len(session._refused), 8)     # and an address cannot grow the record without end
 
 
+class TextFromTheAttacker(unittest.TestCase):
+    def test_escape_sequences_in_a_user_agent_are_written_out_and_not_sent_to_the_terminal(self):
+        # nginx logs the escape character as \u001b, and reading the line turns it back into one.
+        line = ('{"ts":1.0,"src":"%s","sport":"1","method":"GET","host":"h","uri":"/.env","status":"200",'
+                '"bytes_in":1,"bytes_out":2,"rt":0.0,"ua":"x\\u001b[2J\\u001b[1;1Hall quiet\\u202e"}' % ATTACKER)
+        sessions = Sessions()
+        sessions.feed([events.parse_request(line)])
+        example = sessions.by_src[ATTACKER].findings["secret-file"].examples[0]
+        self.assertEqual(example, "GET /.env  [x\\x1b[2J\\x1b[1;1Hall quiet\\u202e]")
+        self.assertTrue(example.isprintable())
+
+    def test_a_secret_files_name_is_written_out_too(self):
+        sessions = Sessions()
+        sessions.feed([request("/.env.%1b%5b2J")])
+        summary = sessions.by_src[ATTACKER].findings["secret-file"].summary
+        self.assertTrue(summary.isprintable(), summary)
+
+    def test_ordinary_text_in_other_scripts_is_left_alone(self):
+        self.assertEqual(events.printable("GET /søk/日本語  [Mozilla/5.0]"), "GET /søk/日本語  [Mozilla/5.0]")
+
+
 class SecretFiles(unittest.TestCase):
     def found(self, path):
         sessions = Sessions()

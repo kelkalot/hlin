@@ -37,6 +37,17 @@ class Handshake:
     server_name: str
 
 
+def printable(text):
+    """Text from a request, made safe to print.
+
+    A path or a User-Agent can hold escape sequences that clear the screen or
+    rewrite the line above, and characters that reverse the order text is
+    shown in. Each such character is written out as its code instead.
+    """
+    return "".join(ch if ch.isprintable() else "\\x%02x" % ord(ch) if ord(ch) < 256 else "\\u%04x" % ord(ch)
+                   for ch in text)
+
+
 class Skipped:
     """Counts the lines a reader could not use, and keeps the latest of them."""
 
