@@ -1,0 +1,37 @@
+# Sensor
+
+Zeek 9.0.2 with the [JA4 package](https://github.com/FoxIO-LLC/ja4) at v1.1.0. It turns packets into JSON logs: `conn.log` has one record per connection, and `ssl.log` has one per TLS handshake with the client's fingerprint in the `ja4` field. A `uid` field ties the two together.
+
+```bash
+docker build -t anti-artex-sensor sensor
+```
+
+The build compiles the package's plugin, so it needs the internet and a couple of minutes. The image is 820 MB, about 100 MB more than the Zeek image it starts from.
+
+## On a capture file
+
+```bash
+docker run --rm -v /path/to/captures:/pcap:ro -v "$PWD/logs:/logs" \
+    anti-artex-sensor zeek -C -r /pcap/file.pcap anti-artex
+```
+
+## Live on an interface
+
+```bash
+docker run --rm --network host --cap-add NET_ADMIN --cap-add NET_RAW -v "$PWD/logs:/logs" \
+    anti-artex-sensor zeek -C -i eth0 anti-artex
+```
+
+`--network host` is for a Linux host. In the test range, `--network container:anti-artex-range-edge-1` puts Zeek beside the edge proxy.
+
+`-C` tells Zeek to accept packets whose checksums look wrong. A capture taken on the machine that sends or receives the traffic has many of those, because the network card fills the checksum in after the capture point.
+
+## Which fingerprints are on
+
+Only JA4, the TLS client fingerprint, which is BSD-licensed. The package's other methods (JA4S, JA4H, JA4L, JA4T and the rest) are under the FoxIO License 1.1, which does not cover hosted or managed services. `anti-artex.zeek` switches them off, so their columns stay empty and nothing in anti-artex can come to depend on them.
+
+## What has been tested
+
+Both commands, in the test range on an Apple Silicon Mac. The capture-file run read a 1.5 MB lab capture. The live run sat beside the edge during an ARTEX attack and logged each of ARTEX's handshakes as it happened.
+
+It has not been tested under load, and it has not been run on a Linux host's own interface. No anti-artex code reads the logs yet.

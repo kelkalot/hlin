@@ -52,7 +52,7 @@ identity, cloud logs ┘                                 └─ agent ───�
 
 ### Sensors
 
-Zeek turns packets into records of connections, HTTP requests, TLS handshakes and DNS queries. The [FoxIO JA4 package][ja4] adds the TLS client fingerprint. We use JA4 itself, which is BSD-licensed; the other JA4+ methods carry FoxIO's own licence.
+Zeek turns packets into records of connections, HTTP requests, TLS handshakes and DNS queries. The [FoxIO JA4 package][ja4] adds the TLS client fingerprint, as the `ja4` field of `ssl.log`. We use JA4 itself, which is BSD-licensed; the other JA4+ methods carry FoxIO's own licence, and the sensor image in `sensor/` switches them off.
 
 Proxy logs, identity-provider logs and cloud audit logs come in through small readers.
 
@@ -179,7 +179,6 @@ Measured with and without anti-artex, and again with the model off:
 - **Scorer throughput.** How much traffic the Python session scorer handles has not been measured.
 - **Challenges and the default browser.** ARTEX documents the stop-and-wait behaviour for shared-browser mode. What its default private headless browser does at a challenge is not documented.
 - **Local models.** Which open-weights models can run the agent in its free form.
-- **JA4 in Zeek.** The field names the JA4 package writes to Zeek's logs need checking in a test run.
 - **Internal network range.** It needs Windows Server machines, which this project's development Mac may not run.
 
 [artex]: https://github.com/BaaRai/ARTEX
