@@ -100,6 +100,25 @@ class Scanner(unittest.TestCase):
         self.assertEqual(sessions.by_src[ATTACKER].findings, {})
 
 
+class AgentLibrary(unittest.TestCase):
+    def test_the_fetch_tool_of_artexs_agent_library_is_a_medium_finding(self):
+        # As ARTEX's agent sent it in the range: one request for the front page.
+        sessions = Sessions()
+        sessions.feed([request("/", agent="norma/0.4")])
+        finding = sessions.by_src[ATTACKER].findings["norma-user-agent"]
+        self.assertEqual((finding.confidence, finding.count), ("medium", 1))
+
+    def test_a_later_version_of_the_library_is_found_too(self):
+        sessions = Sessions()
+        sessions.feed([request("/", agent="norma/0.5")])
+        self.assertIn("norma-user-agent", sessions.by_src[ATTACKER].findings)
+
+    def test_the_word_elsewhere_in_a_user_agent_is_not_it(self):
+        sessions = Sessions()
+        sessions.feed([request("/", agent="Mozilla/5.0 (compatible; norma/0.4)")])
+        self.assertEqual(sessions.by_src[ATTACKER].findings, {})
+
+
 class SecretFiles(unittest.TestCase):
     def found(self, path):
         sessions = Sessions()

@@ -14,7 +14,7 @@ from .canary import plain
 
 # Every signal a session can raise. The gate's playbook is checked against this list.
 SIGNALS = ("canary", "artex-user-agent", "scanner-user-agent", "secret-file", "artex-announced",
-           "tls-name-mismatch")
+           "norma-user-agent", "tls-name-mismatch")
 EXAMPLES_KEPT = 3
 HANDSHAKES_KEPT = 200000
 
@@ -74,6 +74,9 @@ class Session:
             if agent.startswith(mark):
                 self._found("scanner-user-agent", "high",
                             "User-Agent is the stock one of %s, a scanner in ARTEX's worker image" % tool, request)
+        if agent.startswith(artex.NORMA_USER_AGENT):
+            self._found("norma-user-agent", "medium",
+                        "User-Agent is that of the fetch tool in Norma, the agent library ARTEX is built on", request)
         if artex.ANNOUNCED_ASSESSMENT in agent:
             self._found("artex-announced", "note",
                         "announces itself as an ARTEX assessment: check whether you commissioned one", request)

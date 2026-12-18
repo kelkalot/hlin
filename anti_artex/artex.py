@@ -12,6 +12,12 @@ USER_AGENT_MARKS = {
     "spa-api-recon": "ARTEX's api-recon skill",
 }
 
+# ARTEX's agent is built on the Norma library (go.mod pins BaaRai/Norma
+# v0.4.14), whose WebFetch tool sends "norma/0.4": tool/webfetch.go sets it on
+# every request. Seen in the range on 2026-12-18, once in a 90-minute run. Any
+# agent built on Norma sends it, so by itself it does not say ARTEX.
+NORMA_USER_AGENT = "norma/"
+
 # Stock User-Agents of the scanning tools ARTEX gives its agent. An agent that
 # runs one with no flag to change the name sends it as is.
 SCANNER_USER_AGENTS = {
