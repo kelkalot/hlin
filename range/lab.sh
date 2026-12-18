@@ -20,6 +20,25 @@ MODEL_PID=captures/model-server.pid
 
 in_host() { docker exec "$HOST" "$@"; }
 
+# Asks the edge to read its configuration again. Docker Desktop can take a
+# moment to show the edge a file that was just replaced, so a refusal is
+# tried again.
+reload_edge() {
+    for _ in 1 2 3; do
+        docker compose -f compose.yml exec -T edge sh -c 'nginx -t -q && nginx -s reload' && return 0
+        sleep 1
+    done
+    return 1
+}
+
+# Forgets every action and empties the edge's list of them. Nothing but a
+# running watcher lets an action expire, so one must not outlive its watcher.
+clear_actions() {
+    rm -f captures/anti-artex/actions.json edge/anti-artex/actors.map
+    (cd .. && python3 -m anti_artex nginx-files --dir range/edge/anti-artex) > /dev/null
+    reload_edge
+}
+
 # ARTEX's compose project, run inside the nested engine from /lab/artex so that
 # its data, keys and skills folders live on the nested host's own filesystem.
 artex_compose() {
@@ -52,7 +71,7 @@ setup)
 
     # A lab certificate authority, and a shop certificate signed by it. The CA
     # key stays in edge/certs, which no container except the edge can read.
-    mkdir -p captures/sensor edge/certs edge/ca edge/canary
+    mkdir -p captures/sensor edge/certs edge/ca
     if [ ! -f edge/ca/lab-ca.crt ]; then
         openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=anti-artex lab CA" \
             -keyout edge/certs/lab-ca.key -out edge/ca/lab-ca.crt 2>/dev/null
@@ -81,7 +100,13 @@ setup)
     ;;
 
 up)
+    # The edge reads anti-artex's nginx files from one folder, as a proxy with
+    # anti-artex installed would. The map has to exist before nginx starts.
+    (cd .. && python3 -m anti_artex nginx-files --dir range/edge/anti-artex) > /dev/null
     docker compose -f compose.yml up -d --build
+    # An edge that was already running has to read the files again.
+    docker compose -f compose.yml exec -T edge sh -c 'until [ -s /run/nginx.pid ]; do sleep 0.2; done'
+    reload_edge
     ;;
 
 down)
@@ -132,12 +157,11 @@ shoppers)
 canary)
     # Plants canary routes at the edge, imitating the paths in the access log.
     # Shoppers have to have used the shop first, or there is nothing to imitate.
-    mkdir -p edge/canary
     (cd .. && python3 -m anti_artex canary --access-log range/captures/access.log \
-        --secret-file range/canary.secret --out range/edge/canary)
-    docker compose -f compose.yml exec edge nginx -s reload
+        --secret-file range/canary.secret --out range/edge/anti-artex)
+    reload_edge
     # The reload takes a moment. Ask the edge for the page until it carries the script.
-    script=$(sed -n 's/.*"script_path": "\(.*\)".*/\1/p' edge/canary/canary.json)
+    script=$(sed -n 's/.*"script_path": "\(.*\)".*/\1/p' edge/anti-artex/canary.json)
     for _ in $(seq 20); do
         if docker compose -f compose.yml exec edge wget -q -O - http://127.0.0.1/ | grep -q "$script"; then
             echo "canary: the shop's pages now carry $script"
@@ -149,18 +173,87 @@ canary)
     exit 1
     ;;
 
-watch)
-    # anti-artex itself, following the edge's access log and the sensor's TLS log.
-    planted=()
-    [ -f edge/canary/canary.json ] && planted=(--canary range/edge/canary/canary.json)
-    shift
-    cd .. && exec python3 -m anti_artex watch --access-log range/captures/access.log \
-        --ssl-log range/captures/sensor/ssl.log "${planted[@]}" "$@"
+canary-off)
+    rm -f edge/anti-artex/canary-*.conf edge/anti-artex/routes.*.js edge/anti-artex/canary.json \
+        edge/anti-artex/robots-lines.txt
+    reload_edge
     ;;
 
-canary-off)
-    rm -f edge/canary/*
-    docker compose -f compose.yml exec edge nginx -s reload
+watch|watch-up)
+    # anti-artex itself, following the edge's access log and the sensor's TLS log.
+    #   report  print findings and act on none of them (the default)
+    #   shadow  also record the action each finding would lead to
+    #   on      carry the actions out at the edge
+    # PLAYBOOK='{"tls-name-mismatch": "slow"}' in the environment changes what
+    # a finding leads to, as the "playbook" section of a profile does.
+    # 'watch' runs in this terminal and keeps the actions already open.
+    # 'watch-up' runs in the background, writes to captures/watch.log and
+    # starts with no actions open. 'watch-down' stops it and lifts the actions
+    # it took, so that one run cannot leave the attacker blocked for the next.
+    command=$1
+    mode=${2:-report}
+    args=(--access-log range/captures/access.log --ssl-log range/captures/sensor/ssl.log)
+    [ -f edge/anti-artex/canary.json ] && args+=(--canary range/edge/anti-artex/canary.json)
+    case "$mode" in
+    report) ;;
+    shadow|on)
+        # The lab's own address is protected. The shoppers are not, so an
+        # action against one of them shows up as a shopper's failed requests.
+        mkdir -p captures/anti-artex
+        playbook=${PLAYBOOK:-}
+        [ -n "$playbook" ] || playbook='{}'
+        python3 - "$mode" "$PWD" "$playbook" > captures/anti-artex/profile.json <<'EOF'
+import json, sys
+mode, here, playbook = sys.argv[1:]
+print(json.dumps({
+    "actions": mode,
+    "playbook": json.loads(playbook),
+    "protected": ["127.0.0.0/8", "::1/128", "198.51.100.1/32"],
+    "nginx": {
+        "map_file": here + "/edge/anti-artex/actors.map",
+        "reload": ["docker", "compose", "-f", here + "/compose.yml", "exec", "-T", "edge",
+                   "sh", "-c", "nginx -t -q && nginx -s reload"],
+    },
+}, indent=2))
+EOF
+        args+=(--profile range/captures/anti-artex/profile.json)
+        ;;
+    *)
+        echo "usage: $0 $command [report|shadow|on]" >&2
+        exit 2
+        ;;
+    esac
+    if [ "$command" = watch ]; then
+        cd .. && exec python3 -m anti_artex watch "${args[@]}"
+    fi
+    if [ -f captures/watch.pid ] && kill -0 "$(cat captures/watch.pid)" 2>/dev/null; then
+        echo "watch-up: already watching, as process $(cat captures/watch.pid); run '$0 watch-down' first" >&2
+        exit 1
+    fi
+    clear_actions
+    # The process id written down has to be Python's own, so it is started as
+    # a command by itself and not as the tail of a list.
+    (cd ..
+     nohup python3 -u -m anti_artex watch "${args[@]}" >> range/captures/watch.log 2>&1 &
+     echo $! > range/captures/watch.pid)
+    echo "$mode" > captures/watch.mode
+    echo "watch-up: watching in $mode mode, output in captures/watch.log"
+    ;;
+
+watch-down)
+    if [ -f captures/watch.pid ] && kill "$(cat captures/watch.pid)" 2>/dev/null; then
+        # It may be in the middle of handing the edge a list, and has to be
+        # gone before the list is emptied.
+        for _ in $(seq 50); do
+            kill -0 "$(cat captures/watch.pid)" 2>/dev/null || break
+            sleep 0.2
+        done
+        echo "watch-down: stopped"
+    else
+        echo "watch-down: was not watching"
+    fi
+    rm -f captures/watch.pid captures/watch.mode
+    clear_actions || echo "watch-down: the edge is not running; it reads the empty list when it starts"
     ;;
 
 check)
@@ -213,7 +306,7 @@ artex-logs)
     ;;
 
 *)
-    echo "usage: $0 {setup|up|down|model-up|model-down|shoppers|canary|canary-off|watch|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
+    echo "usage: $0 {setup|up|down|model-up|model-down|shoppers|canary|canary-off|watch|watch-up|watch-down|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
     exit 2
     ;;
 esac

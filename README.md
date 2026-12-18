@@ -167,7 +167,7 @@ The `access_log` line writes the log anti-artex reads. nginx stops writing a log
 
 The last line adds the canary script to your pages. It also makes nginx ask your application for uncompressed pages, because nginx cannot add to a compressed one, so turn `gzip` on in nginx if your application was the one compressing.
 
-The setup was tested on nginx 1.22, 1.24, 1.26 and 1.27.
+The setup was tested on nginx 1.22, 1.24, 1.26 and 1.27. The test range's [nginx.conf](range/edge/nginx.conf) is a complete example in front of a proxied application.
 
 ## Running it as a service
 
