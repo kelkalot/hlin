@@ -8,8 +8,11 @@ from pathlib import Path
 
 from datetime import datetime, timezone
 
+import time
+
 from . import canary, events
 from .sessions import Sessions
+from .watch import Watcher
 
 
 def load_secret(path):
@@ -88,6 +91,26 @@ def cmd_report(args):
         print("%d access-log lines could not be read" % skipped.count)
 
 
+def cmd_watch(args):
+    planted = canary.load(Path(args.canary).read_text()) if args.canary else None
+    watcher = Watcher(args.access_log, args.ssl_log, planted, from_start=args.from_start)
+    print("watching %s%s%s" % (
+        args.access_log,
+        " and %s" % args.ssl_log if args.ssl_log else " (no TLS log: the handshake check is off)",
+        "" if planted else " (no canary file: the canary check is off)"), flush=True)
+    try:
+        while True:
+            for session, finding in watcher.step():
+                print("%s UTC  %s  %s  %s\n    %s" % (
+                    clock(finding.first), session.src, finding.confidence.upper(), finding.summary,
+                    finding.examples[0]), flush=True)
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        watcher.close()
+
+
 def main():
     parser = argparse.ArgumentParser(prog="anti_artex", description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -106,6 +129,13 @@ def main():
     report.add_argument("--ssl-log", help="Zeek's ssl.log from the sensor, for the handshake check")
     report.add_argument("--canary", help="canary.json from the canary command, for the canary check")
     report.set_defaults(func=cmd_report)
+
+    live = sub.add_parser("watch", help="follow the logs and print each finding when it first appears")
+    live.add_argument("--access-log", required=True)
+    live.add_argument("--ssl-log", help="Zeek's ssl.log from the sensor, for the handshake check")
+    live.add_argument("--canary", help="canary.json from the canary command, for the canary check")
+    live.add_argument("--from-start", action="store_true", help="read the logs from their beginning, not only what is new")
+    live.set_defaults(func=cmd_watch)
 
     args = parser.parse_args()
     try:

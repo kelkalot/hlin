@@ -1,0 +1,56 @@
+"""Watch the logs as they are written and report each finding when it first appears."""
+import collections
+import time
+
+from . import events
+from .follow import Follower
+from .sessions import Sessions
+
+# Zeek writes a handshake to ssl.log a moment after it happens, so a request
+# can reach the access log first. A request over TLS waits this long for its
+# handshake before it is judged without one.
+HOLD_SECONDS = 3.0
+FORGET_AFTER_SECONDS = 24 * 3600
+
+
+class Watcher:
+    def __init__(self, access_log, ssl_log=None, canary=None, from_start=False, clock=time.time):
+        self.sessions = Sessions(canary)
+        self.skipped = events.Skipped()
+        self._access = Follower(access_log, from_start)
+        self._ssl = Follower(ssl_log, from_start) if ssl_log else None
+        self._clock = clock
+        self._waiting = collections.deque()    # (time read, request), in the order read
+        self._last_forget = clock()
+
+    def step(self):
+        """Read what is new and return the findings it raised, as (session, finding) pairs."""
+        now = self._clock()
+        if self._ssl is not None:
+            for handshake in events.read(self._ssl.lines(), events.parse_handshake):
+                self.sessions.handshake(handshake)
+        for request in events.read(self._access.lines(), events.parse_request, self.skipped):
+            self._waiting.append((now, request))
+
+        found = []
+        # Requests leave in the order they were read. One that is still
+        # waiting for its handshake holds back those behind it.
+        while self._waiting:
+            read_at, request = self._waiting[0]
+            waits = (self._ssl is not None and request.tls
+                     and not self.sessions.knows_handshake(request.src, request.sport)
+                     and now - read_at < HOLD_SECONDS)
+            if waits:
+                break
+            self._waiting.popleft()
+            found += self.sessions.request(request)
+
+        if now - self._last_forget > 3600:
+            self.sessions.forget(now - FORGET_AFTER_SECONDS)
+            self._last_forget = now
+        return found
+
+    def close(self):
+        self._access.close()
+        if self._ssl is not None:
+            self._ssl.close()

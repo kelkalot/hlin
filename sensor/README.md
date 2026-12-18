@@ -19,10 +19,12 @@ docker run --rm -v /path/to/captures:/pcap:ro -v "$PWD/logs:/logs" \
 
 ```bash
 docker run --rm --network host --cap-add NET_ADMIN --cap-add NET_RAW -v "$PWD/logs:/logs" \
-    anti-artex-sensor zeek -C -i eth0 anti-artex
+    anti-artex-sensor zeek -C -i eth0 anti-artex Log::default_rotation_interval=1day
 ```
 
-`--network host` is for a Linux host. In the test range, `--network container:anti-artex-range-edge-1` puts Zeek beside the edge proxy.
+`--network host` is for a Linux host. The test range runs the same image as its `sensor` service, in the edge proxy's network namespace.
+
+The last argument has Zeek start new log files each day and rename the old ones to names like `ssl.2026-12-18-19-05-13.log`. Without it a sensor that runs for months writes one file for ever. `anti_artex watch` follows `ssl.log` across the renaming. Deleting old files is left to you.
 
 `-C` tells Zeek to accept packets whose checksums look wrong. A capture taken on the machine that sends or receives the traffic has many of those, because the network card fills the checksum in after the capture point.
 
@@ -34,4 +36,4 @@ Only JA4, the TLS client fingerprint, which is BSD-licensed. The package's other
 
 Both commands, in the test range on an Apple Silicon Mac. The capture-file run read a 1.5 MB lab capture. The live run sat beside the edge during an ARTEX attack and logged each of ARTEX's handshakes as it happened.
 
-It has not been tested under load, and it has not been run on a Linux host's own interface. No anti-artex code reads the logs yet.
+It has not been tested under load, and it has not been run on a Linux host's own interface. The renaming was checked on a capture file with a ten-minute interval, not over a real day.

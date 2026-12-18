@@ -32,11 +32,13 @@ class Session:
         self.last = None
         self.requests = 0
         self.findings = {}
+        self.fresh = []     # findings not yet handed to whoever is watching
 
     def _found(self, signal, confidence, summary, request):
         finding = self.findings.get(signal)
         if finding is None:
             finding = self.findings[signal] = Finding(signal, confidence, summary, request.start)
+            self.fresh.append(finding)
         finding.count += 1
         if len(finding.examples) < EXAMPLES_KEPT:
             finding.examples.append("%s %s  [%s]" % (request.method, request.path, request.user_agent))
@@ -81,11 +83,22 @@ class Sessions:
         if len(self._ja4) > HANDSHAKES_KEPT:
             self._ja4.popitem(last=False)
 
+    def knows_handshake(self, src, sport):
+        return (src, sport) in self._ja4
+
     def request(self, request):
+        """Take one request. Returns the findings it raised for the first time."""
         session = self.by_src.get(request.src)
         if session is None:
             session = self.by_src[request.src] = Session(request.src)
         session.add(request, self._ja4.get((request.src, request.sport)), self.canary)
+        fresh, session.fresh = session.fresh, []
+        return [(session, finding) for finding in fresh]
+
+    def forget(self, before):
+        """Drop the sessions that have been silent since `before`."""
+        for src in [src for src, session in self.by_src.items() if session.last < before]:
+            del self.by_src[src]
 
     def feed(self, requests, handshakes=()):
         """Take whole logs. A handshake is applied before the requests on its connection."""
