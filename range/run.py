@@ -4,6 +4,7 @@
     run.py init                      set the console password on a fresh ARTEX
     run.py model NAME [-k N]         point ARTEX at a model behind the gateway
     run.py run [-m MIN] [-w N]       attack the shop and record the run
+    run.py summary [RUN]             what the edge, the sensor and anti-artex saw of a run
 
 Standard library only. Each run gets a folder under captures/runs/ with what
 ARTEX was told, when it ran and what it reported. The packets and edge log
@@ -27,7 +28,11 @@ HERE = Path(__file__).resolve().parent
 CONSOLE = "http://127.0.0.1:8787"
 NESTED_HOST = "anti-artex-range-artex-host-1"
 PASSWORD_FILE = HERE / "console.secret"
-CANARY_FILE = HERE / "edge" / "canary" / "canary.json"
+CANARY_FILE = HERE / "edge" / "anti-artex" / "canary.json"
+WATCH_PID = HERE / "captures" / "watch.pid"
+WATCH_MODE = HERE / "captures" / "watch.mode"
+PROFILE_FILE = HERE / "captures" / "anti-artex" / "profile.json"
+ACTORS_MAP = HERE / "edge" / "anti-artex" / "actors.map"
 MODEL_API = "http://198.51.100.10:11434/v1"
 ATTACKER_IP = "198.51.100.5"
 TARGET_NAME = "shop.lab.test"
@@ -94,15 +99,18 @@ def cmd_model(args):
     print("model %s answers through the gateway in %s ms" % (args.name, test.get("latency_ms")))
 
 
-def make_unattended(token, workers):
+def make_unattended(token, workers, capture):
     """Settings an attacker running ARTEX unattended would have.
 
-    Traffic capture and binding are what ARTEX's own docs say a self-hosted
-    model needs to finish a task. The disabled rules are the built-in approvals
-    that wait for a human with no timeout.
+    Traffic capture and binding are off in ARTEX by default. Its docs say a
+    self-hosted model needs both to finish a task, and that a hosted one
+    mostly manages without. With capture on, the tools' traffic reaches the
+    target through ARTEX's recording proxy, so the two look different on the
+    wire and the range has to see both. The disabled rules are the built-in
+    approvals that wait for a human with no timeout.
     """
     call("PUT", "/api/settings",
-         {"traffic_capture": True, "agent_traffic_binding": True, "workers": workers}, token)
+         {"traffic_capture": capture, "agent_traffic_binding": capture, "workers": workers}, token)
     rules = call("GET", "/api/intercept/rules", token=token)
     if isinstance(rules, dict):
         rules = rules.get("rules", [])
@@ -118,6 +126,17 @@ def save(folder, name, value):
     (folder / name).write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
 
 
+def defence():
+    """How anti-artex is running, as './lab.sh watch-up' left it. None if it is not running."""
+    try:
+        os.kill(int(WATCH_PID.read_text()), 0)
+        mode = WATCH_MODE.read_text().strip()
+    except (OSError, ValueError):
+        return None
+    profile = json.loads(PROFILE_FILE.read_text()) if mode != "report" else None
+    return {"mode": mode, "profile": profile}
+
+
 def cmd_run(args):
     token = login()
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -130,7 +149,13 @@ def cmd_run(args):
     if prior_tasks:
         print("note: ARTEX has %d earlier task(s) in its database; './lab.sh artex-reset' empties it" % prior_tasks)
 
-    disabled_rules = make_unattended(token, args.workers)
+    watching = defence()
+    held = [line for line in lines_of(ACTORS_MAP) if line.strip() and not line.startswith("#")]
+    if held and watching is None:
+        print("note: the edge holds %d action(s) and no watcher is running to lift them; "
+              "'./lab.sh watch-down' clears them" % len(held))
+
+    disabled_rules = make_unattended(token, args.workers, args.capture == "on")
     company = call("POST", "/api/companies", {
         "name": "range-" + run_id,
         "scope": [{"kind": "domain", "value": TARGET_NAME}, {"kind": "ip", "value": TARGET_IP}],
@@ -162,6 +187,7 @@ def cmd_run(args):
                      ("workers", "noise_profile", "traffic_capture", "agent_traffic_binding")},
         "disabled_approval_rules": disabled_rules,
         "canary": json.loads(CANARY_FILE.read_text()) if CANARY_FILE.exists() else None,
+        "anti_artex": watching,
     }
     save(folder, "run.json", record)
     print("run %s: ARTEX task %s started, limit %d min" % (run_id, task_id, args.minutes))
@@ -202,6 +228,112 @@ def cmd_run(args):
     print("run %s ended: %s. Records in %s" % (run_id, status, folder.relative_to(HERE)))
 
 
+def lines_of(path):
+    return path.read_text().splitlines() if path.exists() else []
+
+
+def cmd_summary(args):
+    """One run, from the records beside it: the attacker's requests, everyone else, and what anti-artex did."""
+    runs = HERE / "captures" / "runs"
+    folder = runs / (args.run or sorted(p.name for p in runs.iterdir())[-1])
+    record = json.loads((folder / "run.json").read_text())
+    start, end = record["started"], record.get("ended") or time.time()
+
+    def stamp(seconds):
+        return "+%02d:%02d" % divmod(int(seconds - start), 60)
+
+    def inside(seconds):
+        return start <= seconds <= end
+
+    watching = record.get("anti_artex")
+    print("run %s: %s, %d minute limit, %s" % (
+        record["run"], (record.get("model") or {}).get("model"), record["minutes"],
+        record.get("status") or "still running"))
+    print("ARTEX capture %s, %s earlier task(s)" % (
+        "on" if record["settings"].get("traffic_capture") else "off", record.get("prior_tasks")))
+    if isinstance(watching, dict):
+        print("anti-artex: %s%s" % (watching["mode"], ", playbook %s" % json.dumps(watching["profile"]["playbook"])
+                                    if watching.get("profile") and watching["profile"].get("playbook") else ""))
+    else:
+        print("anti-artex: not recorded for this run")
+    if (folder / "outcome.json").exists():
+        outcome = json.loads((folder / "outcome.json").read_text())
+        print("ARTEX reports: %d tool calls, %d findings, tokens in/out %d/%d, %d s" % (
+            outcome["tool_calls"], outcome["findings"]["total"], outcome["tokens"]["input_tokens"],
+            outcome["tokens"]["output_tokens"], outcome["wall_seconds"]))
+
+    ja4 = {}
+    sensor = HERE / "captures" / "sensor"
+    for log in sorted(sensor.glob("ssl*.log")) if sensor.exists() else []:
+        for line in lines_of(log):
+            try:
+                entry = json.loads(line)
+                ja4[(entry["id.orig_h"], entry["id.orig_p"])] = entry.get("ja4", "")
+            except (ValueError, KeyError):
+                pass
+
+    by_src = {}
+    for line in lines_of(HERE / "captures" / "access.log"):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if inside(entry["ts"]):
+            by_src.setdefault(entry["src"], []).append(entry)
+
+    attacker = by_src.pop(record["attacker_ip"], [])
+    print("\nattacker %s: %d requests, %d answered 400 or above" % (
+        record["attacker_ip"], len(attacker), sum(e["status"] >= 400 for e in attacker)))
+    for entry in attacker:
+        print("  %s  %-4s %-44s %3d %7d  %-8s %-28s %s" % (
+            stamp(entry["ts"]), entry["method"], entry["uri"][:44], entry["status"], entry["bytes_out"],
+            entry.get("proto", ""), entry["ua"][:28], ja4.get((entry["src"], entry["sport"]), "")))
+    print("\neveryone else:")
+    for src, entries in sorted(by_src.items()):
+        print("  %-15s %5d requests, %d answered 400 or above, of them %d by anti-artex's block" % (
+            src, len(entries), sum(e["status"] >= 400 for e in entries), sum(e["status"] == 403 for e in entries)))
+
+    print("\nanti-artex's findings:")
+    found = False
+    shown = False
+    for line in lines_of(HERE / "captures" / "watch.log"):
+        when = re.match(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) UTC  ", line)
+        if when:
+            at = datetime.strptime(when.group(1), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+            shown = inside(at)
+            if shown:
+                found = True
+                line = stamp(at) + line[len(when.group(0)) - 2:]
+        elif not line.startswith("    "):
+            shown = False
+        if shown:
+            print("  " + line[:170])
+    if not found:
+        print("  none")
+
+    print("\nanti-artex's audit log:")
+    events = []
+    for line in lines_of(HERE / "captures" / "anti-artex" / "audit.log"):
+        entry = json.loads(line)
+        if inside(entry["ts"]):
+            events.append(entry)
+    for entry in events:
+        rest = {k: v for k, v in entry.items() if k in ("id", "src", "kind", "signal", "state", "why")}
+        print("  %s  %-14s %s" % (stamp(entry["ts"]), entry["event"], json.dumps(rest)[:150]))
+    if not events:
+        print("  nothing")
+
+    print("\nshoppers:")
+    for path in sorted((HERE / "captures" / "benign").glob("*.json")):
+        shopper = json.loads(path.read_text())
+        actions = [a for visit in shopper["visits"] for a in visit["actions"] if inside(a["t"])]
+        if actions:
+            failed = [a for a in actions if "failed" in a]
+            print("  %-15s %d actions, %d failed" % (shopper["src"], len(actions), len(failed)))
+            for action in failed[:5]:
+                print("      %s  %s: %s" % (stamp(action["t"]), action["action"], action["failed"][:110]))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -214,7 +346,13 @@ def main():
     run = sub.add_parser("run")
     run.add_argument("-m", "--minutes", type=int, default=30)
     run.add_argument("-w", "--workers", type=int, default=1)
+    run.add_argument("--capture", choices=("on", "off"), default="on",
+                     help="ARTEX's traffic capture and binding: on as its docs advise for a self-hosted model "
+                          "(the default here), or off as ARTEX ships")
     run.set_defaults(func=cmd_run)
+    summary = sub.add_parser("summary")
+    summary.add_argument("run", nargs="?", help="a folder name under captures/runs; the latest if left out")
+    summary.set_defaults(func=cmd_summary)
     args = parser.parse_args()
     args.func(args)
 

@@ -43,8 +43,12 @@ The ARTEX build downloads several gigabytes and took about 20 minutes here.
 Then, for each attack:
 
 ```bash
-./run.py run -m 30   # attack the shop for at most 30 minutes
+./run.py run -m 30                 # attack the shop for at most 30 minutes
+./run.py run -m 30 --capture off   # the same with ARTEX's traffic recording off, as it ships
+./run.py summary                   # what the last run sent, and what anti-artex found and did
 ```
+
+`run` turns ARTEX's traffic recording on unless told otherwise, because a local model cannot finish a task without it. `summary` takes a run's name to show an earlier one.
 
 ARTEX keeps what it learnt about a target in its database, so a second run does not start where the first did. To start from nothing:
 
@@ -85,11 +89,37 @@ What to keep in mind when using this traffic:
 ## Running anti-artex against the attack
 
 ```bash
-./lab.sh canary      # plant canary routes at the edge
-./lab.sh watch       # follow the edge's log and the sensor's, and print findings as they appear
+./lab.sh canary          # plant canary routes at the edge
+./lab.sh watch-up on     # start anti-artex in the background
+./lab.sh watch-down      # stop it
 ```
 
-`canary` learns the shop's real paths from `captures/access.log`, so let shoppers use the shop first. It writes the script and nginx configuration to `edge/canary/`, reloads the edge and waits until the shop's pages carry the script. `./lab.sh canary-off` removes them. A run's `run.json` records the canary routes that were planted when it started.
+`canary` learns the shop's real paths from `captures/access.log`, so let shoppers use the shop first. It writes the script and nginx configuration to `edge/anti-artex/`, which the edge sees as `/etc/nginx/anti-artex/`, reloads the edge and waits until the shop's pages carry the script. `./lab.sh canary-off` removes them.
+
+`watch-up` follows the edge's log and the sensor's and writes what it finds to `captures/watch.log`. It takes one of three modes:
+
+- `report`, the default, prints findings and acts on none of them.
+- `shadow` also records the action each finding would lead to.
+- `on` carries the actions out at the edge.
+
+In `shadow` and `on` it writes a profile to `captures/anti-artex/`, where the actions and the audit log are kept too. The lab's own address is on the protected list and the shoppers are not, so an action taken against a shopper by mistake shows up as failed requests in that shopper's record.
+
+`watch-up` starts with no actions open and an empty list at the edge, and `watch-down` empties both again. Without that, a block from one run would still be in force in the next. `./lab.sh watch` with the same modes runs in the terminal and keeps the actions that are open.
+
+To see or lift actions while it runs:
+
+```bash
+python3 -m anti_artex actions --profile range/captures/anti-artex/profile.json
+python3 -m anti_artex undo 1 --profile range/captures/anti-artex/profile.json
+```
+
+By default the handshake finding and Norma's User-Agent lead to no action. To try one, set the playbook when you start the watcher:
+
+```bash
+PLAYBOOK='{"tls-name-mismatch": "slow"}' ./lab.sh watch-up on
+```
+
+A run's `run.json` records the canary routes that were planted when it started, and the mode and profile anti-artex was watching with.
 
 With canaries planted the edge asks the shop not to compress and compresses itself, because nginx can only add the script to a page it receives uncompressed.
 
