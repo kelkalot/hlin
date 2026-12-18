@@ -286,6 +286,26 @@ class ReportCommand(unittest.TestCase):
         self.assertIn("spa-api-recon", done.stdout)
         self.assertEqual(done.stdout, whole.stdout)
 
+    def test_it_reads_the_tls_logs_zeek_has_rotated_as_well(self):
+        lines = (DATA / "ssl.sample.log").read_text().splitlines(True)
+        half = len(lines) // 2
+        report = [sys.executable, "-m", "anti_artex", "report", "--access-log", str(DATA / "access.sample.log")]
+        with tempfile.TemporaryDirectory() as folder:
+            older = os.path.join(folder, "ssl.2026-12-18-19-00-00.log.gz")
+            newer = os.path.join(folder, "ssl.log")
+            with gzip.open(older, "wt") as handle:
+                handle.writelines(lines[:half])
+            with open(newer, "w") as handle:
+                handle.writelines(lines[half:])
+            both = subprocess.run(report + ["--ssl-log", newer, older], cwd=str(REPO), capture_output=True, text=True)
+            one = subprocess.run(report + ["--ssl-log", newer], cwd=str(REPO), capture_output=True, text=True)
+        whole = subprocess.run(report + ["--ssl-log", str(DATA / "ssl.sample.log")],
+                               cwd=str(REPO), capture_output=True, text=True)
+        self.assertEqual(both.returncode, 0, both.stderr)
+        self.assertIn("handshake", whole.stdout)
+        self.assertEqual(both.stdout, whole.stdout)
+        self.assertNotEqual(one.stdout, whole.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

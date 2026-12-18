@@ -101,9 +101,9 @@ def cmd_report(args):
         with events.open_log(path) as log:
             requests += events.read(log, events.parse_request, skipped)
     handshakes = []
-    if args.ssl_log:
-        with events.open_log(args.ssl_log) as log:
-            handshakes = list(events.read(log, events.parse_handshake))
+    for path in args.ssl_log or ():
+        with events.open_log(path) as log:
+            handshakes += events.read(log, events.parse_handshake)
 
     sessions = Sessions(planted)
     sessions.feed(requests, handshakes)
@@ -151,9 +151,9 @@ def cmd_incident(args):
     any_path = incident.any_path_answers(everyone())
     requests.sort(key=lambda r: r.start)
     handshakes = []
-    if args.ssl_log:
-        with events.open_log(args.ssl_log) as log:
-            handshakes = [h for h in events.read(log, events.parse_handshake) if h.src == src]
+    for path in args.ssl_log or ():
+        with events.open_log(path) as log:
+            handshakes += [h for h in events.read(log, events.parse_handshake) if h.src == src]
 
     sessions = Sessions(planted)
     sessions.feed(requests, handshakes)
@@ -351,7 +351,8 @@ def main():
     report = sub.add_parser("report", help="read logs and list the addresses that look like an agent-driven attack")
     report.add_argument("--access-log", required=True, nargs="+",
                         help="one or more access logs, oldest first; logs that logrotate has compressed are read too")
-    report.add_argument("--ssl-log", help="Zeek's ssl.log from the sensor, for the handshake check")
+    report.add_argument("--ssl-log", nargs="+",
+                        help="Zeek's ssl.log from the sensor, for the handshake check, with the files Zeek has rotated")
     report.add_argument("--canary", help="canary.json from the canary command, for the canary check")
     report.set_defaults(func=cmd_report)
 
@@ -359,7 +360,8 @@ def main():
     one.add_argument("address")
     one.add_argument("--access-log", required=True, nargs="+",
                      help="one or more access logs, oldest first; logs that logrotate has compressed are read too")
-    one.add_argument("--ssl-log", help="Zeek's ssl.log from the sensor, for the handshake check")
+    one.add_argument("--ssl-log", nargs="+",
+                     help="Zeek's ssl.log from the sensor, for the handshake check, with the files Zeek has rotated")
     one.add_argument("--canary", help="canary.json from the canary command, for the canary check")
     one.add_argument("--profile", help="the profile, to show what anti-artex did about the address")
     one.add_argument("--since", metavar="'YYYY-MM-DD HH:MM'",

@@ -97,7 +97,7 @@ anti-artex report --access-log access.log --ssl-log ssl.log --canary /etc/nginx/
 anti-artex watch --access-log access.log --ssl-log ssl.log --canary /etc/nginx/anti-artex/canary.json
 ```
 
-The access log is one that nginx writes for anti-artex in a JSON format of its own, set up [below](#setting-nginx-up), and `ssl.log` comes from the sensor. `canary` and `report` take more than one access log, oldest first, and read the ones logrotate has compressed: `--access-log anti-artex.log.2.gz anti-artex.log.1 anti-artex.log`.
+The access log is one that nginx writes for anti-artex in a JSON format of its own, set up [below](#setting-nginx-up), and `ssl.log` comes from the sensor. `canary` and `report` take more than one access log, oldest first, and read the ones logrotate has compressed: `--access-log anti-artex.log.2.gz anti-artex.log.1 anti-artex.log`. `report` takes Zeek's rotated TLS logs the same way.
 
 On everything the range has recorded so far the report flags the attacker's address and neither of the two shoppers. That is one attacker, one target and a few hundred requests, so it shows the signals work, not how often they are wrong.
 
