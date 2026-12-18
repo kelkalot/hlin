@@ -35,7 +35,7 @@ On the host that runs nginx, as root. [tests/install/check.sh](tests/install/che
    nginx -t && nginx -s reload
    ```
 
-2. Let the site take traffic for a while, then plant the canary routes. They are modelled on paths the site has answered three times or more.
+2. Let the site take traffic for a while, then plant the canary routes. They are modelled on paths the site has answered three times or more. A site with no path of two words, like `/api/users`, gets routes under `/api`, if it has answered nothing there. Read the list the command prints: a canary route must not be one your application serves.
 
    ```bash
    anti-artex canary --access-log /var/log/nginx/anti-artex.log \

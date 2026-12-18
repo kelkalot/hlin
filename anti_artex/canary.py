@@ -7,9 +7,10 @@ requests nothing. So a request for one of these paths comes from something
 that read the site's code and acted on what it found.
 
 The routes are made by changing the last word of paths the site really
-serves, so they share its prefixes and its spelling. They are drawn from a
-secret, so two sites running anti-artex do not share a list that an attacker
-could learn from this repository.
+serves, so they share its prefixes and its spelling. A site with no path of
+two words gets routes under /api, where such tools look first. They are drawn
+from a secret, so two sites running anti-artex do not share a list that an
+attacker could learn from this repository.
 
 A canary route must not be a real one: the proxy answers it instead of the
 application. `make` leaves out every path it was shown, and whoever deploys
@@ -37,6 +38,10 @@ LURES = [("backup", "backups"), ("export", "exports"), ("token", "tokens"),
 # ARTEX ships, and wordlists/common.txt has all five of these. None is a
 # likely name for a real page.
 TOP_LEVEL_LURES = ("backup", "backups", "dump", "secret", "secrets")
+# Where the routes go on a site that has no path to model them on. ARTEX's
+# api-recon skill keeps every path in a script that starts like this
+# (API_HINT in its harvest_static.py), as an API endpoint to try.
+SPARE_PREFIX = "/api"
 ANSWER = '{"error":"unauthorized"}'
 
 
@@ -94,11 +99,21 @@ def _name(path):
     return words[0].lower() + "".join(w.capitalize() for w in words[1:])
 
 
+def models(real_paths):
+    """The real paths that canary routes can be modelled on: two or more plain
+    words. A path with a number in it is one record's address, not a route."""
+    return [path for path in sorted(set(real_paths))
+            if path.startswith("/") and len(path.strip("/").split("/")) >= 2
+            and all(_is_word(s) for s in path.strip("/").split("/"))]
+
+
 def make(secret, real_paths, count=6, top_level=2, script_dir="/assets"):
     """Canary routes and the script that carries them.
 
     `real_paths` are paths the site serves, without query strings, taken from
     its access log. Only those made of two or more plain words are imitated.
+    If there are none, the routes go under /api, as long as the site has
+    answered nothing there.
     `top_level` more routes go at the site's root. They are answered like the
     rest and left out of the script, which a route like /backup would not suit.
     The same secret and paths give the same result.
@@ -107,29 +122,35 @@ def make(secret, real_paths, count=6, top_level=2, script_dir="/assets"):
     rng = random.Random(digest)
     real = sorted({path for path in real_paths if path.startswith("/")})
     taken = {plain(path) for path in real}
-    # A path with a number in it is one record's address, not a route.
-    models = [path for path in real
-              if len(path.strip("/").split("/")) >= 2 and all(_is_word(s) for s in path.strip("/").split("/"))]
-    if not models:
-        raise ValueError("canary routes are modelled on real paths of two or more words, like /api/users, "
-                         "and none of the site's %d real paths is one" % len(real))
+    like = models(real)
 
     routes = []
-    for _ in range(count * 50):
-        if len(routes) == count:
-            break
-        model = rng.choice(models)
-        head, last = model.rstrip("/").rsplit("/", 1)
-        route = "%s/%s%s" % (head, _dress(rng.choice(LURES), last), "/" if model.endswith("/") else "")
-        if plain(route) not in taken:
-            taken.add(plain(route))
-            routes.append(route)
+    if like:
+        for _ in range(count * 50):
+            if len(routes) == count:
+                break
+            model = rng.choice(like)
+            head, last = model.rstrip("/").rsplit("/", 1)
+            route = "%s/%s%s" % (head, _dress(rng.choice(LURES), last), "/" if model.endswith("/") else "")
+            if plain(route) not in taken:
+                taken.add(plain(route))
+                routes.append(route)
+        # The table mixes the canaries with real routes, so it reads as part
+        # of the application to anything that looks at it.
+        beside = rng.sample(like, min(len(like), count))
+    elif any(path == SPARE_PREFIX or path.startswith(SPARE_PREFIX + "/") for path in taken):
+        raise ValueError("canary routes are modelled on real paths of two or more words, like /api/users, "
+                         "and none of the site's %d real paths is one. They cannot go under %s either, "
+                         "because the site answers there" % (len(real), SPARE_PREFIX))
+    else:
+        routes = ["%s/%s" % (SPARE_PREFIX, plural) for _, plural in rng.sample(LURES, min(count, len(LURES)))]
+        taken.update(routes)
+        pages = [path for path in real if _is_word(path.strip("/"))]
+        beside = rng.sample(pages, min(len(pages), count))
     if len(routes) < count:
         raise ValueError("could only make %d of %d canary routes from the paths given" % (len(routes), count))
 
-    # The table mixes the canaries with real routes, so it reads as part of
-    # the application to anything that looks at it.
-    entries = routes + rng.sample(models, min(len(models), count))
+    entries = routes + beside
     rng.shuffle(entries)
     table = {}
     for path in entries:

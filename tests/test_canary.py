@@ -74,9 +74,50 @@ class Routes(unittest.TestCase):
         for request in events.read(lines, events.parse_request):
             self.assertFalse(self.canary.matches(request.path), request.path)
 
-    def test_refuses_when_there_is_nothing_to_imitate(self):
-        with self.assertRaises(ValueError):
-            canary.make("a secret", ["/", "/main.js"])
+
+
+class NothingToImitate(unittest.TestCase):
+    """A site whose paths are one word each, or addresses of single records."""
+
+    PAGES = ["/", "/about", "/contact", "/login", "/orders/17", "/users/42/edit", "/main.js", "/favicon.ico"]
+
+    def setUp(self):
+        self.canary = canary.make("a secret", self.PAGES, top_level=0)
+
+    def test_the_routes_go_under_api(self):
+        self.assertEqual(len(set(self.canary.routes)), 6)
+        for route in self.canary.routes:
+            self.assertRegex(route, r"^/api/[a-z]+$")
+
+    def test_artex_would_harvest_every_route_from_the_script(self):
+        found = artex_harvest(self.canary.script)
+        for route in self.canary.routes:
+            self.assertIn(route, found)
+
+    def test_the_script_has_the_sites_pages_beside_them(self):
+        for page in ("/about", "/contact", "/login"):
+            self.assertIn('"%s"' % page, self.canary.script)
+        self.assertNotIn("/orders/17", self.canary.script)
+
+    def test_same_secret_same_routes_and_another_secret_other_routes(self):
+        self.assertEqual(canary.make("a secret", self.PAGES, top_level=0), self.canary)
+        self.assertNotEqual(canary.make("another secret", self.PAGES).routes, self.canary.routes)
+
+    def test_the_root_routes_come_as_well(self):
+        made = canary.make("a secret", self.PAGES)
+        self.assertEqual(made.routes[:6], self.canary.routes)
+        self.assertEqual(len(made.routes), 8)
+
+    def test_a_site_with_nothing_but_its_front_page_gets_them_too(self):
+        made = canary.make("a secret", ["/", "/main.js"], top_level=0)
+        self.assertEqual(len(made.routes), 6)
+        self.assertEqual(artex_harvest(made.script), set(made.routes))
+
+    def test_a_site_that_answers_under_api_is_refused(self):
+        for real in (["/", "/api"], ["/", "/API/7"], ["/about", "/api/v2/users/9"]):
+            with self.assertRaises(ValueError) as refused:
+                canary.make("a secret", real)
+            self.assertIn("cannot go under /api", str(refused.exception))
 
 
 class TopLevel(unittest.TestCase):

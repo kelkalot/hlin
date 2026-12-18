@@ -61,6 +61,9 @@ def cmd_canary(args):
     print("canary routes, from %d real paths in %s:" % (len(real), " and ".join(args.access_log)))
     for route in made.routes:
         print("  " + route)
+    if not canary.models(real):
+        print("none of the real paths has two words, like /api/users, to model a route on, "
+              "so the routes in the script are under %s, where the site has answered nothing" % canary.SPARE_PREFIX)
     print("script: %s" % made.script_path)
     print("written to %s: %s, canary-server.conf, canary-inject.conf, canary.json, robots-lines.txt"
           % (out, script_name))

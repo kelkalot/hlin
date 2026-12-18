@@ -184,11 +184,21 @@ class CanaryCommand(unittest.TestCase):
         self.assertIn("4 answered requests", done.stderr)
         self.assertFalse(os.path.exists(self.out))
 
-    def test_a_site_with_no_path_to_model_a_route_on_says_so(self):
+    def test_a_site_with_no_path_to_model_a_route_on_gets_routes_under_api(self):
         self.log(["/", "/about", "/contact"], times=3)
+        done = self.canary()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("so the routes in the script are under /api", done.stdout)
+        with open(os.path.join(self.out, "canary.json")) as handle:
+            routes = json.load(handle)["routes"]
+        self.assertEqual(len([route for route in routes if route.startswith("/api/")]), 6)
+
+    def test_a_site_with_no_path_to_model_a_route_on_and_its_own_api_says_so(self):
+        self.log(["/", "/about", "/api/7"], times=3)
         done = self.canary()
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("none of the site's 3 real paths", done.stderr)
+        self.assertIn("cannot go under /api", done.stderr)
 
     def test_it_counts_a_path_across_the_logs_it_is_given(self):
         # Two answers before logrotate ran and one after make three.
