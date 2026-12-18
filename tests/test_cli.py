@@ -111,6 +111,25 @@ class Commands(unittest.TestCase):
         with open(marks) as handle:
             self.assertEqual(len(handle.readlines()), 2)
 
+    def test_a_log_the_watcher_cannot_read_is_reported(self):
+        # nginx's own "combined" format, as a log has it when the access_log line names no format.
+        with open(self.access, "w") as handle:
+            handle.write('203.0.113.9 - - [18/Dec/2026:22:00:00 +0000] "GET / HTTP/1.1" 200 612 "-" "curl/8.5.0"\n')
+        watcher = subprocess.Popen(
+            [sys.executable, "-m", "anti_artex", "watch", "--access-log", self.access, "--from-start"],
+            cwd=str(REPO), stdout=subprocess.PIPE, text=True)
+        self.addCleanup(watcher.stdout.close)
+        self.addCleanup(watcher.wait)
+        self.addCleanup(watcher.kill)
+        said = ""
+        for line in watcher.stdout:
+            if "could not be read" in line:
+                said = line
+                break
+        self.assertIn("1 line(s)", said)
+        self.assertIn("anti_artex format", said)
+        self.assertIn("203.0.113.9 - -", said)
+
     def test_a_profile_with_a_plain_http_webhook_is_refused(self):
         self.write_profile(alerts={"webhook": "http://hooks.example/secret"})
         listed = self.command("actions")

@@ -200,9 +200,23 @@ def cmd_watch(args):
 
     problem = None
     alert_problem = None
+    unread_told = 0
+    unread_tell_at = 0
     try:
         while True:
             watch_round(watcher, the_gate, say, notes.add if notes else None)
+            # A watcher that cannot read its log finds nothing and looks the
+            # same as a quiet day, so it says so: at once, then once an hour.
+            unread = watcher.skipped.count
+            if unread > unread_told and time.time() >= unread_tell_at:
+                said = ("%d line(s) of %s could not be read as requests. Its access_log has to use the "
+                        "anti_artex format from 'anti-artex nginx-files'. The latest: %.200r"
+                        % (unread - unread_told, args.access_log, watcher.skipped.latest))
+                say("anti-artex: " + said)
+                if notes:
+                    notes.add(said)
+                unread_told = unread
+                unread_tell_at = time.time() + 3600
             if the_gate and the_gate.problem != problem:
                 problem = the_gate.problem
                 say("anti-artex: %s" % (problem or "the proxy has the actions again"))
