@@ -24,6 +24,56 @@ That gives you the `anti-artex` command used below. The virtual environment is t
 
 anti-artex needs Python 3.9 or later and uses only the standard library. pip fetches setuptools to build it. Without installing, `python3 -m anti_artex` from the clone is the same command.
 
+## Quick start
+
+On the host that runs nginx, as root. [tests/install/check.sh](tests/install/check.sh) goes through these steps on fresh hosts.
+
+1. Write the files nginx reads, add four lines to its configuration as shown [below](#setting-nginx-up), and reload it:
+
+   ```bash
+   anti-artex nginx-files --dir /etc/nginx/anti-artex
+   nginx -t && nginx -s reload
+   ```
+
+2. Let the site take traffic for a while, then plant the canary routes. They are modelled on paths the site has answered three times or more.
+
+   ```bash
+   anti-artex canary --access-log /var/log/nginx/anti-artex.log \
+       --secret-file /var/lib/anti-artex/secret --out /etc/nginx/anti-artex
+   nginx -t && nginx -s reload
+   ```
+
+3. Write a profile to `/var/lib/anti-artex/profile.json`. This one starts in shadow mode, which records what it would do and does none of it:
+
+   ```json
+   {
+     "actions": "shadow",
+     "nginx": {
+       "map_file": "/etc/nginx/anti-artex/actors.map",
+       "reload": ["sh", "-c", "nginx -t -q && nginx -s reload"]
+     }
+   }
+   ```
+
+4. Start the service:
+
+   ```bash
+   cp deploy/anti-artex.service /etc/systemd/system/
+   systemctl daemon-reload
+   systemctl enable --now anti-artex
+   ```
+
+5. After a few days, read what it would have done:
+
+   ```bash
+   anti-artex actions --all --profile /var/lib/anti-artex/profile.json
+   journalctl -u anti-artex
+   ```
+
+   Put your monitoring and your own offices in the profile's `"protected"` list, set `"actions"` to `"on"`, and run `systemctl restart anti-artex`.
+
+The sections below say what each step does.
+
 ## What it detects today
 
 Six things, none of them dependent on how fast the attacker's model is. All but the first have been seen in ARTEX's traffic in the range. The canary has been tested against ARTEX's own extraction code and on a proxy, and not yet in a live attack.

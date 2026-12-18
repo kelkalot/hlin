@@ -1,8 +1,9 @@
 #!/bin/sh
 # Runs inside the image, as root, once before the host is restarted and once
-# after. Before: sets nginx and the service up the way the README says, then
-# takes one address from a finding to a slow and to a block. After: checks
-# that the block is still in force, undoes it and stops the service.
+# after. Before: sets nginx and the service up the way the README says, in
+# shadow mode first, then takes one address from a finding to a slow and to a
+# block. After: checks that the block is still in force, undoes it and stops
+# the service.
 set -u
 fails=0
 ok()  { echo "ok    $*"; }
@@ -88,7 +89,7 @@ is "so does the compressed page" "$(curl -s --compressed http://127.0.0.1/ | gre
 echo "== the service"
 cat > $profile <<'PROFILE'
 {
-  "actions": "on",
+  "actions": "shadow",
   "nginx": {
     "map_file": "/etc/nginx/anti-artex/actors.map",
     "reload": ["sh", "-c", "nginx -t -q && nginx -s reload"]
@@ -110,11 +111,23 @@ else
 fi
 rm -f $state/probe
 
-echo "== slow"
+echo "== shadow mode"
 curl -s -o /dev/null -A 'Mozilla/5.0 (spa-api-recon)' "http://$me/api/products/"
 sleep 3
-is "ARTEX's recon User-Agent starts a slow" "$(anti-artex actions --profile $profile | grep -c "slow *$me *active")" 1
-is "the journal has the finding" "$(journalctl -u anti-artex --no-pager -o cat | grep -c "action 1: slow $me")" 1
+is "ARTEX's recon User-Agent is recorded as a slow" "$(anti-artex actions --profile $profile | grep -c "slow *$me *shadow")" 1
+began=$(date +%s)
+for request in 1 2 3; do curl -s -o /dev/null "http://$me/shop/"; done
+took=$(( $(date +%s) - began ))
+if [ "$took" -le 1 ]; then ok "and the address is not slowed"; else bad "the address waited $took s in shadow mode"; fi
+
+echo "== slow, with actions turned on"
+sed -i 's/"shadow"/"on"/' $profile
+systemctl restart anti-artex
+sleep 2
+curl -s -o /dev/null -A 'Mozilla/5.0 (spa-api-recon)' "http://$me/api/products/"
+sleep 3
+is "the same User-Agent now starts a slow" "$(anti-artex actions --profile $profile | grep -c "slow *$me *active")" 1
+is "the journal has the finding" "$(journalctl -u anti-artex --no-pager -o cat | grep -c "action 2: slow $me")" 1
 began=$(date +%s)
 for request in 1 2 3; do curl -s -o /dev/null "http://$me/shop/"; done
 took=$(( $(date +%s) - began ))
