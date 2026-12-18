@@ -8,6 +8,7 @@ dropping connections.
 import ipaddress
 import os
 import subprocess
+import tempfile
 
 
 def actors_map(actions):
@@ -29,10 +30,17 @@ def enforcer(settings):
     reload_command = settings["reload"]
 
     def enforce(actions):
-        partial = map_file + ".new"
-        with open(partial, "w") as handle:
-            handle.write(actors_map(actions))
-        os.replace(partial, map_file)
+        # The watcher, its dashboard and the command line can each do this, so
+        # each writes a file of its own before putting it in place.
+        fd, partial = tempfile.mkstemp(dir=os.path.dirname(map_file) or ".", prefix="actors.", suffix=".new")
+        try:
+            with os.fdopen(fd, "w") as handle:
+                handle.write(actors_map(actions))
+                os.fchmod(handle.fileno(), 0o644)   # nginx may run as another user
+            os.replace(partial, map_file)
+        except BaseException:
+            os.unlink(partial)
+            raise
         done = subprocess.run(reload_command, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         if done.returncode != 0:
             said = done.stderr.strip() or "exit status %d" % done.returncode

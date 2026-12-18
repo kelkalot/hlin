@@ -8,6 +8,7 @@ The design is in [DESIGN.md](DESIGN.md). It is being built in the order given th
 - A [sensor](sensor/README.md): Zeek with JA4 TLS fingerprints.
 - Detection that follows the proxy's access log and the sensor's TLS log as they are written.
 - A first response through nginx: slow an address or block it, inside fixed bounds.
+- A dashboard that shows the flagged addresses and the actions, with an undo button.
 
 ## What it detects today
 
@@ -74,6 +75,24 @@ Three limits:
 - An action applies to an address. An attacker who moves to another address is not slowed or blocked there until a finding is raised for it, and anyone who shares the address with the attacker gets the action too.
 - Expiry is the watcher's work. If the watcher stops, actions in force stay in force until it runs again or you run the `actions` command.
 - A reload that nginx refuses is reported by `watch` and tried again every ten seconds. Until it goes through, nginx keeps its previous list.
+
+## Dashboard
+
+```bash
+python3 -m anti_artex watch --access-log access.log --profile profile.json --dashboard 8750
+```
+
+`watch` then prints an address to open, like `http://127.0.0.1:8750/#Gq3f...`. The page lists the flagged addresses, what was found and a few of their requests, and the actions, each open one with an Undo button. It updates every two seconds.
+
+The part after the `#` is a token, made anew at each start. Nothing is shown or undone without it, and a page on another site cannot use it on your behalf.
+
+The dashboard listens on 127.0.0.1 and speaks plain HTTP. To use it from another machine, forward the port over SSH. `--dashboard ADDRESS:PORT` makes it listen elsewhere, and the token then crosses that network unencrypted.
+
+```bash
+ssh -L 8750:127.0.0.1:8750 you@proxy-host
+```
+
+Paths and User-Agents are the attacker's own text. The page was tested in Chromium 161 with a path and a User-Agent made of HTML and script tags: they were shown as text and nothing ran.
 
 ```bash
 python3 -m unittest discover -s tests -t .

@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 import time
 
-from . import canary, events, gate, nginx
+from . import canary, dashboard, events, gate, nginx
 from .sessions import Sessions
 from .watch import Watcher
 
@@ -136,11 +136,24 @@ def cmd_watch(args):
         " and %s" % args.ssl_log if args.ssl_log else " (no TLS log: the handshake check is off)",
         "" if planted else " (no canary file: the canary check is off)"))
     if the_gate is None:
+        mode = "report"
         say("no profile given: findings are reported and nothing acts on them")
     elif the_gate.profile["actions"] == "shadow":
+        mode = "shadow"
         say("shadow mode: actions are recorded in %s and not carried out" % the_gate.state_file)
     else:
+        mode = "on"
         say("actions are on, through %s" % the_gate.profile["nginx"]["map_file"])
+
+    board = None
+    if args.dashboard:
+        host, _, port = args.dashboard.rpartition(":")
+        # An undo from the page goes through a gate of its own, as one from the command line does.
+        undo = (lambda action_id: open_gate(args.profile).undo(action_id)) if the_gate else None
+        board = dashboard.Dashboard(host.strip("[]") or "127.0.0.1", int(port), undo)
+        board.start()
+        say("dashboard: %s" % board.url())
+
     problem = None
     try:
         while True:
@@ -148,11 +161,16 @@ def cmd_watch(args):
             if the_gate and the_gate.problem != problem:
                 problem = the_gate.problem
                 say("anti_artex: %s" % (problem or "the proxy has the actions again"))
+            if board:
+                board.publish(dashboard.view(watcher.sessions, the_gate.actions() if the_gate else [],
+                                             mode, problem, time.time()))
             time.sleep(0.5)
     except KeyboardInterrupt:
         pass
     finally:
         watcher.close()
+        if board:
+            board.close()
 
 
 def cmd_actions(args):
@@ -207,6 +225,8 @@ def main():
     live.add_argument("--from-start", action="store_true", help="read the logs from their beginning, not only what is new")
     live.add_argument("--profile", help="the profile that says whether and how to act on findings; "
                                         "without it, findings are only reported")
+    live.add_argument("--dashboard", metavar="[ADDRESS:]PORT",
+                      help="serve the dashboard here, on 127.0.0.1 unless an address is given")
     live.set_defaults(func=cmd_watch)
 
     listing = sub.add_parser("actions", help="list the actions that are open")
