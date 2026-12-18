@@ -14,8 +14,14 @@ from .canary import plain
 
 # Every signal a session can raise. The gate's playbook is checked against this list.
 SIGNALS = ("canary", "artex-user-agent", "scanner-user-agent", "secret-file", "artex-announced",
-           "norma-user-agent", "tls-name-mismatch")
+           "norma-user-agent", "refused-burst", "tls-name-mismatch")
 EXAMPLES_KEPT = 3
+# Sign-in guessing by a tool: this many POSTs to one path refused within this
+# many seconds. In the range ARTEX's agent sent 6 and then 18 inside a second
+# with curl, and no shopper was refused twice within a minute.
+REFUSED_BURST = 5
+REFUSED_BURST_SECONDS = 5.0
+REFUSED_PATHS_KEPT = 8
 HANDSHAKES_KEPT = 200000
 
 
@@ -37,6 +43,7 @@ class Session:
         self.requests = 0
         self.findings = {}
         self.fresh = []     # findings not yet handed to whoever is watching
+        self._refused = collections.OrderedDict()   # path -> when its latest refused POSTs came
 
     def _found(self, signal, confidence, summary, request):
         finding = self.findings.get(signal)
@@ -65,6 +72,17 @@ class Session:
                                 "asked for %s, which holds secrets where it exists and which no page links to"
                                 % name, request)
                     break
+
+        if request.method == "POST" and request.status in (401, 403):
+            times = self._refused.setdefault(request.path, collections.deque(maxlen=REFUSED_BURST))
+            self._refused.move_to_end(request.path)
+            if len(self._refused) > REFUSED_PATHS_KEPT:
+                self._refused.popitem(last=False)
+            times.append(request.start)
+            if len(times) == REFUSED_BURST and times[-1] - times[0] <= REFUSED_BURST_SECONDS:
+                self._found("refused-burst", "medium",
+                            "%d POSTs to %s were refused within %d seconds, faster than a person signs in"
+                            % (REFUSED_BURST, request.path, REFUSED_BURST_SECONDS), request)
 
         agent = request.user_agent
         for mark, owner in artex.USER_AGENT_MARKS.items():

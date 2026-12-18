@@ -76,11 +76,12 @@ The sections below say what each step does.
 
 ## What it detects today
 
-Six things, none of them dependent on how fast the attacker's model is. All six have been seen in ARTEX's traffic in the range.
+Seven things, none of them dependent on how fast the attacker's model is. All seven have been seen in ARTEX's traffic in the range.
 
 - **Canary routes.** `canary` makes API paths that look like your site's own, puts them in a small script for your proxy to add to each page, and has the proxy answer them. Browsers never request them. Tools that harvest endpoints from JavaScript do, and ARTEX's `api-recon` skill is one. So does an agent that reads the script itself: in the range ARTEX's agent fetched it 70 minutes into a run and eight minutes later asked for every path in it, the canary routes included. Two more routes go at the top level, such as `/backups`, for a scanner that tries a wordlist against the site's root. In the range ARTEX's ffuf did that with the 964 words ARTEX ships, in 3.4 seconds, and all five words these routes are picked from are in ARTEX's lists. A search crawler can find the routes in the script too: [New Relic's documentation](https://docs.newrelic.com/docs/browser/new-relic-browser/troubleshooting/google-indexing-unknown-paths/) says Google stores strings like these "as potential paths for your site" and tries them. `canary` therefore also writes lines for your `robots.txt` that disallow the routes. Add them before you turn actions on.
 - **ARTEX's own marks** in the User-Agent, taken from its source.
 - **The fetch tool of ARTEX's agent library.** ARTEX's agent is built on Norma, whose fetch tool sends `norma/0.4`. It came once in a 90-minute run in the range. Any agent built on Norma sends it, an attacker's or not, so it is reported at medium confidence and leads to no action on its own.
+- **A burst of refused sign-ins.** Five POSTs to one path, refused within five seconds. In the range ARTEX's agent guessed passwords with curl, 6 and then 18 attempts inside a second, while a shopper who mistyped a password was refused once or twice. It is reported at medium confidence and leads to no action on its own, because the range's shoppers are the only ordinary traffic it has been tried on. In the run with ARTEX's recording off, the first burst came five minutes in, before anything else anti-artex looks for.
 - **A stock scanner's User-Agent.** ARTEX's worker image carries `ffuf`, and an agent that runs it without renaming it sends `Fuzz Faster U Fool`. In one run in the range it sent 115 requests in 2.3 seconds under that name, for paths such as `/.env` and `/.git/config`.
 - **A request for a secret file.** `/.env`, `/.git`, `/.svn`, `/.htaccess` and `/.htpasswd` hold secrets where they exist, and no page links to them. The wordlist ARTEX ships for ffuf has the first four, and the list its agent wrote for itself in the range had all five. Any scanner asks for these, so this finding says an address is probing and not who is behind it.
 - **A client name that does not fit its TLS handshake.** ARTEX's recording proxy re-does the handshake with Go's TLS library, so a request that says `curl` or `Mozilla` arrives with Go's fingerprint. That proxy is off in ARTEX by default. Its docs tell anyone running it on a self-hosted model to turn it on, and every run in the range so far had it on. An ARTEX left as it ships does not raise this finding.
@@ -109,7 +110,9 @@ Nothing, unless you give `watch` a profile with `--profile`. With one, a fixed t
 | A canary route was requested | block: nginx answers the address with 403 | 24 hours |
 | ARTEX's recon User-Agent, a stock scanner's, or a request for a secret file | slow: nginx queues the address's requests ten seconds apart and sends its replies at 512 bytes a second | 1 hour |
 
-A handshake that does not fit the client name leads to no action on its own, and neither does Norma's User-Agent.
+A handshake that does not fit the client name leads to no action on its own. Neither does Norma's User-Agent or a burst of refused sign-ins.
+
+A `"playbook"` in the profile changes the table. It maps a finding's name to `"slow"`, `"block"` or `"none"`, as in `{"refused-burst": "slow", "secret-file": "none"}`. The names are `canary`, `artex-user-agent`, `scanner-user-agent`, `secret-file`, `norma-user-agent`, `refused-burst`, `tls-name-mismatch` and `artex-announced`.
 
 A profile is a JSON file:
 

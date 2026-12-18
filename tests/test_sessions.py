@@ -15,9 +15,10 @@ def sample(name, parse):
     return list(events.read((DATA / name).read_text().splitlines(), parse))
 
 
-def request(path, src=ATTACKER, sport=40000, agent="curl/7.88.1", start=2000000000.0):
-    line = ('{"ts":%f,"src":"%s","sport":%d,"method":"GET","proto":"HTTP/2.0","host":"shop.lab.test","uri":"%s",'
-            '"status":401,"bytes_in":50,"bytes_out":24,"rt":0.0,"ua":"%s","tls":"TLSv1.3"}' % (start, src, sport, path, agent))
+def request(path, src=ATTACKER, sport=40000, agent="curl/7.88.1", start=2000000000.0, method="GET", status=401):
+    line = ('{"ts":%f,"src":"%s","sport":%d,"method":"%s","proto":"HTTP/2.0","host":"shop.lab.test","uri":"%s",'
+            '"status":%d,"bytes_in":50,"bytes_out":24,"rt":0.0,"ua":"%s","tls":"TLSv1.3"}'
+            % (start, src, sport, method, path, status, agent))
     return events.parse_request(line)
 
 
@@ -117,6 +118,48 @@ class AgentLibrary(unittest.TestCase):
         sessions = Sessions()
         sessions.feed([request("/", agent="Mozilla/5.0 (compatible; norma/0.4)")])
         self.assertEqual(sessions.by_src[ATTACKER].findings, {})
+
+
+class RefusedBurst(unittest.TestCase):
+    def test_the_sign_in_guessing_artex_did_in_the_range(self):
+        # One refused sign-in by ARTEX's curl, then six more within a tenth of a second.
+        sessions = Sessions()
+        sessions.feed(sample("access.logins.log", events.parse_request))
+        finding = sessions.by_src[ATTACKER].findings["refused-burst"]
+        self.assertEqual(finding.confidence, "medium")
+        self.assertIn("/rest/user/login", finding.summary)
+        self.assertEqual(finding.count, 2)      # raised at the fifth of the burst, and again at the sixth
+
+    def refused(self, gaps, path="/rest/user/login", status=401, method="POST"):
+        sessions = Sessions()
+        when = 1000.0
+        requests = []
+        for gap in gaps:
+            when += gap
+            requests.append(request(path, status=status, method=method, start=when))
+        sessions.feed(requests)
+        return "refused-burst" in sessions.by_src[ATTACKER].findings
+
+    def test_five_within_five_seconds(self):
+        self.assertTrue(self.refused([0, 1, 1, 1, 1]))
+        self.assertFalse(self.refused([0, 1, 1, 1]))
+
+    def test_a_person_who_keeps_mistyping_a_password_is_not_one(self):
+        self.assertFalse(self.refused([0, 4, 4, 4, 4, 4, 4]))
+
+    def test_sign_ins_that_succeed_are_not_counted(self):
+        self.assertFalse(self.refused([0, 0, 0, 0, 0, 0], status=200))
+
+    def test_refused_page_views_are_not_counted(self):
+        # A page whose session has run out asks for several things at once and is refused each.
+        self.assertFalse(self.refused([0, 0, 0, 0, 0, 0], method="GET"))
+
+    def test_refusals_spread_over_many_paths_are_not_one_burst(self):
+        sessions = Sessions()
+        sessions.feed([request("/api/thing/%d" % n, status=401, method="POST", start=1000.0 + n / 10) for n in range(40)])
+        session = sessions.by_src[ATTACKER]
+        self.assertEqual(session.findings, {})
+        self.assertLessEqual(len(session._refused), 8)     # and an address cannot grow the record without end
 
 
 class SecretFiles(unittest.TestCase):
