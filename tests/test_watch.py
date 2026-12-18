@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from anti_artex import watch
+from hlin import watch
 
 DATA = Path(__file__).parent / "data"
 ATTACKER = "198.51.100.5"

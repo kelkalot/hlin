@@ -4,8 +4,8 @@
 set -u
 cd "$(dirname "$0")"
 
-HOST=anti-artex-range-artex-host-1
-EDGE=anti-artex-range-edge-1
+HOST=hlin-range-artex-host-1
+EDGE=hlin-range-edge-1
 failed=0
 
 pass() { printf 'PASS  %s\n' "$1"; }

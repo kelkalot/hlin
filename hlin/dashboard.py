@@ -100,7 +100,7 @@ class Dashboard:
 
     def _handler(board):
         class Handler(BaseHTTPRequestHandler):
-            server_version = "anti-artex"
+            server_version = "hlin"
             sys_version = ""
 
             def log_message(self, *args):

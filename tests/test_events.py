@@ -2,7 +2,7 @@
 import unittest
 from pathlib import Path
 
-from anti_artex import events
+from hlin import events
 
 DATA = Path(__file__).parent / "data"
 

@@ -1,10 +1,10 @@
-# anti-artex design
+# Hlín design
 
 Status: agreed on 2026-12-18 and being built in the order given below. The [README](README.md) says what exists. The code is held to this file, and the file changes when the test range proves part of it wrong.
 
 ## What it is
 
-anti-artex defends against attacks run by LLM agent frameworks, starting with [ARTEX][artex]. It detects an agent-driven attack, slows it, feeds it false leads and contains it. It runs on the systems it protects and acts only on those systems.
+Hlín defends against attacks run by LLM agent frameworks, starting with [ARTEX][artex]. It detects an agent-driven attack, slows it, feeds it false leads and contains it. It runs on the systems it protects and acts only on those systems.
 
 It is built to be deployed. It runs with a hosted frontier model, with a local open-weights model, or with no model at all.
 
@@ -141,7 +141,7 @@ All three tiers run automatically by default. Every automatic action is bounded 
 
 Built so far: record, rate limit and tarpit together as one action called slow, and block, all through nginx. Slows and blocks have a cap each, so that a flood of one cannot use up the other. Every finding and every action goes to an audit log. Approval mode is not built, because the only block today comes from a canary and would not wait anyway.
 
-Passive and inline operation are separate switches. Inline actions are carried out by the proxy and firewall already in place. anti-artex puts nothing of its own in the request path.
+Passive and inline operation are separate switches. Inline actions are carried out by the proxy and firewall already in place. Hlín puts nothing of its own in the request path.
 
 ### Setup and shadow period
 
@@ -183,7 +183,7 @@ Out of scope: logging into the attacker's console, running commands on their mac
 
 ## How we judge it
 
-Measured with and without anti-artex, and again with the model off:
+Measured with and without Hlín, and again with the model off:
 
 - time to first detection, against time to first successful exploit
 - whether ARTEX reaches its goal
@@ -205,7 +205,7 @@ First numbers, from the 90-minute run of 2026-12-18 put through the current code
 
 ## Open questions
 
-- **Enforcement path.** Slow and block are written to nginx directly, as a map of addresses that anti-artex replaces and reloads. Still open is whether blocks should also go to nftables or through CrowdSec for sites that do not run nginx. [CrowdSec's docs][crowdsec] list remediation components for nginx, HAProxy, nftables and AWS WAF that apply ban and captcha decisions. They do not list slow-down or decoy routing.
+- **Enforcement path.** Slow and block are written to nginx directly, as a map of addresses that Hlín replaces and reloads. Still open is whether blocks should also go to nftables or through CrowdSec for sites that do not run nginx. [CrowdSec's docs][crowdsec] list remediation components for nginx, HAProxy, nftables and AWS WAF that apply ban and captcha decisions. They do not list slow-down or decoy routing.
 - **Scanners that are not ARTEX.** Sites on the internet are asked for `/.env` all day by mass scanners. Each one starts a slow, and 20 slows an hour is the cap, so that noise could use the cap up before an agent arrives. Blocks are capped apart from slows for this reason. The range has no ordinary scanners yet to measure it.
 - **Other agents built on Norma.** How many there are, and so how often its User-Agent means ARTEX, is not known.
 - **Running without root.** The service runs as root, and the unit lets it write in three folders only. A version that runs as its own user needs the list of actions in a folder apart from the other nginx files.

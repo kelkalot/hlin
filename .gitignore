@@ -27,5 +27,5 @@ range/console.secret
 
 # Lab certificate authority, generated per lab
 range/edge/ca/
-range/edge/anti-artex/
+range/edge/hlin/
 range/canary.secret

@@ -12,7 +12,7 @@ is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: expected $3, got $2"; fi
 status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 finish() {
     if [ "$fails" -gt 0 ]; then
-        echo "== the service's journal"; journalctl -u anti-artex --no-pager -o cat | tail -n 40
+        echo "== the service's journal"; journalctl -u hlin --no-pager -o cat | tail -n 40
         echo "== audit log"; cat $state/audit.log
         echo "== nginx's error log"; cat /var/log/nginx/error.log
     fi
@@ -21,20 +21,20 @@ finish() {
 }
 
 me=$(hostname -i | awk '{print $1}')    # not loopback, which is protected
-state=/var/lib/anti-artex
+state=/var/lib/hlin
 profile=$state/profile.json
 
 if [ "${1:-}" = restarted ]; then
     echo "== after a restart of the host"
     is "nginx is running" "$(systemctl is-active nginx)" active
-    is "anti-artex is running" "$(systemctl is-active anti-artex)" active
+    is "hlin is running" "$(systemctl is-active hlin)" active
     is "the blocked address is still refused" "$(status "http://$me/shop/")" 403
-    id=$(anti-artex actions --profile $profile | awk -v me="$me" '$2 == "block" && $3 == me {print $1}')
-    anti-artex undo "$id" --profile $profile > /dev/null
+    id=$(hlin actions --profile $profile | awk -v me="$me" '$2 == "block" && $3 == me {print $1}')
+    hlin undo "$id" --profile $profile > /dev/null
     sleep 1
     is "undone, it is served again" "$(status "http://$me/shop/")" 200
-    systemctl stop anti-artex
-    is "the service stops with status 0" "$(systemctl show anti-artex -p ExecMainStatus --value)" 0
+    systemctl stop hlin
+    is "the service stops with status 0" "$(systemctl show hlin -p ExecMainStatus --value)" 0
     finish
 fi
 
@@ -51,22 +51,22 @@ fi
 
 echo "== nginx"
 began=$(date +%s)
-anti-artex nginx-files --dir /etc/nginx/anti-artex > /dev/null
+hlin nginx-files --dir /etc/nginx/hlin > /dev/null
 # 127.0.0.1 stands in for a load balancer that names the visitor in a header.
-cat > /etc/nginx/conf.d/anti-artex.conf <<'HTTP'
+cat > /etc/nginx/conf.d/hlin.conf <<'HTTP'
 set_real_ip_from 127.0.0.1;
 real_ip_header X-Forwarded-For;
-include /etc/nginx/anti-artex/http.conf;
+include /etc/nginx/hlin/http.conf;
 HTTP
 cat > /etc/nginx/sites-available/default <<'SITE'
 server {
     listen 80 default_server;
     root /var/www/html;
-    include /etc/nginx/anti-artex/server.conf;
+    include /etc/nginx/hlin/server.conf;
     access_log /var/log/nginx/access.log;
-    access_log /var/log/nginx/anti-artex.log anti_artex;
+    access_log /var/log/nginx/hlin.log hlin;
     location / {
-        include /etc/nginx/anti-artex/canary-inject*.conf;
+        include /etc/nginx/hlin/canary-inject*.conf;
         try_files $uri $uri/ =404;
     }
 }
@@ -74,7 +74,7 @@ server {
 server {
     listen 8081;
     root /var/www/html;
-    access_log /var/log/nginx/anti-artex.log anti_artex;
+    access_log /var/log/nginx/hlin.log hlin;
 }
 SITE
 mkdir -p /var/www/html/shop /var/www/html/api/products /var/www/html/account
@@ -90,8 +90,8 @@ for round in 1 2 3; do
 done
 
 mkdir -p $state
-anti-artex canary --access-log /var/log/nginx/anti-artex.log --secret-file $state/secret \
-    --out /etc/nginx/anti-artex > /dev/null
+hlin canary --access-log /var/log/nginx/hlin.log --secret-file $state/secret \
+    --out /etc/nginx/hlin > /dev/null
 if nginx -t -q && systemctl reload nginx; then ok "nginx takes the canary files"; else bad "nginx refuses the canary files"; fi
 sleep 1
 is "the page carries the canary script" "$(curl -s http://127.0.0.1/ | grep -c 'routes\.[0-9a-f]*\.js')" 1
@@ -102,18 +102,18 @@ cat > $profile <<'PROFILE'
 {
   "actions": "shadow",
   "nginx": {
-    "map_file": "/etc/nginx/anti-artex/actors.map",
+    "map_file": "/etc/nginx/hlin/actors.map",
     "reload": ["sh", "-c", "nginx -t -q && nginx -s reload"]
   }
 }
 PROFILE
-cp /src/deploy/anti-artex.service /etc/systemd/system/
+cp /src/deploy/hlin.service /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable -q --now anti-artex
+systemctl enable -q --now hlin
 sleep 2
-is "anti-artex is running" "$(systemctl is-active anti-artex)" active
+is "hlin is running" "$(systemctl is-active hlin)" active
 ok "set up in $(( $(date +%s) - began )) s"
-pid=$(systemctl show anti-artex -p MainPID --value)
+pid=$(systemctl show hlin -p MainPID --value)
 inside() { nsenter -t "$pid" -m "$@" 2> /dev/null; }
 if inside touch $state/probe && ! inside touch /etc/nginx/nginx.conf; then
     ok "the service can write to its own folder and not to nginx's configuration"
@@ -125,7 +125,7 @@ rm -f $state/probe
 echo "== shadow mode"
 curl -s -o /dev/null -A 'Mozilla/5.0 (spa-api-recon)' "http://$me/api/products/"
 sleep 3
-is "ARTEX's recon User-Agent is recorded as a slow" "$(anti-artex actions --profile $profile | grep -c "slow *$me *shadow")" 1
+is "ARTEX's recon User-Agent is recorded as a slow" "$(hlin actions --profile $profile | grep -c "slow *$me *shadow")" 1
 began=$(date +%s)
 for request in 1 2 3; do curl -s -o /dev/null "http://$me/shop/"; done
 took=$(( $(date +%s) - began ))
@@ -133,12 +133,12 @@ if [ "$took" -le 1 ]; then ok "and the address is not slowed"; else bad "the add
 
 echo "== slow, with actions turned on"
 sed -i 's/"shadow"/"on"/' $profile
-systemctl restart anti-artex
+systemctl restart hlin
 sleep 2
 curl -s -o /dev/null -A 'Mozilla/5.0 (spa-api-recon)' "http://$me/api/products/"
 sleep 3
-is "the same User-Agent now starts a slow" "$(anti-artex actions --profile $profile | grep -c "slow *$me *active")" 1
-is "the journal has the finding" "$(journalctl -u anti-artex --no-pager -o cat | grep -c "action 2: slow $me")" 1
+is "the same User-Agent now starts a slow" "$(hlin actions --profile $profile | grep -c "slow *$me *active")" 1
+is "the journal has the finding" "$(journalctl -u hlin --no-pager -o cat | grep -c "action 2: slow $me")" 1
 began=$(date +%s)
 for request in 1 2 3; do curl -s -o /dev/null "http://$me/shop/"; done
 took=$(( $(date +%s) - began ))
@@ -151,11 +151,11 @@ if [ "$took" -le 1 ]; then ok "another address is served at once"; else bad "ano
 echo "== block, after logrotate has rotated nginx's logs"
 logrotate -f /etc/logrotate.d/nginx
 sleep 2
-is "the log was rotated" "$(ls /var/log/nginx/ | grep -c '^anti-artex\.log\.1')" 1
-route=$(python3 -c "import json; print(json.load(open('/etc/nginx/anti-artex/canary.json'))['routes'][0])")
+is "the log was rotated" "$(ls /var/log/nginx/ | grep -c '^hlin\.log\.1')" 1
+route=$(python3 -c "import json; print(json.load(open('/etc/nginx/hlin/canary.json'))['routes'][0])")
 is "a canary route answers" "$(status "http://$me$route")" 401
 sleep 3
-is "and starts a block" "$(anti-artex actions --profile $profile | grep -c "block *$me *active")" 1
+is "and starts a block" "$(hlin actions --profile $profile | grep -c "block *$me *active")" 1
 is "the address is refused" "$(status "http://$me/shop/")" 403
 is "another address is not" "$(status http://127.0.0.1/shop/)" 200
 
@@ -163,24 +163,24 @@ echo "== visitors behind a load balancer"
 forwarded() { status -H "X-Forwarded-For: $1" "http://127.0.0.1$2"; }
 is "a canary route answers a forwarded visitor" "$(forwarded 203.0.113.9 "$route")" 401
 sleep 3
-is "which starts a block for the visitor's own address" "$(anti-artex actions --profile $profile | grep -c "block *203.0.113.9 *active")" 1
+is "which starts a block for the visitor's own address" "$(hlin actions --profile $profile | grep -c "block *203.0.113.9 *active")" 1
 is "that visitor is refused" "$(forwarded 203.0.113.9 /shop/)" 403
 is "another visitor behind the same load balancer is not" "$(forwarded 203.0.113.10 /shop/)" 200
-is "the watcher read every line of the log" "$(journalctl -u anti-artex --no-pager -o cat | grep -c 'could not be read')" 0
+is "the watcher read every line of the log" "$(journalctl -u hlin --no-pager -o cat | grep -c 'could not be read')" 0
 
 echo "== a server block left without the include"
 sleep 3     # the watcher gives nginx five seconds after a block before it judges
 is "the watcher has seen nginx carry out every action so far" \
-    "$(journalctl -u anti-artex --no-pager -o cat | grep -c 'not carrying out')" 0
+    "$(journalctl -u hlin --no-pager -o cat | grep -c 'not carrying out')" 0
 is "the blocked address is served there" "$(status "http://$me:8081/shop/")" 200
 sleep 2
 is "and the watcher says that nginx is not carrying the block out" \
-    "$(journalctl -u anti-artex --no-pager -o cat | grep -c "nginx is not carrying out the block of $me: it answered GET /shop/ with status 200")" 1
+    "$(journalctl -u hlin --no-pager -o cat | grep -c "nginx is not carrying out the block of $me: it answered GET /shop/ with status 200")" 1
 is "which the audit log has too" "$(grep -c '"not-carried-out"' $state/audit.log)" 1
 
 echo "== files"
 is "audit.log is private" "$(stat -c %a $state/audit.log)" 600
 is "actions.json is private" "$(stat -c %a $state/actions.json)" 600
 is "the secret is private" "$(stat -c %a $state/secret)" 600
-is "nginx's workers can read the list of actions" "$(stat -c %a /etc/nginx/anti-artex/actors.map)" 644
+is "nginx's workers can read the list of actions" "$(stat -c %a /etc/nginx/hlin/actors.map)" 644
 finish

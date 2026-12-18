@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Hlín: an elm tree">
+  <title>Hlín</title>
+  <!-- A wych elm in one colour. The trunk widens into the underside of the
+       crown, and the limbs are cut out of the crown above the join. -->
+  <mask id="crown">
+    <g fill="#fff">
+      <circle cx="64" cy="30" r="21"/>
+      <circle cx="42" cy="37" r="20"/>
+      <circle cx="86" cy="37" r="20"/>
+      <circle cx="26" cy="54" r="17"/>
+      <circle cx="102" cy="54" r="17"/>
+      <circle cx="46" cy="60" r="22"/>
+      <circle cx="82" cy="60" r="22"/>
+      <circle cx="64" cy="66" r="20"/>
+      <circle cx="22" cy="71" r="10"/>
+      <circle cx="106" cy="71" r="10"/>
+    </g>
+    <g fill="none" stroke="#000" stroke-linecap="round">
+      <path d="M64 76 V34" stroke-width="4"/>
+      <path d="M63 76 C61 62 56 48 49 37" stroke-width="3.5"/>
+      <path d="M65 76 C67 62 72 48 79 37" stroke-width="3.5"/>
+      <path d="M62 76 C59 65 51 57 40 54 C33 52 27 55 23 61" stroke-width="4"/>
+      <path d="M66 76 C69 65 77 57 88 54 C95 52 101 55 105 61" stroke-width="4"/>
+    </g>
+  </mask>
+  <g fill="#000">
+    <rect width="128" height="128" mask="url(#crown)"/>
+    <path d="M53 122 C57 113 59 105 59 99 C59 92 55 87 46 82 L46 80 L82 80 L82 82 C73 87 69 92 69 99 C69 105 71 113 75 122 Z"/>
+  </g>
+</svg>

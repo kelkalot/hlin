@@ -1,17 +1,17 @@
-# Runs `anti-artex watch` as a service. Copy to /etc/systemd/system/, change
+# Runs `hlin watch` as a service. Copy to /etc/systemd/system/, change
 # the paths below if yours differ, then:
-#     systemctl daemon-reload && systemctl enable --now anti-artex
-# What it finds and does is in the journal: journalctl -u anti-artex
+#     systemctl daemon-reload && systemctl enable --now hlin
+# What it finds and does is in the journal: journalctl -u hlin
 
 [Unit]
-Description=anti-artex, watching nginx's log for agent-driven attacks
+Description=hlin, watching nginx's log for agent-driven attacks
 After=nginx.service
 
 [Service]
-ExecStart=/usr/local/bin/anti-artex watch \
-    --access-log /var/log/nginx/anti-artex.log \
-    --canary /etc/nginx/anti-artex/canary.json \
-    --profile /var/lib/anti-artex/profile.json
+ExecStart=/usr/local/bin/hlin watch \
+    --access-log /var/log/nginx/hlin.log \
+    --canary /etc/nginx/hlin/canary.json \
+    --profile /var/lib/hlin/profile.json
 Restart=on-failure
 RestartSec=5
 
@@ -21,7 +21,7 @@ RestartSec=5
 # `nginx -t` opens before a reload.
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/var/lib/anti-artex /etc/nginx/anti-artex /var/log/nginx
+ReadWritePaths=/var/lib/hlin /etc/nginx/hlin /var/log/nginx
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

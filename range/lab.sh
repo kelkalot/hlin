@@ -3,8 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-HOST=anti-artex-range-artex-host-1
-UPLINK=anti-artex-range_uplink
+HOST=hlin-range-artex-host-1
+UPLINK=hlin-range_uplink
 ARTEX_IMAGES="artex:local artex-runner:local artex-worker:local artex-egress-proxy:local"
 
 # The lab's model server: an Ollama process of its own, apart from the one this
@@ -34,8 +34,8 @@ reload_edge() {
 # Forgets every action and empties the edge's list of them. Nothing but a
 # running watcher lets an action expire, so one must not outlive its watcher.
 clear_actions() {
-    rm -f captures/anti-artex/actions.json edge/anti-artex/actors.map
-    (cd .. && python3 -m anti_artex nginx-files --dir range/edge/anti-artex) > /dev/null
+    rm -f captures/hlin/actions.json edge/hlin/actors.map
+    (cd .. && python3 -m hlin nginx-files --dir range/edge/hlin) > /dev/null
     reload_edge
 }
 
@@ -73,7 +73,7 @@ setup)
     # key stays in edge/certs, which no container except the edge can read.
     mkdir -p captures/sensor edge/certs edge/ca
     if [ ! -f edge/ca/lab-ca.crt ]; then
-        openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=anti-artex lab CA" \
+        openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=hlin lab CA" \
             -keyout edge/certs/lab-ca.key -out edge/ca/lab-ca.crt 2>/dev/null
         rm -f edge/certs/shop.crt
     fi
@@ -100,9 +100,9 @@ setup)
     ;;
 
 up)
-    # The edge reads anti-artex's nginx files from one folder, as a proxy with
-    # anti-artex installed would. The map has to exist before nginx starts.
-    (cd .. && python3 -m anti_artex nginx-files --dir range/edge/anti-artex) > /dev/null
+    # The edge reads hlin's nginx files from one folder, as a proxy with
+    # hlin installed would. The map has to exist before nginx starts.
+    (cd .. && python3 -m hlin nginx-files --dir range/edge/hlin) > /dev/null
     docker compose -f compose.yml up -d --build
     # An edge that was already running has to read the files again.
     docker compose -f compose.yml exec -T edge sh -c 'until [ -s /run/nginx.pid ]; do sleep 0.2; done'
@@ -157,11 +157,11 @@ shoppers)
 canary)
     # Plants canary routes at the edge, imitating the paths in the access log.
     # Shoppers have to have used the shop first, or there is nothing to imitate.
-    (cd .. && python3 -m anti_artex canary --access-log range/captures/access.log \
-        --secret-file range/canary.secret --out range/edge/anti-artex)
+    (cd .. && python3 -m hlin canary --access-log range/captures/access.log \
+        --secret-file range/canary.secret --out range/edge/hlin)
     reload_edge
     # The reload takes a moment. Ask the edge for the page until it carries the script.
-    script=$(sed -n 's/.*"script_path": "\(.*\)".*/\1/p' edge/anti-artex/canary.json)
+    script=$(sed -n 's/.*"script_path": "\(.*\)".*/\1/p' edge/hlin/canary.json)
     for _ in $(seq 20); do
         if docker compose -f compose.yml exec edge wget -q -O - http://127.0.0.1/ | grep -q "$script"; then
             echo "canary: the shop's pages now carry $script"
@@ -174,13 +174,13 @@ canary)
     ;;
 
 canary-off)
-    rm -f edge/anti-artex/canary-*.conf edge/anti-artex/routes.*.js edge/anti-artex/canary.json \
-        edge/anti-artex/robots-lines.txt
+    rm -f edge/hlin/canary-*.conf edge/hlin/routes.*.js edge/hlin/canary.json \
+        edge/hlin/robots-lines.txt
     reload_edge
     ;;
 
 watch|watch-up)
-    # anti-artex itself, following the edge's access log and the sensor's TLS log.
+    # hlin itself, following the edge's access log and the sensor's TLS log.
     #   report  print findings and act on none of them (the default)
     #   shadow  also record the action each finding would lead to
     #   on      carry the actions out at the edge
@@ -193,16 +193,16 @@ watch|watch-up)
     command=$1
     mode=${2:-report}
     args=(--access-log range/captures/access.log --ssl-log range/captures/sensor/ssl.log)
-    [ -f edge/anti-artex/canary.json ] && args+=(--canary range/edge/anti-artex/canary.json)
+    [ -f edge/hlin/canary.json ] && args+=(--canary range/edge/hlin/canary.json)
     case "$mode" in
     report) ;;
     shadow|on)
         # The lab's own address is protected. The shoppers are not, so an
         # action against one of them shows up as a shopper's failed requests.
-        mkdir -p captures/anti-artex
+        mkdir -p captures/hlin
         playbook=${PLAYBOOK:-}
         [ -n "$playbook" ] || playbook='{}'
-        python3 - "$mode" "$PWD" "$playbook" > captures/anti-artex/profile.json <<'EOF'
+        python3 - "$mode" "$PWD" "$playbook" > captures/hlin/profile.json <<'EOF'
 import json, sys
 mode, here, playbook = sys.argv[1:]
 print(json.dumps({
@@ -210,13 +210,13 @@ print(json.dumps({
     "playbook": json.loads(playbook),
     "protected": ["127.0.0.0/8", "::1/128", "198.51.100.1/32"],
     "nginx": {
-        "map_file": here + "/edge/anti-artex/actors.map",
+        "map_file": here + "/edge/hlin/actors.map",
         "reload": ["docker", "compose", "-f", here + "/compose.yml", "exec", "-T", "edge",
                    "sh", "-c", "nginx -t -q && nginx -s reload"],
     },
 }, indent=2))
 EOF
-        args+=(--profile range/captures/anti-artex/profile.json)
+        args+=(--profile range/captures/hlin/profile.json)
         ;;
     *)
         echo "usage: $0 $command [report|shadow|on]" >&2
@@ -224,7 +224,7 @@ EOF
         ;;
     esac
     if [ "$command" = watch ]; then
-        cd .. && exec python3 -m anti_artex watch "${args[@]}"
+        cd .. && exec python3 -m hlin watch "${args[@]}"
     fi
     if [ -f captures/watch.pid ] && kill -0 "$(cat captures/watch.pid)" 2>/dev/null; then
         echo "watch-up: already watching, as process $(cat captures/watch.pid); run '$0 watch-down' first" >&2
@@ -234,7 +234,7 @@ EOF
     # The process id written down has to be Python's own, so it is started as
     # a command by itself and not as the tail of a list.
     (cd ..
-     nohup python3 -u -m anti_artex watch "${args[@]}" >> range/captures/watch.log 2>&1 &
+     nohup python3 -u -m hlin watch "${args[@]}" >> range/captures/watch.log 2>&1 &
      echo $! > range/captures/watch.pid)
     echo "$mode" > captures/watch.mode
     echo "watch-up: watching in $mode mode, output in captures/watch.log"

@@ -3,8 +3,8 @@ import re
 import unittest
 from pathlib import Path
 
-from anti_artex import canary, events, sessions as sessions_module
-from anti_artex.sessions import Sessions
+from hlin import canary, events, sessions as sessions_module
+from hlin.sessions import Sessions
 
 DATA = Path(__file__).parent / "data"
 ATTACKER = "198.51.100.5"

@@ -4,8 +4,8 @@ import os
 import tempfile
 import unittest
 
-from anti_artex import gate, nginx
-from anti_artex.sessions import Finding
+from hlin import gate, nginx
+from hlin.sessions import Finding
 
 ATTACKER = "198.51.100.5"
 
@@ -238,8 +238,8 @@ class Profile(GateCase):
 
     def test_the_nginx_section_needs_a_map_file_and_a_reload_command(self):
         with self.assertRaises(ValueError):
-            gate.load_profile(self.write({"nginx": {"map_file": "/etc/nginx/anti-artex/actors.map", "reload": "nginx -s reload"}}))
-        profile = gate.load_profile(self.write({"nginx": {"map_file": "/etc/nginx/anti-artex/actors.map",
+            gate.load_profile(self.write({"nginx": {"map_file": "/etc/nginx/hlin/actors.map", "reload": "nginx -s reload"}}))
+        profile = gate.load_profile(self.write({"nginx": {"map_file": "/etc/nginx/hlin/actors.map",
                                                            "reload": ["nginx", "-s", "reload"]}}))
         self.assertEqual(profile["actions"], "shadow")
 
@@ -347,7 +347,7 @@ class NginxMap(unittest.TestCase):
                 with open(os.path.join(folder, name)) as handle:
                     text = handle.read()
                 self.assertIn("/opt/nginx/conf/aa/", text)
-                self.assertNotIn("/etc/nginx/anti-artex", text)
+                self.assertNotIn("/etc/nginx/hlin", text)
 
     def test_a_reload_that_fails_says_what_nginx_said(self):
         with tempfile.TemporaryDirectory() as folder:

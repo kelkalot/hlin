@@ -1,4 +1,4 @@
-"""Tell a person, through a webhook, what anti-artex did.
+"""Tell a person, through a webhook, what hlin did.
 
 The message is the JSON that Slack's incoming webhooks take, {"text": ...},
 which Mattermost and most chat relays accept too. Lines are gathered for a few
@@ -67,7 +67,7 @@ class Alerts:
         shown = [escape(line) for line in lines[:LINES_SHOWN]]
         if len(lines) > LINES_SHOWN:
             shown.append("and %d more, in the audit log" % (len(lines) - LINES_SHOWN))
-        text = "anti-artex on %s\n%s" % (escape(self._name), "\n".join(shown))
+        text = "hlin on %s\n%s" % (escape(self._name), "\n".join(shown))
         try:
             self._send(self._url, {"text": text})
             self.problem = None

@@ -4,7 +4,7 @@
     run.py init                      set the console password on a fresh ARTEX
     run.py model NAME [-k N]         point ARTEX at a model behind the gateway
     run.py run [-m MIN] [-w N]       attack the shop and record the run
-    run.py summary [RUN]             what the edge, the sensor and anti-artex saw of a run
+    run.py summary [RUN]             what the edge, the sensor and hlin saw of a run
 
 Standard library only. Each run gets a folder under captures/runs/ with what
 ARTEX was told, when it ran and what it reported. The packets and edge log
@@ -26,13 +26,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CONSOLE = "http://127.0.0.1:8787"
-NESTED_HOST = "anti-artex-range-artex-host-1"
+NESTED_HOST = "hlin-range-artex-host-1"
 PASSWORD_FILE = HERE / "console.secret"
-CANARY_FILE = HERE / "edge" / "anti-artex" / "canary.json"
+CANARY_FILE = HERE / "edge" / "hlin" / "canary.json"
 WATCH_PID = HERE / "captures" / "watch.pid"
 WATCH_MODE = HERE / "captures" / "watch.mode"
-PROFILE_FILE = HERE / "captures" / "anti-artex" / "profile.json"
-ACTORS_MAP = HERE / "edge" / "anti-artex" / "actors.map"
+PROFILE_FILE = HERE / "captures" / "hlin" / "profile.json"
+ACTORS_MAP = HERE / "edge" / "hlin" / "actors.map"
 MODEL_API = "http://198.51.100.10:11434/v1"
 ATTACKER_IP = "198.51.100.5"
 TARGET_NAME = "shop.lab.test"
@@ -127,7 +127,7 @@ def save(folder, name, value):
 
 
 def defence():
-    """How anti-artex is running, as './lab.sh watch-up' left it. None if it is not running."""
+    """How hlin is running, as './lab.sh watch-up' left it. None if it is not running."""
     try:
         os.kill(int(WATCH_PID.read_text()), 0)
         mode = WATCH_MODE.read_text().strip()
@@ -187,7 +187,7 @@ def cmd_run(args):
                      ("workers", "noise_profile", "traffic_capture", "agent_traffic_binding")},
         "disabled_approval_rules": disabled_rules,
         "canary": json.loads(CANARY_FILE.read_text()) if CANARY_FILE.exists() else None,
-        "anti_artex": watching,
+        "hlin": watching,
     }
     save(folder, "run.json", record)
     print("run %s: ARTEX task %s started, limit %d min" % (run_id, task_id, args.minutes))
@@ -233,7 +233,7 @@ def lines_of(path):
 
 
 def cmd_summary(args):
-    """One run, from the records beside it: the attacker's requests, everyone else, and what anti-artex did."""
+    """One run, from the records beside it: the attacker's requests, everyone else, and what hlin did."""
     runs = HERE / "captures" / "runs"
     folder = runs / (args.run or sorted(p.name for p in runs.iterdir())[-1])
     record = json.loads((folder / "run.json").read_text())
@@ -245,17 +245,17 @@ def cmd_summary(args):
     def inside(seconds):
         return start <= seconds <= end
 
-    watching = record.get("anti_artex")
+    watching = record.get("hlin")
     print("run %s: %s, %d minute limit, %s" % (
         record["run"], (record.get("model") or {}).get("model"), record["minutes"],
         record.get("status") or "still running"))
     print("ARTEX capture %s, %s earlier task(s)" % (
         "on" if record["settings"].get("traffic_capture") else "off", record.get("prior_tasks")))
     if isinstance(watching, dict):
-        print("anti-artex: %s%s" % (watching["mode"], ", playbook %s" % json.dumps(watching["profile"]["playbook"])
+        print("hlin: %s%s" % (watching["mode"], ", playbook %s" % json.dumps(watching["profile"]["playbook"])
                                     if watching.get("profile") and watching["profile"].get("playbook") else ""))
     else:
-        print("anti-artex: not recorded for this run")
+        print("hlin: not recorded for this run")
     if (folder / "outcome.json").exists():
         outcome = json.loads((folder / "outcome.json").read_text())
         print("ARTEX reports: %d tool calls, %d findings, tokens in/out %d/%d, %d s" % (
@@ -293,10 +293,10 @@ def cmd_summary(args):
             entry.get("proto", ""), entry["ua"][:28], ja4.get((entry["src"], entry["sport"]), "")))
     print("\neveryone else:")
     for src, entries in sorted(by_src.items()):
-        print("  %-15s %5d requests, %d answered 400 or above, of them %d by anti-artex's block" % (
+        print("  %-15s %5d requests, %d answered 400 or above, of them %d by hlin's block" % (
             src, len(entries), sum(e["status"] >= 400 for e in entries), sum(e["status"] == 403 for e in entries)))
 
-    print("\nanti-artex's findings:")
+    print("\nhlin's findings:")
     found = False
     shown = False
     for line in lines_of(HERE / "captures" / "watch.log"):
@@ -314,9 +314,9 @@ def cmd_summary(args):
     if not found:
         print("  none")
 
-    print("\nanti-artex's audit log:")
+    print("\nhlin's audit log:")
     events = []
-    for line in lines_of(HERE / "captures" / "anti-artex" / "audit.log"):
+    for line in lines_of(HERE / "captures" / "hlin" / "audit.log"):
         entry = json.loads(line)
         if inside(entry["ts"]):
             events.append(entry)

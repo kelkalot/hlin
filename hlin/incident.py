@@ -106,7 +106,7 @@ def describe(src, requests, findings=(), audit=(), any_path=None):
         lines.append("  none")
 
     if audit:
-        lines += ["", "What anti-artex did"]
+        lines += ["", "What hlin did"]
         for entry in audit:
             if entry["event"] == "action":
                 what = "%s%s, until %s UTC" % ("would " if entry.get("state") == "shadow" else "", entry["kind"],

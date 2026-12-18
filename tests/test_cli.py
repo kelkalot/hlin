@@ -10,8 +10,8 @@ import time
 import unittest
 from pathlib import Path
 
-from anti_artex import __main__ as cli
-from anti_artex import canary, watch
+from hlin import __main__ as cli
+from hlin import canary, watch
 from tests.test_alerts import Receiver
 
 DATA = Path(__file__).parent / "data"
@@ -42,7 +42,7 @@ class Commands(unittest.TestCase):
         return "\n".join(said)
 
     def command(self, *words):
-        return subprocess.run([sys.executable, "-m", "anti_artex"] + list(words) + ["--profile", self.profile],
+        return subprocess.run([sys.executable, "-m", "hlin"] + list(words) + ["--profile", self.profile],
                               cwd=str(REPO), capture_output=True, text=True)
 
     def map_text(self):
@@ -87,7 +87,7 @@ class Commands(unittest.TestCase):
         self.addCleanup(receiver.close)
         self.write_profile(alerts={"webhook": receiver.url})
         watcher = subprocess.Popen(
-            [sys.executable, "-m", "anti_artex", "watch", "--access-log", self.access, "--from-start",
+            [sys.executable, "-m", "hlin", "watch", "--access-log", self.access, "--from-start",
              "--profile", self.profile], cwd=str(REPO), stdout=subprocess.PIPE, text=True)
         self.addCleanup(watcher.stdout.close)
         self.addCleanup(watcher.kill)
@@ -118,7 +118,7 @@ class Commands(unittest.TestCase):
         with open(self.access, "w") as handle:
             handle.write('203.0.113.9 - - [18/Dec/2026:22:00:00 +0000] "GET / HTTP/1.1" 200 612 "-" "curl/8.5.0"\n')
         watcher = subprocess.Popen(
-            [sys.executable, "-m", "anti_artex", "watch", "--access-log", self.access, "--from-start"],
+            [sys.executable, "-m", "hlin", "watch", "--access-log", self.access, "--from-start"],
             cwd=str(REPO), stdout=subprocess.PIPE, text=True)
         self.addCleanup(watcher.stdout.close)
         self.addCleanup(watcher.wait)
@@ -129,7 +129,7 @@ class Commands(unittest.TestCase):
                 said = line
                 break
         self.assertIn("1 line(s)", said)
-        self.assertIn("anti_artex format", said)
+        self.assertIn("hlin format", said)
         self.assertIn("203.0.113.9 - -", said)
 
     def test_an_action_nginx_does_not_carry_out_is_reported(self):
@@ -137,7 +137,7 @@ class Commands(unittest.TestCase):
         # block without the include looks like from here.
         self.write_profile(actions="on", nginx={"map_file": self.map_file, "reload": ["true"]})
         watcher = subprocess.Popen(
-            [sys.executable, "-m", "anti_artex", "watch", "--access-log", self.access, "--from-start",
+            [sys.executable, "-m", "hlin", "watch", "--access-log", self.access, "--from-start",
              "--profile", self.profile], cwd=str(REPO), stdout=subprocess.PIPE, text=True)
         self.addCleanup(watcher.stdout.close)
         self.addCleanup(watcher.wait)
@@ -192,7 +192,7 @@ class CanaryCommand(unittest.TestCase):
 
     def canary(self, secret="secret"):
         return subprocess.run(
-            [sys.executable, "-m", "anti_artex", "canary", "--access-log", self.access,
+            [sys.executable, "-m", "hlin", "canary", "--access-log", self.access,
              "--secret-file", os.path.join(self.folder.name, secret), "--out", self.out],
             cwd=str(REPO), capture_output=True, text=True)
 
@@ -257,7 +257,7 @@ class CanaryCommand(unittest.TestCase):
         self.log(paths, times=1)
         self.assertIn("three times or more", self.canary().stderr)
         done = subprocess.run(
-            [sys.executable, "-m", "anti_artex", "canary", "--access-log", older, self.access,
+            [sys.executable, "-m", "hlin", "canary", "--access-log", older, self.access,
              "--secret-file", os.path.join(self.folder.name, "secret"), "--out", self.out],
             cwd=str(REPO), capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -275,10 +275,10 @@ class ReportCommand(unittest.TestCase):
             with open(newer, "w") as handle:
                 handle.writelines(lines[5:])
             done = subprocess.run(
-                [sys.executable, "-m", "anti_artex", "report", "--access-log", older, newer],
+                [sys.executable, "-m", "hlin", "report", "--access-log", older, newer],
                 cwd=str(REPO), capture_output=True, text=True)
             whole = subprocess.run(
-                [sys.executable, "-m", "anti_artex", "report", "--access-log", str(DATA / "access.sample.log")],
+                [sys.executable, "-m", "hlin", "report", "--access-log", str(DATA / "access.sample.log")],
                 cwd=str(REPO), capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("%d requests from" % len(lines), done.stdout)
@@ -289,7 +289,7 @@ class ReportCommand(unittest.TestCase):
     def test_it_reads_the_tls_logs_zeek_has_rotated_as_well(self):
         lines = (DATA / "ssl.sample.log").read_text().splitlines(True)
         half = len(lines) // 2
-        report = [sys.executable, "-m", "anti_artex", "report", "--access-log", str(DATA / "access.sample.log")]
+        report = [sys.executable, "-m", "hlin", "report", "--access-log", str(DATA / "access.sample.log")]
         with tempfile.TemporaryDirectory() as folder:
             older = os.path.join(folder, "ssl.2026-12-18-19-00-00.log.gz")
             newer = os.path.join(folder, "ssl.log")

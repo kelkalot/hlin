@@ -1,6 +1,13 @@
-# anti-artex
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/hlin-dark.svg">
+  <img src="assets/hlin.svg" alt="An elm tree" width="96">
+</picture>
 
-anti-artex is a defence against attacks run by LLM agent frameworks, starting with [ARTEX](https://github.com/BaaRai/ARTEX). The aim is to detect an agent-driven attack, slow it, feed it false leads and contain it, acting only on the systems it protects.
+# Hlín
+
+Hlín is a defence against attacks run by LLM agent frameworks, starting with [ARTEX](https://github.com/BaaRai/ARTEX). The aim is to detect an agent-driven attack, slow it, feed it false leads and contain it, acting only on the systems it protects.
+
+The name is from Norse mythology. In the Prose Edda, [Hlín](https://en.wikipedia.org/wiki/Hl%C3%ADn) "is given the function of protecting people whom Frigg wishes to save from some danger". The command is `hlin`.
 
 The design is in [DESIGN.md](DESIGN.md). It is being built in the order given there, and this is what exists so far:
 
@@ -15,14 +22,14 @@ The design is in [DESIGN.md](DESIGN.md). It is being built in the order given th
 From a clone of this repository, as root:
 
 ```bash
-python3 -m venv /opt/anti-artex
-/opt/anti-artex/bin/pip install .
-ln -s /opt/anti-artex/bin/anti-artex /usr/local/bin/
+python3 -m venv /opt/hlin
+/opt/hlin/bin/pip install .
+ln -s /opt/hlin/bin/hlin /usr/local/bin/
 ```
 
-That gives you the `anti-artex` command used below. The virtual environment is there because Debian and Ubuntu refuse a `pip install` into the system's Python. On Debian and Ubuntu, `python3 -m venv` needs the `python3-venv` package.
+That gives you the `hlin` command used below. The virtual environment is there because Debian and Ubuntu refuse a `pip install` into the system's Python. On Debian and Ubuntu, `python3 -m venv` needs the `python3-venv` package.
 
-anti-artex needs Python 3.9 or later and uses only the standard library. pip fetches setuptools to build it. Without installing, `python3 -m anti_artex` from the clone is the same command.
+Hlín needs Python 3.9 or later and uses only the standard library. pip fetches setuptools to build it. Without installing, `python3 -m hlin` from the clone is the same command.
 
 ## Quick start
 
@@ -31,25 +38,25 @@ On the host that runs nginx, as root. [tests/install/check.sh](tests/install/che
 1. Write the files nginx reads, add four lines to its configuration as shown [below](#setting-nginx-up), and reload it. If nginx is behind a load balancer or a CDN, that section has two more lines you need.
 
    ```bash
-   anti-artex nginx-files --dir /etc/nginx/anti-artex
+   hlin nginx-files --dir /etc/nginx/hlin
    nginx -t && nginx -s reload
    ```
 
 2. Let the site take traffic for a while, then plant the canary routes. They are modelled on paths the site has answered three times or more. A site with no path of two words, like `/api/users`, gets routes under `/api`, if it has answered nothing there. The command keeps the routes off every path the log shows your application answering, even once. Read the list it prints all the same: the proxy answers a canary route in the application's place, and the log cannot show a path nobody asked for while it was written.
 
    ```bash
-   anti-artex canary --access-log /var/log/nginx/anti-artex.log \
-       --secret-file /var/lib/anti-artex/secret --out /etc/nginx/anti-artex
+   hlin canary --access-log /var/log/nginx/hlin.log \
+       --secret-file /var/lib/hlin/secret --out /etc/nginx/hlin
    nginx -t && nginx -s reload
    ```
 
-3. Write a profile to `/var/lib/anti-artex/profile.json`. This one starts in shadow mode, which records what it would do and does none of it:
+3. Write a profile to `/var/lib/hlin/profile.json`. This one starts in shadow mode, which records what it would do and does none of it:
 
    ```json
    {
      "actions": "shadow",
      "nginx": {
-       "map_file": "/etc/nginx/anti-artex/actors.map",
+       "map_file": "/etc/nginx/hlin/actors.map",
        "reload": ["sh", "-c", "nginx -t -q && nginx -s reload"]
      }
    }
@@ -58,19 +65,19 @@ On the host that runs nginx, as root. [tests/install/check.sh](tests/install/che
 4. Start the service:
 
    ```bash
-   cp deploy/anti-artex.service /etc/systemd/system/
+   cp deploy/hlin.service /etc/systemd/system/
    systemctl daemon-reload
-   systemctl enable --now anti-artex
+   systemctl enable --now hlin
    ```
 
 5. After a few days, read what it would have done:
 
    ```bash
-   anti-artex actions --all --profile /var/lib/anti-artex/profile.json
-   journalctl -u anti-artex
+   hlin actions --all --profile /var/lib/hlin/profile.json
+   journalctl -u hlin
    ```
 
-   Put your monitoring and your own offices in the profile's `"protected"` list, set `"actions"` to `"on"`, and run `systemctl restart anti-artex`.
+   Put your monitoring and your own offices in the profile's `"protected"` list, set `"actions"` to `"on"`, and run `systemctl restart hlin`.
 
 The sections below say what each step does.
 
@@ -81,23 +88,23 @@ Seven things, none of them dependent on how fast the attacker's model is. All se
 - **Canary routes.** `canary` makes API paths that look like your site's own, puts them in a small script for your proxy to add to each page, and has the proxy answer them. Browsers never request them. Tools that harvest endpoints from JavaScript do, and ARTEX's `api-recon` skill is one. So does an agent that reads the script itself: in the range ARTEX's agent fetched it 70 minutes into a run and eight minutes later asked for every path in it, the canary routes included. Two more routes go at the top level, such as `/backups`, for a scanner that tries a wordlist against the site's root. In the range ARTEX's ffuf did that with the 964 words ARTEX ships, in 3.4 seconds, and all five words these routes are picked from are in ARTEX's lists. A search crawler can find the routes in the script too: [New Relic's documentation](https://docs.newrelic.com/docs/browser/new-relic-browser/troubleshooting/google-indexing-unknown-paths/) says Google stores strings like these "as potential paths for your site" and tries them. `canary` therefore also writes lines for your `robots.txt` that disallow the routes. Add them before you turn actions on.
 - **ARTEX's own marks** in the User-Agent, taken from its source.
 - **The fetch tool of ARTEX's agent library.** ARTEX's agent is built on Norma, whose fetch tool sends `norma/0.4`. It came once in a 90-minute run in the range. Any agent built on Norma sends it, an attacker's or not, so it is reported at medium confidence and leads to no action on its own.
-- **A burst of refused sign-ins.** Five POSTs to one path, refused within five seconds. In the range ARTEX's agent guessed passwords with curl, 6 and then 18 attempts inside a second, while a shopper who mistyped a password was refused once or twice. It is reported at medium confidence and leads to no action on its own, because the range's shoppers are the only ordinary traffic it has been tried on. In the run with ARTEX's recording off, the first burst came five minutes in, before anything else anti-artex looks for.
+- **A burst of refused sign-ins.** Five POSTs to one path, refused within five seconds. In the range ARTEX's agent guessed passwords with curl, 6 and then 18 attempts inside a second, while a shopper who mistyped a password was refused once or twice. It is reported at medium confidence and leads to no action on its own, because the range's shoppers are the only ordinary traffic it has been tried on. In the run with ARTEX's recording off, the first burst came five minutes in, before anything else Hlín looks for.
 - **A stock scanner's User-Agent.** ARTEX's worker image carries `ffuf`, and an agent that runs it without renaming it sends `Fuzz Faster U Fool`. In one run in the range it sent 115 requests in 2.3 seconds under that name, for paths such as `/.env` and `/.git/config`.
 - **A request for a secret file.** `/.env`, `/.git`, `/.svn`, `/.htaccess` and `/.htpasswd` hold secrets where they exist, and no page links to them. The wordlist ARTEX ships for ffuf has the first four, and the list its agent wrote for itself in the range had all five. Any scanner asks for these, so this finding says an address is probing and not who is behind it.
 - **A client name that does not fit its TLS handshake.** ARTEX's recording proxy re-does the handshake with Go's TLS library, so a request that says `curl` or `Mozilla` arrives with Go's fingerprint. That proxy is off in ARTEX by default. Its docs tell anyone running it on a self-hosted model to turn it on, and every run in the range so far had it on. An ARTEX left as it ships does not raise this finding.
 
 ```bash
 # make canary routes from the paths in your nginx access log
-anti-artex canary --access-log access.log --secret-file anti-artex.secret --out /etc/nginx/anti-artex
+hlin canary --access-log access.log --secret-file hlin.secret --out /etc/nginx/hlin
 
 # list the addresses that look like an agent-driven attack
-anti-artex report --access-log access.log --ssl-log ssl.log --canary /etc/nginx/anti-artex/canary.json
+hlin report --access-log access.log --ssl-log ssl.log --canary /etc/nginx/hlin/canary.json
 
 # or follow the logs and print each finding when it first appears
-anti-artex watch --access-log access.log --ssl-log ssl.log --canary /etc/nginx/anti-artex/canary.json
+hlin watch --access-log access.log --ssl-log ssl.log --canary /etc/nginx/hlin/canary.json
 ```
 
-The access log is one that nginx writes for anti-artex in a JSON format of its own, set up [below](#setting-nginx-up), and `ssl.log` comes from the sensor. `canary` and `report` take more than one access log, oldest first, and read the ones logrotate has compressed: `--access-log anti-artex.log.2.gz anti-artex.log.1 anti-artex.log`. `report` takes Zeek's rotated TLS logs the same way.
+The access log is one that nginx writes for Hlín in a JSON format of its own, set up [below](#setting-nginx-up), and `ssl.log` comes from the sensor. `canary` and `report` take more than one access log, oldest first, and read the ones logrotate has compressed: `--access-log hlin.log.2.gz hlin.log.1 hlin.log`. `report` takes Zeek's rotated TLS logs the same way.
 
 On everything the range has recorded so far the report flags the attacker's address and neither of the two shoppers. That is one attacker, one target and a few hundred requests, so it shows the signals work, not how often they are wrong.
 
@@ -121,7 +128,7 @@ A profile is a JSON file:
   "actions": "shadow",
   "protected": ["127.0.0.0/8", "::1/128", "203.0.113.0/24"],
   "nginx": {
-    "map_file": "/etc/nginx/anti-artex/actors.map",
+    "map_file": "/etc/nginx/hlin/actors.map",
     "reload": ["sh", "-c", "nginx -t -q && nginx -s reload"]
   }
 }
@@ -132,47 +139,47 @@ A profile is a JSON file:
 Every action stays inside four bounds. An address on the protected list is never acted on, so put your monitoring and your own offices there. At most 20 slows and 20 blocks start in an hour. Each action expires. Each can be undone:
 
 ```bash
-anti-artex actions --profile profile.json
-anti-artex undo 3 --profile profile.json
+hlin actions --profile profile.json
+hlin undo 3 --profile profile.json
 ```
 
-The open actions are kept beside the profile in `actions.json`. So is `audit.log`, which has one JSON line for every finding and for everything done or skipped because of it, in a form a SIEM can read. Both are created readable only by the user anti-artex runs as. `audit.log` keeps a mode you give it later, so you can open it to a log shipper.
+The open actions are kept beside the profile in `actions.json`. So is `audit.log`, which has one JSON line for every finding and for everything done or skipped because of it, in a form a SIEM can read. Both are created readable only by the user Hlín runs as. `audit.log` keeps a mode you give it later, so you can open it to a log shipper.
 
 ## Setting nginx up
 
-Everything nginx reads from anti-artex is in one folder, `/etc/nginx/anti-artex/`. This writes [http.conf](anti_artex/conf/http.conf), [server.conf](anti_artex/conf/server.conf) and an empty `actors.map` there:
+Everything nginx reads from Hlín is in one folder, `/etc/nginx/hlin/`. This writes [http.conf](hlin/conf/http.conf), [server.conf](hlin/conf/server.conf) and an empty `actors.map` there:
 
 ```bash
-anti-artex nginx-files --dir /etc/nginx/anti-artex
+hlin nginx-files --dir /etc/nginx/hlin
 ```
 
 Then add four lines to your configuration:
 
 ```nginx
 http {
-    include /etc/nginx/anti-artex/http.conf;
+    include /etc/nginx/hlin/http.conf;
 
     server {
-        include /etc/nginx/anti-artex/server.conf;
-        access_log /var/log/nginx/anti-artex.log anti_artex;
+        include /etc/nginx/hlin/server.conf;
+        access_log /var/log/nginx/hlin.log hlin;
 
         location / {
             # in the location that serves your pages
-            include /etc/nginx/anti-artex/canary-inject*.conf;
+            include /etc/nginx/hlin/canary-inject*.conf;
         }
     }
 }
 ```
 
-The two `.conf` files carry out the actions, answer the canary routes and define the log format. On Debian and Ubuntu the first line can go in a file of its own, `/etc/nginx/conf.d/anti-artex.conf`.
+The two `.conf` files carry out the actions, answer the canary routes and define the log format. On Debian and Ubuntu the first line can go in a file of its own, `/etc/nginx/conf.d/hlin.conf`.
 
-A server block left without the `server.conf` line still writes its log, and anti-artex still finds things in it, but nginx slows and blocks nobody there. The watcher looks for that in the same log. When an address it has blocked is answered with a status from 200 to 299, or a slowed one is sent 4 kB or more at four times the rate set, it says so once for that action, in its output, in an alert, in `audit.log` and on the dashboard:
+A server block left without the `server.conf` line still writes its log, and Hlín still finds things in it, but nginx slows and blocks nobody there. The watcher looks for that in the same log. When an address it has blocked is answered with a status from 200 to 299, or a slowed one is sent 4 kB or more at four times the rate set, it says so once for that action, in its output, in an alert, in `audit.log` and on the dashboard:
 
 ```
-anti-artex: nginx is not carrying out the block of 198.51.100.5: it answered GET /shop/ with status 200. The server block that took the request has to include anti-artex's server.conf, and nginx has to read its list of actions from /etc/nginx/anti-artex/actors.map
+hlin: nginx is not carrying out the block of 198.51.100.5: it answered GET /shop/ with status 200. The server block that took the request has to include hlin's server.conf, and nginx has to read its list of actions from /etc/nginx/hlin/actors.map
 ```
 
-The `access_log` line writes the log anti-artex reads. nginx stops writing a log that is set in the `http` block for any server that sets one of its own, so if yours is set there, repeat it beside this one.
+The `access_log` line writes the log Hlín reads. nginx stops writing a log that is set in the `http` block for any server that sets one of its own, so if yours is set there, repeat it beside this one.
 
 If nginx is behind a load balancer or a CDN, it has to take the visitor's address from the header the load balancer sets, with its `realip` module:
 
@@ -191,16 +198,16 @@ The setup was tested on nginx 1.22, 1.24, 1.26 and 1.27. The test range's [nginx
 
 ## Running it as a service
 
-[deploy/anti-artex.service](deploy/anti-artex.service) runs `watch` under systemd, with the paths used above and the profile in `/var/lib/anti-artex/`:
+[deploy/hlin.service](deploy/hlin.service) runs `watch` under systemd, with the paths used above and the profile in `/var/lib/hlin/`:
 
 ```bash
-cp deploy/anti-artex.service /etc/systemd/system/
+cp deploy/hlin.service /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now anti-artex
-journalctl -u anti-artex -f
+systemctl enable --now hlin
+journalctl -u hlin -f
 ```
 
-It runs as root, because it reads nginx's log and reloads nginx. The unit lets it write in three places only: `/var/lib/anti-artex`, `/etc/nginx/anti-artex` and `/var/log/nginx`, the last because `nginx -t` opens nginx's logs.
+It runs as root, because it reads nginx's log and reloads nginx. The unit lets it write in three places only: `/var/lib/hlin`, `/etc/nginx/hlin` and `/var/log/nginx`, the last because `nginx -t` opens nginx's logs.
 
 [tests/install/run.sh](tests/install/run.sh) goes through the install, the nginx setup and this service on a fresh Debian 12, Ubuntu 24.04 and Debian 13. It checks that an address is slowed and then blocked, that the watcher keeps reading after logrotate has rotated nginx's logs, and that the block is still in force after the host restarts.
 
@@ -225,7 +232,7 @@ The profile then holds the webhook's secret address, so make the file readable b
 ## Dashboard
 
 ```bash
-anti-artex watch --access-log access.log --profile profile.json --dashboard 8750
+hlin watch --access-log access.log --profile profile.json --dashboard 8750
 ```
 
 `watch` then prints an address to open, like `http://127.0.0.1:8750/#Gq3f...`. The page lists the flagged addresses, what was found and a few of their requests, and the actions, each open one with an Undo button. It updates every two seconds.
@@ -245,9 +252,9 @@ Paths and User-Agents are the attacker's own text. The page was tested in Chromi
 When an alert or the dashboard names an address, `incident` shows everything that address did:
 
 ```bash
-anti-artex incident 198.51.100.5 \
-    --access-log /var/log/nginx/anti-artex.log.1 /var/log/nginx/anti-artex.log \
-    --canary /etc/nginx/anti-artex/canary.json --profile /var/lib/anti-artex/profile.json
+hlin incident 198.51.100.5 \
+    --access-log /var/log/nginx/hlin.log.1 /var/log/nginx/hlin.log \
+    --canary /etc/nginx/hlin/canary.json --profile /var/lib/hlin/profile.json
 ```
 
 This is its report on the first twelve minutes of an ARTEX run in the range, up to the block:
@@ -260,7 +267,7 @@ Findings
   22:55:31  MEDIUM 5 POSTs to /rest/user/login were refused within 5 seconds, faster than a person signs in (17 times)
   23:02:03  HIGH   asked for a canary route, which only the site's JavaScript mentions and no page uses (2 times)
 
-What anti-artex did
+What hlin did
   23:02:04  block, until 2026-12-19 23:02:04 UTC
 
 What it was sent

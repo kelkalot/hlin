@@ -1,6 +1,6 @@
 """Carry out the gate's actions through nginx.
 
-anti-artex writes a map of addresses to actions, and conf/http.conf and
+hlin writes a map of addresses to actions, and conf/http.conf and
 conf/server.conf beside this file tell nginx what each action means. The map
 is replaced whole and nginx is asked to reload, which it does without dropping
 connections.
@@ -15,7 +15,7 @@ from .events import printable
 
 CONF = Path(__file__).parent / "conf"
 # Where the files in conf/ expect nginx to find them.
-USUAL_FOLDER = "/etc/nginx/anti-artex"
+USUAL_FOLDER = "/etc/nginx/hlin"
 
 
 # What conf/http.conf and conf/server.conf make of each action, as a request
@@ -60,7 +60,7 @@ def shows(request, kind, since):
 class Proof:
     """Checks in the access log that nginx does what it was told.
 
-    anti-artex can write its list and reload nginx without error while the
+    hlin can write its list and reload nginx without error while the
     server block that takes the traffic never includes server.conf. Then an
     address is recorded as blocked and served all the same, and nothing but
     the log shows it.
@@ -91,7 +91,7 @@ class Proof:
                 self._told.add(key)
                 self.failing[key] = (
                     "nginx is not carrying out the %s of %s: it %s. The server block that took the request has to "
-                    "include anti-artex's server.conf, and nginx has to read its list of actions from %s"
+                    "include hlin's server.conf, and nginx has to read its list of actions from %s"
                     % (kind, request.src, shown, self._map_file))
                 seen.append((request.src, kind, shown, self.failing[key]))
         return seen
@@ -136,7 +136,7 @@ def write_files(folder, served_from=USUAL_FOLDER):
 
 def actors_map(actions):
     """The text of actors.map for these actions."""
-    lines = ["# Written by anti-artex. Changes made here are overwritten.\n"]
+    lines = ["# Written by hlin. Changes made here are overwritten.\n"]
     for action in sorted(actions, key=lambda a: a["src"]):
         # The address came from a log line. Only a real address goes into nginx's configuration.
         lines.append("%s %s;\n" % (ipaddress.ip_address(action["src"]), action["kind"]))

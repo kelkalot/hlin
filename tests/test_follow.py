@@ -3,7 +3,7 @@ import os
 import tempfile
 import unittest
 
-from anti_artex.follow import Follower
+from hlin.follow import Follower
 
 
 class Following(unittest.TestCase):

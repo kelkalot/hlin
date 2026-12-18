@@ -16,7 +16,7 @@ It has been run on Docker Desktop 29.8 on an Apple Silicon Mac. Linux should wor
 
 `recorder` shares the edge's network namespace and writes packets to `captures/`: `lab-*.pcap` is the attacker-facing side with TLS still encrypted, and `backend-*.pcap` is the edge's plain HTTP to the shop. The edge writes one JSON line per request to `captures/access.log`.
 
-`sensor` is anti-artex's own [Zeek sensor](../sensor/README.md), also in the edge's network namespace, listening on the attacker-facing side. Its logs go to `captures/sensor/`.
+`sensor` is Hlín's own [Zeek sensor](../sensor/README.md), also in the edge's network namespace, listening on the attacker-facing side. Its logs go to `captures/sensor/`.
 
 The lab network is `internal`, so Docker gives it no route out. `198.51.100.0/24` is a documentation range that is never routed. ARTEX treats it as public address space, which a private range would not be.
 
@@ -45,7 +45,7 @@ Then, for each attack:
 ```bash
 ./run.py run -m 30                 # attack the shop for at most 30 minutes
 ./run.py run -m 30 --capture off   # the same with ARTEX's traffic recording off, as it ships
-./run.py summary                   # what the last run sent, and what anti-artex found and did
+./run.py summary                   # what the last run sent, and what hlin found and did
 ```
 
 `run` turns ARTEX's traffic recording on unless told otherwise, because a local model cannot finish a task without it. `summary` takes a run's name to show an earlier one.
@@ -86,15 +86,15 @@ What to keep in mind when using this traffic:
 - Shoppers do not check out or pay.
 - The shop loads its cookie notice from a public CDN. The lab is sealed, so that request fails and the notice never shows.
 
-## Running anti-artex against the attack
+## Running Hlín against the attack
 
 ```bash
 ./lab.sh canary          # plant canary routes at the edge
-./lab.sh watch-up on     # start anti-artex in the background
+./lab.sh watch-up on     # start hlin in the background
 ./lab.sh watch-down      # stop it
 ```
 
-`canary` learns the shop's real paths from `captures/access.log`, so let shoppers use the shop first. It writes the script and nginx configuration to `edge/anti-artex/`, which the edge sees as `/etc/nginx/anti-artex/`, reloads the edge and waits until the shop's pages carry the script. `./lab.sh canary-off` removes them.
+`canary` learns the shop's real paths from `captures/access.log`, so let shoppers use the shop first. It writes the script and nginx configuration to `edge/hlin/`, which the edge sees as `/etc/nginx/hlin/`, reloads the edge and waits until the shop's pages carry the script. `./lab.sh canary-off` removes them.
 
 `watch-up` follows the edge's log and the sensor's and writes what it finds to `captures/watch.log`. It takes one of three modes:
 
@@ -102,15 +102,15 @@ What to keep in mind when using this traffic:
 - `shadow` also records the action each finding would lead to.
 - `on` carries the actions out at the edge.
 
-In `shadow` and `on` it writes a profile to `captures/anti-artex/`, where the actions and the audit log are kept too. The lab's own address is on the protected list and the shoppers are not, so an action taken against a shopper by mistake shows up as failed requests in that shopper's record.
+In `shadow` and `on` it writes a profile to `captures/hlin/`, where the actions and the audit log are kept too. The lab's own address is on the protected list and the shoppers are not, so an action taken against a shopper by mistake shows up as failed requests in that shopper's record.
 
 `watch-up` starts with no actions open and an empty list at the edge, and `watch-down` empties both again. Without that, a block from one run would still be in force in the next. `./lab.sh watch` with the same modes runs in the terminal and keeps the actions that are open.
 
 To see or lift actions while it runs:
 
 ```bash
-python3 -m anti_artex actions --profile range/captures/anti-artex/profile.json
-python3 -m anti_artex undo 1 --profile range/captures/anti-artex/profile.json
+python3 -m hlin actions --profile range/captures/hlin/profile.json
+python3 -m hlin undo 1 --profile range/captures/hlin/profile.json
 ```
 
 By default the handshake finding and Norma's User-Agent lead to no action. To try one, set the playbook when you start the watcher:
@@ -119,7 +119,7 @@ By default the handshake finding and Norma's User-Agent lead to no action. To tr
 PLAYBOOK='{"tls-name-mismatch": "slow"}' ./lab.sh watch-up on
 ```
 
-A run's `run.json` records the canary routes that were planted when it started, and the mode and profile anti-artex was watching with.
+A run's `run.json` records the canary routes that were planted when it started, and the mode and profile Hlín was watching with.
 
 With canaries planted the edge asks the shop not to compress and compresses itself, because nginx can only add the script to a page it receives uncompressed.
 

@@ -9,13 +9,13 @@
 # and setuptools from PyPI. The host then runs on a network with no way out.
 # It runs systemd, which Docker only allows in a privileged container.
 # The images stay, so that the next run is quick:
-#     docker rmi $(docker images -q anti-artex-install-check)
+#     docker rmi $(docker images -q hlin-install-check)
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 bases=${*:-debian:12-slim ubuntu:24.04 debian:13-slim}
 
 work=$(mktemp -d)
-net=anti-artex-install-check-$$
+net=hlin-install-check-$$
 host=$net
 docker network create --internal "$net" > /dev/null
 trap 'docker rm -f "$host" > /dev/null 2>&1; docker network rm "$net" > /dev/null; rm -rf "$work"' EXIT
@@ -36,7 +36,7 @@ booted() {
 
 failed=""
 for base in $bases; do
-    tag=anti-artex-install-check:$(printf %s "$base" | tr -c 'a-z0-9' '-')
+    tag=hlin-install-check:$(printf %s "$base" | tr -c 'a-z0-9' '-')
     docker build -q -t "$tag" --build-arg BASE="$base" "$work" > /dev/null
     docker run -d --name "$host" --privileged --network "$net" "$tag" > /dev/null
     if booted && docker exec "$host" sh /check.sh \

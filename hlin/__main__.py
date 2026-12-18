@@ -1,4 +1,4 @@
-"""Command line for anti-artex. Run `anti-artex -h`, or `python3 -m anti_artex -h` from a checkout."""
+"""Command line for hlin. Run `hlin -h`, or `python3 -m hlin -h` from a checkout."""
 import argparse
 import ipaddress
 import json
@@ -36,7 +36,7 @@ def cmd_canary(args):
                 answered.add(request)
     real = answered.real()
     if not real:
-        sys.exit("anti-artex: canary routes are modelled on paths the site has answered three times or more, "
+        sys.exit("hlin: canary routes are modelled on paths the site has answered three times or more, "
                  "and %s has none yet (%d answered requests). Run this again when it has more traffic."
                  % (" and ".join(args.access_log), sum(answered.times.values())))
 
@@ -79,7 +79,7 @@ def cmd_nginx_files(args):
 
         server {
             include %(at)s/server.conf;
-            access_log /var/log/nginx/anti-artex.log anti_artex;
+            access_log /var/log/nginx/hlin.log hlin;
 
             location / {
                 # in the location that serves your pages
@@ -264,9 +264,9 @@ def cmd_watch(args):
             unread = watcher.skipped.count
             if unread > unread_told and time.time() >= unread_tell_at:
                 said = ("%d line(s) of %s could not be read as requests. Its access_log has to use the "
-                        "anti_artex format from 'anti-artex nginx-files'. The latest: %.200r"
+                        "hlin format from 'hlin nginx-files'. The latest: %.200r"
                         % (unread - unread_told, args.access_log, watcher.skipped.latest))
-                say("anti-artex: " + said)
+                say("hlin: " + said)
                 if notes:
                     notes.add(said)
                 unread_told = unread
@@ -275,17 +275,17 @@ def cmd_watch(args):
             # other failure that looks like a quiet day.
             for src, kind, shown, said in (proof.look(watcher.judged, the_gate.carried_out) if proof else ()):
                 the_gate.note("not-carried-out", src=src, kind=kind, why="nginx " + shown)
-                say("anti-artex: " + said)
+                say("hlin: " + said)
                 if notes:
                     notes.add(said)
             if the_gate and the_gate.problem != problem:
                 problem = the_gate.problem
-                say("anti-artex: %s" % (problem or "the proxy has the actions again"))
+                say("hlin: %s" % (problem or "the proxy has the actions again"))
                 if notes:
                     notes.add(problem or "the proxy has the actions again")
             if notes and notes.problem != alert_problem:
                 alert_problem = notes.problem
-                say("anti-artex: %s" % (alert_problem or "alerts are going out again"))
+                say("hlin: %s" % (alert_problem or "alerts are going out again"))
             if board:
                 failing = sorted(proof.failing.values()) if proof else []
                 board.publish(dashboard.view(watcher.sessions, the_gate.actions() if the_gate else [],
@@ -313,22 +313,22 @@ def cmd_actions(args):
     if not shown:
         print("no actions in the last day" if args.all else "no open actions")
     if the_gate.problem:
-        sys.exit("anti-artex: %s" % the_gate.problem)
+        sys.exit("hlin: %s" % the_gate.problem)
 
 
 def cmd_undo(args):
     the_gate = open_gate(args.profile)
     action = the_gate.undo(args.id)
     if action is None:
-        sys.exit("anti-artex: no open action has the id %d" % args.id)
+        sys.exit("hlin: no open action has the id %d" % args.id)
     # undo() returns the action as it now is, so its state no longer says whether it was in force.
     print("action %d undone: %s %s" % (action["id"], action["kind"], action["src"]))
     if the_gate.problem:
-        sys.exit("anti-artex: %s" % the_gate.problem)
+        sys.exit("hlin: %s" % the_gate.problem)
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="anti-artex", description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(prog="hlin", description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
 
     make = sub.add_parser("canary", help="make canary routes and the nginx configuration that serves them")
@@ -363,7 +363,7 @@ def main():
     one.add_argument("--ssl-log", nargs="+",
                      help="Zeek's ssl.log from the sensor, for the handshake check, with the files Zeek has rotated")
     one.add_argument("--canary", help="canary.json from the canary command, for the canary check")
-    one.add_argument("--profile", help="the profile, to show what anti-artex did about the address")
+    one.add_argument("--profile", help="the profile, to show what hlin did about the address")
     one.add_argument("--since", metavar="'YYYY-MM-DD HH:MM'",
                      help="leave out what came before this time, in UTC; seconds may be given")
     one.add_argument("--until", metavar="'YYYY-MM-DD HH:MM'", help="leave out what came after this time")
@@ -394,7 +394,7 @@ def main():
     try:
         args.func(args)
     except (OSError, ValueError) as error:
-        sys.exit("anti-artex: %s" % error)
+        sys.exit("hlin: %s" % error)
 
 
 if __name__ == "__main__":

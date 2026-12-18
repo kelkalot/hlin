@@ -7,8 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from anti_artex import events, incident
-from anti_artex.sessions import Sessions
+from hlin import events, incident
+from hlin.sessions import Sessions
 
 DATA = Path(__file__).parent / "data"
 REPO = Path(__file__).parent.parent
@@ -72,7 +72,7 @@ class InOrder(unittest.TestCase):
         self.assertTrue(all(part.isprintable() for part in text.split("\n")), text)
         self.assertIn("\\x1b[2J", text)
 
-    def test_what_anti_artex_did_is_shown_from_the_audit_log(self):
+    def test_what_hlin_did_is_shown_from_the_audit_log(self):
         audit = [{"ts": 1001.0, "event": "action", "src": ATTACKER, "kind": "block", "state": "active", "expires": 87401.0},
                  {"ts": 1002.0, "event": "undone", "src": ATTACKER, "id": 1}]
         text = "\n".join(incident.describe(ATTACKER, [request("/a")], audit=audit))
@@ -94,7 +94,7 @@ class Command(unittest.TestCase):
             handle.write(line("/api/Users/", when=1797634800.0, size=14386) + "\n")
 
     def incident(self, *words):
-        return subprocess.run([sys.executable, "-m", "anti_artex", "incident"] + list(words)
+        return subprocess.run([sys.executable, "-m", "hlin", "incident"] + list(words)
                               + ["--access-log", self.old, self.new], cwd=str(REPO), capture_output=True, text=True)
 
     def test_it_reads_a_rotated_and_compressed_log_with_the_current_one(self):

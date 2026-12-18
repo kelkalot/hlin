@@ -4,7 +4,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from anti_artex import alerts
+from hlin import alerts
 
 
 class Receiver:
@@ -46,7 +46,7 @@ class Sending(unittest.TestCase):
         out.add("action 2: slow 198.51.100.6")
         out.flush()
         self.assertEqual(self.receiver.got, [("application/json", {
-            "text": "anti-artex on edge-1\naction 1: block 198.51.100.5\naction 2: slow 198.51.100.6"})])
+            "text": "hlin on edge-1\naction 1: block 198.51.100.5\naction 2: slow 198.51.100.6"})])
 
     def test_nothing_gathered_sends_nothing(self):
         alerts.Alerts(self.receiver.url).flush()

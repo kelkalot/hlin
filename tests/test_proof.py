@@ -3,7 +3,7 @@ import os
 import tempfile
 import unittest
 
-from anti_artex import events, gate, nginx
+from hlin import events, gate, nginx
 from tests.test_gate import finding
 
 ATTACKER = "198.51.100.5"
@@ -53,7 +53,7 @@ class OneRequest(unittest.TestCase):
 
 class OverTime(unittest.TestCase):
     def setUp(self):
-        self.proof = nginx.Proof("/etc/nginx/anti-artex/actors.map")
+        self.proof = nginx.Proof("/etc/nginx/hlin/actors.map")
         self.had = {ATTACKER: ("block", SINCE)}
 
     def test_it_tells_of_an_action_once(self):
@@ -61,7 +61,7 @@ class OverTime(unittest.TestCase):
         self.assertEqual([(src, kind) for src, kind, _, _ in seen], [(ATTACKER, "block")])
         self.assertIn("nginx is not carrying out the block of %s: it answered GET /rest/languages with status 200"
                       % ATTACKER, seen[0][3])
-        self.assertIn("/etc/nginx/anti-artex/actors.map", seen[0][3])
+        self.assertIn("/etc/nginx/hlin/actors.map", seen[0][3])
         self.assertEqual(self.proof.look([request(SINCE + 8)], self.had), [])
         self.assertEqual(len(self.proof.failing), 1)
 

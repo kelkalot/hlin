@@ -3,7 +3,7 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "anti-artex"
+name = "hlin"
 version = "0.1.0"
 description = "Detects, slows and blocks attacks run by LLM agent frameworks, starting with ARTEX"
 readme = "README.md"
@@ -12,10 +12,10 @@ license = { text = "Apache-2.0" }
 dependencies = []
 
 [project.scripts]
-anti-artex = "anti_artex.__main__:main"
+hlin = "hlin.__main__:main"
 
 [tool.setuptools]
-packages = ["anti_artex"]
+packages = ["hlin"]
 
 [tool.setuptools.package-data]
-anti_artex = ["web/*", "conf/*"]
+hlin = ["web/*", "conf/*"]

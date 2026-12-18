@@ -3,7 +3,7 @@ import re
 import unittest
 from pathlib import Path
 
-from anti_artex import canary, events
+from hlin import canary, events
 
 DATA = Path(__file__).parent / "data"
 
@@ -193,7 +193,7 @@ class TopLevel(unittest.TestCase):
         self.assertEqual(self.canary.script, without.script)
 
     def test_they_are_answered_and_matched_but_not_in_the_script(self):
-        text = canary.nginx_server(self.canary, "/etc/nginx/anti-artex/routes.js")
+        text = canary.nginx_server(self.canary, "/etc/nginx/hlin/routes.js")
         for route in self.top:
             self.assertIn(re.escape(route), text)
             self.assertTrue(self.canary.matches(route))
@@ -211,7 +211,7 @@ class TopLevel(unittest.TestCase):
 class Nginx(unittest.TestCase):
     def test_server_block_names_every_route_and_the_script(self):
         made = canary.make("a secret", REAL)
-        text = canary.nginx_server(made, "/etc/anti-artex/routes.js")
+        text = canary.nginx_server(made, "/etc/hlin/routes.js")
         self.assertIn("location = %s {" % made.script_path, text)
         for route in made.routes:
             self.assertIn(re.escape(route.rstrip("/")), text)

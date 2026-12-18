@@ -6,9 +6,9 @@ import unittest
 import urllib.error
 import urllib.request
 
-from anti_artex import dashboard, gate
-from anti_artex.events import Request
-from anti_artex.sessions import Finding, Sessions
+from hlin import dashboard, gate
+from hlin.events import Request
+from hlin.sessions import Finding, Sessions
 
 ATTACKER = "198.51.100.5"
 HOSTILE = '<img src=x onerror=alert(1)>"\'</script>'
