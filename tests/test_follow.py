@@ -15,7 +15,8 @@ class Following(unittest.TestCase):
         self.folder.cleanup()
 
     def follow(self, **options):
-        follower = Follower(self.path, **options)
+        self.now = 0.0
+        follower = Follower(self.path, clock=lambda: self.now, **options)
         self.addCleanup(follower.close)
         return follower
 
@@ -55,6 +56,49 @@ class Following(unittest.TestCase):
         os.rename(self.path, self.path + ".1")
         self.write("c\n", mode="w")
         self.assertEqual(follower.lines(), ["b", "c"])
+        self.write("d\n")
+        self.assertEqual(follower.lines(), ["d"])
+
+    def test_lines_written_to_the_old_file_after_a_rotation_are_still_read(self):
+        # logrotate renames the log, and nginx goes on writing to it until it is told to reopen.
+        self.write("a\n")
+        follower = self.follow(from_start=True)
+        self.assertEqual(follower.lines(), ["a"])
+        with open(self.path, "a") as nginx:
+            os.rename(self.path, self.path + ".1")
+            self.write("", mode="w")
+            self.assertEqual(follower.lines(), [])
+            nginx.write("late\n")
+            nginx.flush()
+            self.write("new\n")
+            self.assertEqual(follower.lines(), ["late", "new"])
+
+    def test_the_old_file_is_let_go_after_a_few_seconds(self):
+        self.write("a\n")
+        follower = self.follow(from_start=True)
+        self.assertEqual(follower.lines(), ["a"])
+        with open(self.path, "a") as nginx:
+            os.rename(self.path, self.path + ".1")
+            self.write("", mode="w")
+            self.assertEqual(follower.lines(), [])
+            self.now += 60
+            nginx.write("the last one read\n")
+            nginx.flush()
+            self.assertEqual(follower.lines(), ["the last one read"])
+            nginx.write("too late\n")
+            nginx.flush()
+            self.assertEqual(follower.lines(), [])
+
+    def test_a_second_rotation_while_the_first_old_file_is_still_open(self):
+        self.write("a\n")
+        follower = self.follow(from_start=True)
+        self.assertEqual(follower.lines(), ["a"])
+        os.rename(self.path, self.path + ".1")
+        self.write("b\n", mode="w")
+        self.assertEqual(follower.lines(), ["b"])
+        os.rename(self.path, self.path + ".2")
+        self.write("c\n", mode="w")
+        self.assertEqual(follower.lines(), ["c"])
         self.write("d\n")
         self.assertEqual(follower.lines(), ["d"])
 
