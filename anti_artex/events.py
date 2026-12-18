@@ -5,6 +5,7 @@ The access log is nginx's, in the JSON format that conf/http.conf defines.
 Both readers skip lines they cannot use and count them, because a real log
 has whatever else the proxy was told to put there.
 """
+import gzip
 import json
 from dataclasses import dataclass
 from typing import Optional
@@ -35,6 +36,13 @@ class Handshake:
     sport: int
     ja4: str
     server_name: str
+
+
+def open_log(path):
+    """A log file as text, also after logrotate has compressed it."""
+    if str(path).endswith(".gz"):
+        return gzip.open(path, "rt", errors="replace")
+    return open(path, errors="replace")
 
 
 def printable(text):

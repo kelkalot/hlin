@@ -1,4 +1,5 @@
 """The watch, actions and undo commands working together on one profile."""
+import gzip
 import json
 import os
 import signal
@@ -188,6 +189,45 @@ class CanaryCommand(unittest.TestCase):
         done = self.canary()
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("none of the site's 3 real paths", done.stderr)
+
+    def test_it_counts_a_path_across_the_logs_it_is_given(self):
+        # Two answers before logrotate ran and one after make three.
+        paths = ["/api/products", "/api/users", "/rest/basket"]
+        self.log(paths, times=2)
+        older = self.access + ".1.gz"
+        with open(self.access, "rb") as plain, gzip.open(older, "wb") as packed:
+            packed.write(plain.read())
+        self.log(paths, times=1)
+        self.assertIn("three times or more", self.canary().stderr)
+        done = subprocess.run(
+            [sys.executable, "-m", "anti_artex", "canary", "--access-log", older, self.access,
+             "--secret-file", os.path.join(self.folder.name, "secret"), "--out", self.out],
+            cwd=str(REPO), capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("from 3 real paths", done.stdout)
+
+
+class ReportCommand(unittest.TestCase):
+    def test_it_reads_the_logs_logrotate_has_put_away_as_well(self):
+        lines = (DATA / "access.sample.log").read_text().splitlines(True)
+        with tempfile.TemporaryDirectory() as folder:
+            older = os.path.join(folder, "access.log.2.gz")
+            newer = os.path.join(folder, "access.log")
+            with gzip.open(older, "wt") as handle:
+                handle.writelines(lines[:5])
+            with open(newer, "w") as handle:
+                handle.writelines(lines[5:])
+            done = subprocess.run(
+                [sys.executable, "-m", "anti_artex", "report", "--access-log", older, newer],
+                cwd=str(REPO), capture_output=True, text=True)
+            whole = subprocess.run(
+                [sys.executable, "-m", "anti_artex", "report", "--access-log", str(DATA / "access.sample.log")],
+                cwd=str(REPO), capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("%d requests from" % len(lines), done.stdout)
+        # The recon script's User-Agent is only in the compressed part.
+        self.assertIn("spa-api-recon", done.stdout)
+        self.assertEqual(done.stdout, whole.stdout)
 
 
 if __name__ == "__main__":

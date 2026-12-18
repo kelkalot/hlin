@@ -6,7 +6,6 @@ requests are one line here, and the answers a single-page site gives to any
 path are kept apart from the answers that carried something.
 """
 import collections
-import gzip
 from datetime import datetime, timezone
 
 from .events import printable
@@ -16,13 +15,6 @@ BURST_SHOWN_WHOLE = 3       # a run of up to this many is still shown request by
 ANY_PATH_ANSWERS = 3        # one status and size given for this many paths is the answer to any path,
 ANY_PATH_LARGE = 1000       # or for two paths when it is at least this many bytes
 ROWS_SHOWN = 20
-
-
-def open_log(path):
-    """A log file as text, also after logrotate has compressed it."""
-    if str(path).endswith(".gz"):
-        return gzip.open(path, "rt", errors="replace")
-    return open(path, errors="replace")
 
 
 def _day(seconds):

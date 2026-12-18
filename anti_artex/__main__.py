@@ -33,15 +33,16 @@ def cmd_canary(args):
     # attacker's one-off probes that happened to get a 200 do not qualify.
     seen = collections.Counter()
     skipped = events.Skipped()
-    with open(args.access_log) as log:
-        for request in events.read(log, events.parse_request, skipped):
-            if 200 <= request.status < 400:
-                seen[request.path] += 1
+    for path in args.access_log:
+        with events.open_log(path) as log:
+            for request in events.read(log, events.parse_request, skipped):
+                if 200 <= request.status < 400:
+                    seen[request.path] += 1
     real = [path for path, times in seen.items() if times >= 3]
     if not real:
         sys.exit("anti-artex: canary routes are modelled on paths the site has answered three times or more, "
                  "and %s has none yet (%d answered requests). Run this again when it has more traffic."
-                 % (args.access_log, sum(seen.values())))
+                 % (" and ".join(args.access_log), sum(seen.values())))
 
     made = canary.make(load_secret(Path(args.secret_file)), real, count=args.count)
     out = Path(args.out)
@@ -57,7 +58,7 @@ def cmd_canary(args):
     nginx.write_whole(out / "canary.json", made.to_json())
     nginx.write_whole(out / "robots-lines.txt", canary.robots_lines(made))
 
-    print("canary routes, from %d real paths in %s:" % (len(real), args.access_log))
+    print("canary routes, from %d real paths in %s:" % (len(real), " and ".join(args.access_log)))
     for route in made.routes:
         print("  " + route)
     print("script: %s" % made.script_path)
@@ -96,11 +97,13 @@ def clock(seconds):
 def cmd_report(args):
     planted = canary.load(Path(args.canary).read_text()) if args.canary else None
     skipped = events.Skipped()
-    with open(args.access_log) as log:
-        requests = list(events.read(log, events.parse_request, skipped))
+    requests = []
+    for path in args.access_log:
+        with events.open_log(path) as log:
+            requests += events.read(log, events.parse_request, skipped)
     handshakes = []
     if args.ssl_log:
-        with open(args.ssl_log) as log:
+        with events.open_log(args.ssl_log) as log:
             handshakes = list(events.read(log, events.parse_handshake))
 
     sessions = Sessions(planted)
@@ -140,7 +143,7 @@ def cmd_incident(args):
 
     def everyone():
         for path in args.access_log:
-            with incident.open_log(path) as log:
+            with events.open_log(path) as log:
                 for request in events.read(log, events.parse_request):
                     if request.src == src and since <= request.start <= until:
                         requests.append(request)
@@ -150,7 +153,7 @@ def cmd_incident(args):
     requests.sort(key=lambda r: r.start)
     handshakes = []
     if args.ssl_log:
-        with incident.open_log(args.ssl_log) as log:
+        with events.open_log(args.ssl_log) as log:
             handshakes = [h for h in events.read(log, events.parse_handshake) if h.src == src]
 
     sessions = Sessions(planted)
@@ -321,7 +324,9 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
 
     make = sub.add_parser("canary", help="make canary routes and the nginx configuration that serves them")
-    make.add_argument("--access-log", required=True, help="the proxy's access log, to learn the site's real paths from")
+    make.add_argument("--access-log", required=True, nargs="+",
+                      help="one or more of the proxy's access logs, to learn the site's real paths from; "
+                           "logs that logrotate has compressed are read too")
     make.add_argument("--secret-file", required=True, help="this deployment's secret; created if it does not exist")
     make.add_argument("--out", required=True, help="folder to write the script and configuration to")
     make.add_argument("--served-from", default=nginx.USUAL_FOLDER,
@@ -336,7 +341,8 @@ def main():
     files.set_defaults(func=cmd_nginx_files)
 
     report = sub.add_parser("report", help="read logs and list the addresses that look like an agent-driven attack")
-    report.add_argument("--access-log", required=True)
+    report.add_argument("--access-log", required=True, nargs="+",
+                        help="one or more access logs, oldest first; logs that logrotate has compressed are read too")
     report.add_argument("--ssl-log", help="Zeek's ssl.log from the sensor, for the handshake check")
     report.add_argument("--canary", help="canary.json from the canary command, for the canary check")
     report.set_defaults(func=cmd_report)
