@@ -10,6 +10,16 @@ The design is in [DESIGN.md](DESIGN.md). It is being built in the order given th
 - A first response through nginx: slow an address or block it, inside fixed bounds.
 - A dashboard that shows the flagged addresses and the actions, with an undo button.
 
+## Install
+
+From a clone of this repository:
+
+```bash
+python3 -m pip install .
+```
+
+That gives you the `anti-artex` command used below. It needs Python 3.9 or later and nothing from PyPI. Without installing, `python3 -m anti_artex` from the clone is the same command.
+
 ## What it detects today
 
 Four things, none of them dependent on how fast the attacker's model is. All but the first have been seen in ARTEX's traffic in the range. The canary has been tested against ARTEX's own extraction code and on a proxy, and not yet in a live attack.
@@ -21,16 +31,16 @@ Four things, none of them dependent on how fast the attacker's model is. All but
 
 ```bash
 # make canary routes from the paths in your nginx access log
-python3 -m anti_artex canary --access-log access.log --secret-file anti-artex.secret --out /etc/nginx/anti-artex
+anti-artex canary --access-log access.log --secret-file anti-artex.secret --out /etc/nginx/anti-artex
 
 # list the addresses that look like an agent-driven attack
-python3 -m anti_artex report --access-log access.log --ssl-log ssl.log --canary /etc/nginx/anti-artex/canary.json
+anti-artex report --access-log access.log --ssl-log ssl.log --canary /etc/nginx/anti-artex/canary.json
 
 # or follow the logs and print each finding when it first appears
-python3 -m anti_artex watch --access-log access.log --ssl-log ssl.log --canary /etc/nginx/anti-artex/canary.json
+anti-artex watch --access-log access.log --ssl-log ssl.log --canary /etc/nginx/anti-artex/canary.json
 ```
 
-The access log is one that nginx writes for anti-artex in a JSON format of its own, set up [below](#setting-nginx-up), and `ssl.log` comes from the sensor. Python 3.9 or later, no other dependencies.
+The access log is one that nginx writes for anti-artex in a JSON format of its own, set up [below](#setting-nginx-up), and `ssl.log` comes from the sensor.
 
 On everything the range has recorded so far the report flags the attacker's address and neither of the two shoppers. That is one attacker, one target and a few hundred requests, so it shows the signals work, not how often they are wrong.
 
@@ -63,8 +73,8 @@ A profile is a JSON file:
 Every action stays inside four bounds. An address on the protected list is never acted on, so put your monitoring and your own offices there. At most 20 actions start in an hour. Each action expires. Each can be undone:
 
 ```bash
-python3 -m anti_artex actions --profile profile.json
-python3 -m anti_artex undo 3 --profile profile.json
+anti-artex actions --profile profile.json
+anti-artex undo 3 --profile profile.json
 ```
 
 The open actions and an audit log of everything done or skipped are kept beside the profile, in `actions.json` and `audit.log`.
@@ -74,7 +84,7 @@ The open actions and an audit log of everything done or skipped are kept beside 
 Everything nginx reads from anti-artex is in one folder, `/etc/nginx/anti-artex/`. This writes [http.conf](anti_artex/conf/http.conf), [server.conf](anti_artex/conf/server.conf) and an empty `actors.map` there:
 
 ```bash
-python3 -m anti_artex nginx-files --dir /etc/nginx/anti-artex
+anti-artex nginx-files --dir /etc/nginx/anti-artex
 ```
 
 Then add four lines to your configuration:
@@ -112,7 +122,7 @@ This setup was tested on nginx 1.27.4.
 ## Dashboard
 
 ```bash
-python3 -m anti_artex watch --access-log access.log --profile profile.json --dashboard 8750
+anti-artex watch --access-log access.log --profile profile.json --dashboard 8750
 ```
 
 `watch` then prints an address to open, like `http://127.0.0.1:8750/#Gq3f...`. The page lists the flagged addresses, what was found and a few of their requests, and the actions, each open one with an Undo button. It updates every two seconds.

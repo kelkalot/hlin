@@ -5,6 +5,8 @@
 .venv/
 __pycache__/
 *.pyc
+build/
+*.egg-info/
 
 # Packet captures hold user data and credentials
 *.pcap

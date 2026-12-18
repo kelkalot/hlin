@@ -1,4 +1,4 @@
-"""Command line for anti-artex. Run `python3 -m anti_artex -h`."""
+"""Command line for anti-artex. Run `anti-artex -h`, or `python3 -m anti_artex -h` from a checkout."""
 import argparse
 import collections
 import os
@@ -183,7 +183,7 @@ def cmd_watch(args):
             watch_round(watcher, the_gate, say)
             if the_gate and the_gate.problem != problem:
                 problem = the_gate.problem
-                say("anti_artex: %s" % (problem or "the proxy has the actions again"))
+                say("anti-artex: %s" % (problem or "the proxy has the actions again"))
             if board:
                 board.publish(dashboard.view(watcher.sessions, the_gate.actions() if the_gate else [],
                                              mode, problem, time.time()))
@@ -208,22 +208,22 @@ def cmd_actions(args):
     if not shown:
         print("no actions in the last day" if args.all else "no open actions")
     if the_gate.problem:
-        sys.exit("anti_artex: %s" % the_gate.problem)
+        sys.exit("anti-artex: %s" % the_gate.problem)
 
 
 def cmd_undo(args):
     the_gate = open_gate(args.profile)
     action = the_gate.undo(args.id)
     if action is None:
-        sys.exit("anti_artex: no open action has the id %d" % args.id)
+        sys.exit("anti-artex: no open action has the id %d" % args.id)
     # undo() returns the action as it now is, so its state no longer says whether it was in force.
     print("action %d undone: %s %s" % (action["id"], action["kind"], action["src"]))
     if the_gate.problem:
-        sys.exit("anti_artex: %s" % the_gate.problem)
+        sys.exit("anti-artex: %s" % the_gate.problem)
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="anti_artex", description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(prog="anti-artex", description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
 
     make = sub.add_parser("canary", help="make canary routes and the nginx configuration that serves them")
@@ -272,7 +272,7 @@ def main():
     try:
         args.func(args)
     except (OSError, ValueError) as error:
-        sys.exit("anti_artex: %s" % error)
+        sys.exit("anti-artex: %s" % error)
 
 
 if __name__ == "__main__":
