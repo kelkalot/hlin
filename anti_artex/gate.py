@@ -6,7 +6,8 @@ protected list that is never touched, a cap per hour, an expiry and an undo.
 
 The gate's state is one JSON file. The watcher and the command line both
 change it, under a lock, so an operator can undo an action while the watcher
-runs. Everything the gate does or declines to do is appended to an audit log.
+runs. Every finding, and everything the gate does or declines to do about it,
+is appended to an audit log, one JSON object a line.
 """
 import fcntl
 import ipaddress
@@ -129,7 +130,9 @@ class Gate:
     # -- decisions ----------------------------------------------------------
 
     def consider(self, src, finding):
-        """Act on a new finding if the playbook and the bounds allow. Returns the action or None."""
+        """Record a new finding, and act on it if the playbook and the bounds allow. Returns the action or None."""
+        self._audit("finding", src=src, signal=finding.signal, confidence=finding.confidence,
+                    summary=finding.summary, seen=finding.first, example=(finding.examples or [None])[0])
         kind = self._playbook.get(finding.signal, "none")
         if kind == "none":
             return None

@@ -64,6 +64,14 @@ class Playbook(GateCase):
         self.assertIsNone(g.consider("198.51.100.6", finding("artex-user-agent")))
         self.assertEqual(g.consider("198.51.100.6", finding("canary"))["kind"], "block")
 
+    def test_a_finding_is_written_down_whether_or_not_it_leads_to_an_action(self):
+        g = self.gate()
+        g.consider(ATTACKER, finding("tls-name-mismatch", "medium"))
+        g.consider(ATTACKER, finding("canary"))
+        self.assertEqual([(e["event"], e.get("signal")) for e in self.audit()],
+                         [("finding", "tls-name-mismatch"), ("finding", "canary"), ("action", "canary")])
+        self.assertEqual(self.audit()[0]["src"], ATTACKER)
+
     def test_the_same_finding_twice_is_one_action(self):
         g = self.gate()
         g.consider(ATTACKER, finding("canary"))
@@ -172,7 +180,7 @@ class TwoProcesses(GateCase):
         for _ in range(3):
             self.now += gate.RETRY_SECONDS
             g.sync()
-        self.assertEqual([e["event"] for e in self.audit()], ["action", "enforce-failed"])
+        self.assertEqual([e["event"] for e in self.audit()], ["finding", "action", "enforce-failed"])
 
 
 class Profile(GateCase):

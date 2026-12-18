@@ -78,7 +78,7 @@ anti-artex actions --profile profile.json
 anti-artex undo 3 --profile profile.json
 ```
 
-The open actions and an audit log of everything done or skipped are kept beside the profile, in `actions.json` and `audit.log`.
+The open actions are kept beside the profile in `actions.json`. So is `audit.log`, which has one JSON line for every finding and for everything done or skipped because of it, in a form a SIEM can read.
 
 ## Setting nginx up
 
