@@ -40,6 +40,11 @@ DEFAULTS = {
 #   expired, undone, replaced   over
 IN_FORCE = "active"
 OPEN = (IN_FORCE, "shadow")
+# An action that is over stays in the state file this long, for the operator
+# to look back on. The audit log keeps it for good.
+KEEP_ENDED_SECONDS = 24 * 3600
+# How long to wait before handing the proxy its actions again after it refused them.
+RETRY_SECONDS = 10
 
 
 def load_profile(path):
@@ -55,6 +60,13 @@ def load_profile(path):
         raise ValueError('profile has "actions": "on" but no "nginx" section to carry them out')
     for network in profile["protected"]:
         ipaddress.ip_network(network)
+    if "nginx" in profile:
+        settings = profile["nginx"]
+        command = settings.get("reload") if isinstance(settings, dict) else None
+        if not (isinstance(settings, dict) and isinstance(settings.get("map_file"), str)
+                and isinstance(command, list) and command and all(isinstance(word, str) for word in command)):
+            raise ValueError('the profile\'s "nginx" section needs "map_file", a path, '
+                             'and "reload", a command as a list of words')
     return profile
 
 
@@ -68,23 +80,24 @@ class Gate:
         self._protected = [ipaddress.ip_network(network) for network in profile["protected"]]
         self._enforced = None        # what was last handed to the proxy
         self.problem = None          # why the proxy is out of step, if it is
+        self._retry_at = 0
 
     # -- state on disk ------------------------------------------------------
 
     @contextmanager
     def _state(self):
-        """The action list, locked while it is read and changed."""
+        """The state file's contents, locked while they are read and changed."""
         handle = os.fdopen(os.open(self.state_file, os.O_RDWR | os.O_CREAT, 0o600), "r+")
         try:
             fcntl.flock(handle, fcntl.LOCK_EX)
             text = handle.read()
-            actions = json.loads(text) if text.strip() else []
-            before = json.dumps(actions)
-            yield actions
-            if json.dumps(actions) != before:
+            state = json.loads(text) if text.strip() else {"next_id": 1, "actions": []}
+            before = json.dumps(state)
+            yield state
+            if json.dumps(state) != before:
                 handle.seek(0)
                 handle.truncate()
-                json.dump(actions, handle, indent=2)
+                json.dump(state, handle, indent=2)
                 handle.write("\n")
         finally:
             handle.close()
@@ -95,8 +108,8 @@ class Gate:
             handle.write(json.dumps(entry) + "\n")
 
     def actions(self):
-        with self._state() as actions:
-            return list(actions)
+        with self._state() as state:
+            return list(state["actions"])
 
     # -- decisions ----------------------------------------------------------
 
@@ -110,7 +123,8 @@ class Gate:
             self._audit("skipped", src=src, signal=finding.signal, why="address is on the protected list")
             return None
 
-        with self._state() as actions:
+        with self._state() as state:
+            actions = state["actions"]
             current = [a for a in actions if a["src"] == src and a["state"] in OPEN]
             if any(STRENGTH[a["kind"]] >= STRENGTH[kind] for a in current):
                 return None
@@ -122,8 +136,9 @@ class Gate:
 
             for old in current:
                 old["state"] = "replaced"
+                old["ended"] = now
             action = {
-                "id": 1 + max([a["id"] for a in actions], default=0),
+                "id": state["next_id"],
                 "src": src,
                 "kind": kind,
                 "signal": finding.signal,
@@ -133,16 +148,18 @@ class Gate:
                 "expires": now + self.profile["%s_seconds" % kind],
             }
             actions.append(action)
+            state["next_id"] += 1
         self._audit("action", **action)
         self.sync()
         return action
 
     def undo(self, action_id):
         """Lift an action. Returns it, or None if no open action has that id."""
-        with self._state() as actions:
-            found = [a for a in actions if a["id"] == action_id and a["state"] in OPEN]
+        with self._state() as state:
+            found = [a for a in state["actions"] if a["id"] == action_id and a["state"] in OPEN]
             for action in found:
                 action["state"] = "undone"
+                action["ended"] = self._clock()
         if not found:
             return None
         self._audit("undone", id=action_id, src=found[0]["src"])
@@ -160,23 +177,29 @@ class Gate:
         """
         now = self._clock()
         expired = []
-        with self._state() as actions:
-            for action in actions:
+        with self._state() as state:
+            for action in state["actions"]:
                 if action["state"] in OPEN and action["expires"] <= now:
                     action["state"] = "expired"
+                    action["ended"] = now
                     expired.append(action)
-            in_force = [a for a in actions if a["state"] == IN_FORCE]
+            state["actions"] = [a for a in state["actions"]
+                                if a["state"] in OPEN or now - a["ended"] < KEEP_ENDED_SECONDS]
+            in_force = [a for a in state["actions"] if a["state"] == IN_FORCE]
         for action in expired:
             self._audit("expired", id=action["id"], src=action["src"])
 
         wanted = sorted((a["src"], a["kind"]) for a in in_force)
-        if self._enforce is not None and wanted != self._enforced:
+        if self._enforce is not None and wanted != self._enforced and now >= self._retry_at:
             try:
                 self._enforce(in_force)
             except (OSError, subprocess.SubprocessError) as error:
-                # Left as not enforced, so the next sync tries again.
-                self._audit("enforce-failed", why=str(error))
-                self.problem = "could not hand the actions to the proxy: %s" % error
+                # Left as not enforced, so a later sync tries again.
+                problem = "could not hand the actions to the proxy: %s" % error
+                if problem != self.problem:
+                    self._audit("enforce-failed", why=str(error))
+                self.problem = problem
+                self._retry_at = now + RETRY_SECONDS
                 return
             self._enforced = wanted
             self.problem = None

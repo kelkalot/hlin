@@ -100,6 +100,22 @@ class Bounds(GateCase):
         self.assertIsNone(g.consider(ATTACKER, finding("canary")))
 
 
+class Housekeeping(GateCase):
+    def test_an_ended_action_leaves_the_state_file_after_a_day_and_its_id_is_not_reused(self):
+        g = self.gate()
+        first = g.consider(ATTACKER, finding("canary"))
+        g.undo(first["id"])
+        self.now += 23 * 3600
+        g.sync()
+        self.assertEqual([a["state"] for a in g.actions()], ["undone"])
+        self.now += 2 * 3600
+        g.sync()
+        self.assertEqual(g.actions(), [])
+        second = g.consider(ATTACKER, finding("canary"))
+        self.assertEqual(second["id"], first["id"] + 1)
+        self.assertEqual([e["id"] for e in self.audit() if e["event"] == "action"], [first["id"], second["id"]])
+
+
 class TwoProcesses(GateCase):
     def test_an_undo_from_the_command_line_reaches_the_watchers_proxy(self):
         watcher = self.gate()
@@ -123,8 +139,23 @@ class TwoProcesses(GateCase):
         g.consider(ATTACKER, finding("canary"))
         self.assertIn("nginx is not running", g.problem)
         g.sync()
+        self.assertEqual(calls, [1], "no second try within ten seconds")
+        self.now += gate.RETRY_SECONDS
+        g.sync()
         self.assertIsNone(g.problem)
         self.assertEqual(calls, [1, 1])
+
+    def test_a_reload_that_keeps_failing_is_written_to_the_audit_log_once(self):
+        def failing(actions):
+            raise OSError("nginx is not running")
+
+        g = gate.Gate(dict(gate.DEFAULTS, actions="on"), os.path.join(self.folder.name, "state.json"),
+                      os.path.join(self.folder.name, "audit.log"), enforce=failing, clock=lambda: self.now)
+        g.consider(ATTACKER, finding("canary"))
+        for _ in range(3):
+            self.now += gate.RETRY_SECONDS
+            g.sync()
+        self.assertEqual([e["event"] for e in self.audit()], ["action", "enforce-failed"])
 
 
 class Profile(GateCase):
@@ -140,6 +171,13 @@ class Profile(GateCase):
     def test_actions_on_needs_somewhere_to_carry_them_out(self):
         with self.assertRaises(ValueError):
             gate.load_profile(self.write({"actions": "on"}))
+
+    def test_the_nginx_section_needs_a_map_file_and_a_reload_command(self):
+        with self.assertRaises(ValueError):
+            gate.load_profile(self.write({"nginx": {"map_file": "/etc/nginx/anti-artex/actors.map", "reload": "nginx -s reload"}}))
+        profile = gate.load_profile(self.write({"nginx": {"map_file": "/etc/nginx/anti-artex/actors.map",
+                                                           "reload": ["nginx", "-s", "reload"]}}))
+        self.assertEqual(profile["actions"], "shadow")
 
     def test_a_misspelt_setting_is_refused(self):
         with self.assertRaises(ValueError):

@@ -1,0 +1,80 @@
+"""The watch, actions and undo commands working together on one profile."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from anti_artex import __main__ as cli
+from anti_artex import watch
+
+DATA = Path(__file__).parent / "data"
+REPO = Path(__file__).parent.parent
+ATTACKER = "198.51.100.5"
+
+
+class Commands(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.profile = os.path.join(self.folder.name, "profile.json")
+        self.map_file = os.path.join(self.folder.name, "actors.map")
+        self.access = os.path.join(self.folder.name, "access.log")
+        # The first lines of the sample are ARTEX's recon script, with its own User-Agent.
+        with open(self.access, "w") as handle:
+            handle.writelines((DATA / "access.sample.log").read_text().splitlines(True)[:5])
+
+    def write_profile(self, **settings):
+        with open(self.profile, "w") as handle:
+            json.dump(settings, handle)
+
+    def watch_once(self):
+        said = []
+        watcher = watch.Watcher(self.access, from_start=True)
+        self.addCleanup(watcher.close)
+        cli.watch_round(watcher, cli.open_gate(self.profile), said.append)
+        return "\n".join(said)
+
+    def command(self, *words):
+        return subprocess.run([sys.executable, "-m", "anti_artex"] + list(words) + ["--profile", self.profile],
+                              cwd=str(REPO), capture_output=True, text=True)
+
+    def map_text(self):
+        with open(self.map_file) as handle:
+            return handle.read()
+
+    def test_a_finding_becomes_an_action_that_can_be_listed_and_undone(self):
+        self.write_profile(actions="on", nginx={"map_file": self.map_file, "reload": ["true"]})
+        said = self.watch_once()
+        self.assertIn("action 1: slow %s until" % ATTACKER, said)
+        self.assertIn("%s slow;" % ATTACKER, self.map_text())
+
+        listed = self.command("actions")
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertRegex(listed.stdout, r"1\s+slow\s+%s\s+active" % ATTACKER)
+
+        undone = self.command("undo", "1")
+        self.assertIn("action 1 undone: slow %s" % ATTACKER, undone.stdout)
+        self.assertNotIn(ATTACKER, self.map_text())
+        self.assertIn("no open actions", self.command("actions").stdout)
+        self.assertRegex(self.command("actions", "--all").stdout, r"1\s+slow\s+%s\s+undone" % ATTACKER)
+        self.assertNotEqual(self.command("undo", "1").returncode, 0)
+
+    def test_shadow_mode_says_what_it_would_do_and_leaves_the_proxy_alone(self):
+        self.write_profile()
+        self.assertIn("action 1, shadow mode, nothing done: would slow %s" % ATTACKER, self.watch_once())
+        self.assertFalse(os.path.exists(self.map_file))
+        self.assertRegex(self.command("actions").stdout, r"1\s+slow\s+%s\s+shadow" % ATTACKER)
+
+    def test_a_reload_that_fails_is_reported_by_the_command(self):
+        self.write_profile(actions="on", nginx={"map_file": self.map_file, "reload": ["false"]})
+        self.watch_once()
+        listed = self.command("actions")
+        self.assertNotEqual(listed.returncode, 0)
+        self.assertIn("could not hand the actions to the proxy", listed.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

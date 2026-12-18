@@ -6,7 +6,8 @@ The design is in [DESIGN.md](DESIGN.md). It is being built in the order given th
 
 - A [test range](range/README.md) where ARTEX attacks a vulnerable shop on a sealed network, beside benign shoppers, while every packet and request is recorded.
 - A [sensor](sensor/README.md): Zeek with JA4 TLS fingerprints.
-- The first detection, which works on log files after the fact. It does not yet watch live traffic, and nothing responds to what it finds.
+- Detection that follows the proxy's access log and the sensor's TLS log as they are written.
+- A first response through nginx: slow an address or block it, inside fixed bounds.
 
 ## What it detects today
 
@@ -22,11 +23,57 @@ python3 -m anti_artex canary --access-log access.log --secret-file anti-artex.se
 
 # list the addresses that look like an agent-driven attack
 python3 -m anti_artex report --access-log access.log --ssl-log ssl.log --canary canary/canary.json
+
+# or follow the logs and print each finding when it first appears
+python3 -m anti_artex watch --access-log access.log --ssl-log ssl.log --canary canary/canary.json
 ```
 
 The access log has to be in the JSON format defined in [range/edge/nginx.conf](range/edge/nginx.conf), and `ssl.log` comes from the sensor. Python 3.9 or later, no other dependencies.
 
 On everything the range has recorded so far the report flags the attacker's address and neither of the two shoppers. That is one attacker, one target and a few hundred requests, so it shows the signals work, not how often they are wrong.
+
+## What it does about a finding
+
+Nothing, unless you give `watch` a profile with `--profile`. With one, a fixed table decides:
+
+| Finding | Action | Lasts |
+|---|---|---|
+| A canary route was requested | block: nginx answers the address with 403 | 24 hours |
+| ARTEX's recon User-Agent | slow: nginx queues the address's requests ten seconds apart and sends its replies at 512 bytes a second | 1 hour |
+
+A handshake that does not fit the client name leads to no action on its own.
+
+A profile is a JSON file:
+
+```json
+{
+  "actions": "shadow",
+  "protected": ["127.0.0.0/8", "::1/128", "203.0.113.0/24"],
+  "nginx": {
+    "map_file": "/etc/nginx/anti-artex/actors.map",
+    "reload": ["sh", "-c", "nginx -t -q && nginx -s reload"]
+  }
+}
+```
+
+`"shadow"` is the default. Actions are recorded and not carried out, so you can see who would have been slowed or blocked before anyone is. `"on"` carries them out. `cap_per_hour`, `slow_seconds` and `block_seconds` can be set too.
+
+Every action stays inside four bounds. An address on the protected list is never acted on, so put your monitoring and your own offices there. At most 20 actions start in an hour. Each action expires. Each can be undone:
+
+```bash
+python3 -m anti_artex actions --profile profile.json
+python3 -m anti_artex undo 3 --profile profile.json
+```
+
+The open actions and an audit log of everything done or skipped are kept beside the profile, in `actions.json` and `audit.log`.
+
+To set nginx up, copy [nginx/http.conf](nginx/http.conf) and [nginx/server.conf](nginx/server.conf) to `/etc/nginx/anti-artex/`, create an empty `actors.map` beside them, and include the first in your `http` block and the second in each `server` block to protect. This was tested on nginx 1.27.4.
+
+Three limits:
+
+- An action applies to an address. An attacker who moves to another address is not slowed or blocked there until a finding is raised for it, and anyone who shares the address with the attacker gets the action too.
+- Expiry is the watcher's work. If the watcher stops, actions in force stay in force until it runs again or you run the `actions` command.
+- A reload that nginx refuses is reported by `watch` and tried again every ten seconds. Until it goes through, nginx keeps its previous list.
 
 ```bash
 python3 -m unittest discover -s tests -t .
