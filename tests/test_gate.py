@@ -1,0 +1,178 @@
+"""The gate: what a finding leads to, and the bounds on it."""
+import json
+import os
+import tempfile
+import unittest
+
+from anti_artex import gate, nginx
+from anti_artex.sessions import Finding
+
+ATTACKER = "198.51.100.5"
+
+
+def finding(signal, confidence="high"):
+    return Finding(signal, confidence, "a finding for the test", 1000.0)
+
+
+class GateCase(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.now = 1000.0
+        self.enforced = []
+
+    def gate(self, **settings):
+        profile = dict(gate.DEFAULTS, **dict({"actions": "on"}, **settings))
+        return gate.Gate(profile, os.path.join(self.folder.name, "state.json"), os.path.join(self.folder.name, "audit.log"),
+                         enforce=lambda actions: self.enforced.append(sorted((a["src"], a["kind"]) for a in actions)),
+                         clock=lambda: self.now)
+
+    def audit(self):
+        with open(os.path.join(self.folder.name, "audit.log")) as handle:
+            return [json.loads(line) for line in handle]
+
+
+class Playbook(GateCase):
+    def test_a_canary_blocks(self):
+        action = self.gate().consider(ATTACKER, finding("canary"))
+        self.assertEqual((action["kind"], action["state"]), ("block", "active"))
+        self.assertEqual(self.enforced[-1], [(ATTACKER, "block")])
+
+    def test_the_recon_scripts_user_agent_slows(self):
+        action = self.gate().consider(ATTACKER, finding("artex-user-agent"))
+        self.assertEqual((action["kind"], action["state"]), ("slow", "active"))
+
+    def test_a_medium_finding_alone_leads_to_nothing(self):
+        self.assertIsNone(self.gate().consider(ATTACKER, finding("tls-name-mismatch", "medium")))
+        self.assertEqual(self.gate().actions(), [])
+
+    def test_a_block_replaces_a_slow_and_not_the_other_way_round(self):
+        g = self.gate()
+        g.consider(ATTACKER, finding("artex-user-agent"))
+        g.consider(ATTACKER, finding("canary"))
+        self.assertIsNone(g.consider(ATTACKER, finding("artex-user-agent")))
+        self.assertEqual([(a["kind"], a["state"]) for a in g.actions()], [("slow", "replaced"), ("block", "active")])
+        self.assertEqual(self.enforced[-1], [(ATTACKER, "block")])
+
+    def test_the_same_finding_twice_is_one_action(self):
+        g = self.gate()
+        g.consider(ATTACKER, finding("canary"))
+        self.assertIsNone(g.consider(ATTACKER, finding("canary")))
+        self.assertEqual(len(g.actions()), 1)
+
+
+class Bounds(GateCase):
+    def test_a_protected_address_is_never_acted_on(self):
+        g = self.gate(protected=["198.51.100.0/28"])
+        self.assertIsNone(g.consider(ATTACKER, finding("canary")))
+        self.assertEqual(g.actions(), [])
+        self.assertEqual(self.audit()[-1]["why"], "address is on the protected list")
+
+    def test_the_hourly_cap_stops_new_actions_and_lifts_after_an_hour(self):
+        g = self.gate(cap_per_hour=2)
+        self.assertIsNotNone(g.consider("203.0.113.1", finding("canary")))
+        self.assertIsNotNone(g.consider("203.0.113.2", finding("canary")))
+        self.assertIsNone(g.consider("203.0.113.3", finding("canary")))
+        self.assertIn("the cap is 2", self.audit()[-1]["why"])
+        self.now += 3601
+        self.assertIsNotNone(g.consider("203.0.113.3", finding("canary")))
+
+    def test_an_action_expires(self):
+        g = self.gate(slow_seconds=60)
+        g.consider(ATTACKER, finding("artex-user-agent"))
+        self.now += 61
+        g.sync()
+        self.assertEqual(g.actions()[0]["state"], "expired")
+        self.assertEqual(self.enforced[-1], [])
+
+    def test_undo_lifts_an_action(self):
+        g = self.gate()
+        action = g.consider(ATTACKER, finding("canary"))
+        self.assertEqual(g.undo(action["id"])["state"], "undone")
+        self.assertEqual(self.enforced[-1], [])
+        self.assertIsNone(g.undo(action["id"]))
+
+    def test_shadow_mode_records_and_enforces_nothing(self):
+        g = self.gate(actions="shadow")
+        action = g.consider(ATTACKER, finding("canary"))
+        self.assertEqual(action["state"], "shadow")
+        self.assertEqual([e for e in self.enforced if e], [])
+        self.assertIsNone(g.consider(ATTACKER, finding("canary")))
+
+
+class TwoProcesses(GateCase):
+    def test_an_undo_from_the_command_line_reaches_the_watchers_proxy(self):
+        watcher = self.gate()
+        action = watcher.consider(ATTACKER, finding("canary"))
+        command_line = self.gate()
+        command_line.undo(action["id"])
+        self.enforced.clear()
+        watcher.sync()
+        self.assertEqual(self.enforced, [[]])
+
+    def test_a_failed_reload_is_tried_again(self):
+        calls = []
+
+        def failing(actions):
+            calls.append(len(actions))
+            if len(calls) == 1:
+                raise OSError("nginx is not running")
+
+        g = gate.Gate(dict(gate.DEFAULTS, actions="on"), os.path.join(self.folder.name, "state.json"),
+                      os.path.join(self.folder.name, "audit.log"), enforce=failing, clock=lambda: self.now)
+        g.consider(ATTACKER, finding("canary"))
+        self.assertIn("nginx is not running", g.problem)
+        g.sync()
+        self.assertIsNone(g.problem)
+        self.assertEqual(calls, [1, 1])
+
+
+class Profile(GateCase):
+    def write(self, settings):
+        path = os.path.join(self.folder.name, "profile.json")
+        with open(path, "w") as handle:
+            json.dump(settings, handle)
+        return path
+
+    def test_defaults_are_shadow_mode(self):
+        self.assertEqual(gate.load_profile(self.write({}))["actions"], "shadow")
+
+    def test_actions_on_needs_somewhere_to_carry_them_out(self):
+        with self.assertRaises(ValueError):
+            gate.load_profile(self.write({"actions": "on"}))
+
+    def test_a_misspelt_setting_is_refused(self):
+        with self.assertRaises(ValueError):
+            gate.load_profile(self.write({"aproval": True}))
+
+
+class NginxMap(unittest.TestCase):
+    def test_one_line_per_action(self):
+        text = nginx.actors_map([{"src": "198.51.100.5", "kind": "block"}, {"src": "2001:db8::1", "kind": "slow"}])
+        self.assertIn("198.51.100.5 block;\n", text)
+        self.assertIn("2001:db8::1 slow;\n", text)
+
+    def test_only_an_address_can_reach_nginxs_configuration(self):
+        with self.assertRaises(ValueError):
+            nginx.actors_map([{"src": "198.51.100.5 block; } server {", "kind": "slow"}])
+
+    def test_the_enforcer_writes_the_map_and_runs_the_reload(self):
+        with tempfile.TemporaryDirectory() as folder:
+            map_file = os.path.join(folder, "actors.map")
+            marker = os.path.join(folder, "reloaded")
+            enforce = nginx.enforcer({"map_file": map_file, "reload": ["touch", marker]})
+            enforce([{"src": "198.51.100.5", "kind": "slow"}])
+            with open(map_file) as handle:
+                self.assertIn("198.51.100.5 slow;", handle.read())
+            self.assertTrue(os.path.exists(marker))
+
+    def test_a_reload_that_fails_says_what_nginx_said(self):
+        with tempfile.TemporaryDirectory() as folder:
+            enforce = nginx.enforcer({"map_file": os.path.join(folder, "actors.map"),
+                                      "reload": ["sh", "-c", "echo 'nginx: [emerg] no such file' >&2; exit 1"]})
+            with self.assertRaisesRegex(OSError, "no such file"):
+                enforce([])
+
+
+if __name__ == "__main__":
+    unittest.main()
