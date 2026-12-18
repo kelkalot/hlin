@@ -88,9 +88,16 @@ services:
       - NET_RAW
     volumes:
       - ./captures/sensor:/logs
-    # eth0 is the lab side, because Docker attaches a container's networks in
-    # name order. The filter keeps the shop's side out if that ever changes.
-    command: ["zeek", "-C", "-i", "eth0", "-f", "net 198.51.100.0/24", "hlin", "Log::default_rotation_interval=1day"]
+    # Which of the edge's interfaces is the lab side changes from one start of
+    # the lab to another, so the sensor finds it by its address, as the
+    # recorder does.
+    command:
+      - sh
+      - -c
+      - |
+        lab=$$(ifconfig | awk '/^[a-z]/ { name = $$1; sub(":", "", name) } /inet 198\.51\.100\./ { print name }')
+        if [ -z "$$lab" ]; then echo "sensor: no interface on the lab network" >&2; exit 1; fi
+        exec zeek -C -i "$$lab" -f 'net 198.51.100.0/24' hlin Log::default_rotation_interval=1day
     restart: unless-stopped
 
   # Benign shoppers: real browsers, one container each, at addresses Docker
