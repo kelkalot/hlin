@@ -126,7 +126,11 @@ class Gate:
 
     def _audit(self, event, **fields):
         entry = dict({"ts": self._clock(), "event": event}, **fields)
-        with open(self.audit_file, "a") as handle:
+        # It holds addresses and what they asked for, so it starts out private.
+        # The mode is only given when the file is made: one set later, to let a
+        # log shipper read it, stays.
+        fd = os.open(self.audit_file, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        with os.fdopen(fd, "a") as handle:
             handle.write(json.dumps(entry) + "\n")
 
     def actions(self):

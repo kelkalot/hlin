@@ -72,6 +72,16 @@ class Playbook(GateCase):
                          [("finding", "tls-name-mismatch"), ("finding", "canary"), ("action", "canary")])
         self.assertEqual(self.audit()[0]["src"], ATTACKER)
 
+    def test_the_audit_log_starts_private_and_keeps_a_mode_set_later(self):
+        path = os.path.join(self.folder.name, "audit.log")
+        the_gate = self.gate()
+        the_gate.consider(ATTACKER, finding("canary"))
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        os.chmod(path, 0o640)
+        the_gate.consider("198.51.100.6", finding("canary"))
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o640)
+        self.assertEqual(len(self.audit()), 4)
+
     def test_the_same_finding_twice_is_one_action(self):
         g = self.gate()
         g.consider(ATTACKER, finding("canary"))
