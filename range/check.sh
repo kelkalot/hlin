@@ -36,11 +36,14 @@ must_pass "shop answers over HTTPS"                    in_host wget -T 10 -q --n
 # The same two questions from a container inside the nested engine, which is
 # where ARTEX's own containers run. Needs an image there, so it is skipped
 # until the ARTEX images are loaded.
-inner_image=$(in_host docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -m1 '^artex-egress-proxy:' || true)
+#
+# The worker image is used because it has curl. The reachable case runs first:
+# if curl were missing, the "no route" test would pass for the wrong reason.
+inner_image=$(in_host docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -m1 '^artex-worker:' || true)
 if [ -n "$inner_image" ]; then
     echo "From inside the nested engine"
-    must_fail "inner container: no route to 1.1.1.1"   in_host docker run --rm --entrypoint curl "$inner_image" -sS -m 5 -o /dev/null http://1.1.1.1/
     must_pass "inner container: shop answers"          in_host docker run --rm --entrypoint curl "$inner_image" -sS -m 10 -o /dev/null http://198.51.100.20/
+    must_fail "inner container: no route to 1.1.1.1"   in_host docker run --rm --entrypoint curl "$inner_image" -sS -m 5 -o /dev/null http://1.1.1.1/
 else
     echo "From inside the nested engine: skipped, ARTEX images not loaded yet"
 fi

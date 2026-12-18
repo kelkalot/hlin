@@ -19,3 +19,6 @@ range/captures/
 
 # Lab TLS key for the range target
 range/edge/certs/
+
+# ARTEX console password for the lab
+range/console.secret
