@@ -1,0 +1,33 @@
+# Runs `anti-artex watch` as a service. Copy to /etc/systemd/system/, change
+# the paths below if yours differ, then:
+#     systemctl daemon-reload && systemctl enable --now anti-artex
+# What it finds and does is in the journal: journalctl -u anti-artex
+
+[Unit]
+Description=anti-artex, watching nginx's log for agent-driven attacks
+After=nginx.service
+
+[Service]
+ExecStart=/usr/local/bin/anti-artex watch \
+    --access-log /var/log/nginx/anti-artex.log \
+    --canary /etc/nginx/anti-artex/canary.json \
+    --profile /var/lib/anti-artex/profile.json
+Restart=on-failure
+RestartSec=5
+
+# It runs as root, because it reads nginx's log and reloads nginx. The rest of
+# this section takes away what it does not need. It can write in three places:
+# its own state, the list of actions nginx reads, and nginx's logs, which
+# `nginx -t` opens before a reload.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/anti-artex /etc/nginx/anti-artex /var/log/nginx
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+
+[Install]
+WantedBy=multi-user.target

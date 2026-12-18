@@ -116,7 +116,22 @@ The `access_log` line writes the log anti-artex reads. nginx stops writing a log
 
 The last line adds the canary script to your pages. It also makes nginx ask your application for uncompressed pages, because nginx cannot add to a compressed one, so turn `gzip` on in nginx if your application was the one compressing.
 
-[tests/install/run.sh](tests/install/run.sh) does all of this on a fresh Debian 12, Ubuntu 24.04 and Debian 13, with the nginx each one ships (1.22, 1.24 and 1.26), and then checks that an address is slowed, blocked and let back in. The setup was also tested on nginx 1.27.4.
+The setup was tested on nginx 1.22, 1.24, 1.26 and 1.27.
+
+## Running it as a service
+
+[deploy/anti-artex.service](deploy/anti-artex.service) runs `watch` under systemd, with the paths used above and the profile in `/var/lib/anti-artex/`:
+
+```bash
+cp deploy/anti-artex.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now anti-artex
+journalctl -u anti-artex -f
+```
+
+It runs as root, because it reads nginx's log and reloads nginx. The unit lets it write in three places only: `/var/lib/anti-artex`, `/etc/nginx/anti-artex` and `/var/log/nginx`, the last because `nginx -t` opens nginx's logs.
+
+[tests/install/run.sh](tests/install/run.sh) goes through the install, the nginx setup and this service on a fresh Debian 12, Ubuntu 24.04 and Debian 13. It checks that an address is slowed and then blocked, that the watcher keeps reading after logrotate has rotated nginx's logs, and that the block is still in force after the host restarts.
 
 ## Limits of the actions
 
@@ -160,7 +175,7 @@ Paths and User-Agents are the attacker's own text. The page was tested in Chromi
 # the unit tests, which need only Python
 python3 -m unittest discover -s tests -t .
 
-# the install check on fresh Debian and Ubuntu images, which needs Docker
+# the install check on fresh Debian and Ubuntu hosts, which needs Docker
 tests/install/run.sh
 ```
 
