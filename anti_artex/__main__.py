@@ -253,6 +253,7 @@ def cmd_watch(args):
 
     problem = None
     alert_problem = None
+    proof = nginx.Proof(the_gate.profile["nginx"]["map_file"]) if the_gate and "nginx" in the_gate.profile else None
     unread_told = 0
     unread_tell_at = 0
     try:
@@ -270,6 +271,13 @@ def cmd_watch(args):
                     notes.add(said)
                 unread_told = unread
                 unread_tell_at = time.time() + 3600
+            # An action that nginx was handed and does not carry out is the
+            # other failure that looks like a quiet day.
+            for src, kind, shown, said in (proof.look(watcher.judged, the_gate.carried_out) if proof else ()):
+                the_gate.note("not-carried-out", src=src, kind=kind, why="nginx " + shown)
+                say("anti-artex: " + said)
+                if notes:
+                    notes.add(said)
             if the_gate and the_gate.problem != problem:
                 problem = the_gate.problem
                 say("anti-artex: %s" % (problem or "the proxy has the actions again"))
@@ -279,8 +287,9 @@ def cmd_watch(args):
                 alert_problem = notes.problem
                 say("anti-artex: %s" % (alert_problem or "alerts are going out again"))
             if board:
+                failing = sorted(proof.failing.values()) if proof else []
                 board.publish(dashboard.view(watcher.sessions, the_gate.actions() if the_gate else [],
-                                             mode, problem, time.time()))
+                                             mode, problem or (failing[0] if failing else None), time.time()))
             time.sleep(0.5)
     except KeyboardInterrupt:
         pass

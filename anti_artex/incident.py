@@ -115,6 +115,8 @@ def describe(src, requests, findings=(), audit=(), any_path=None):
                 what = "no action: %s" % entry.get("why", "")
             elif entry["event"] in ("undone", "expired"):
                 what = "action %s %s" % (entry.get("id"), entry["event"])
+            elif entry["event"] == "not-carried-out":
+                what = "%s not carried out: %s" % (entry.get("kind"), entry.get("why", ""))
             else:
                 continue
             lines.append("  %s  %s" % (_time(entry["ts"]), what))

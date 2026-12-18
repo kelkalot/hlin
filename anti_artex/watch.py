@@ -22,6 +22,7 @@ class Watcher:
         self._clock = clock
         self._waiting = collections.deque()    # (time read, request), in the order read
         self._last_forget = clock()
+        self.judged = []                       # the requests the last step passed on
 
     def step(self):
         """Read what is new and return the findings it raised, as (session, finding) pairs."""
@@ -33,6 +34,7 @@ class Watcher:
             self._waiting.append((now, request))
 
         found = []
+        self.judged = []
         # Requests leave in the order they were read. One that is still
         # waiting for its handshake holds back those behind it.
         while self._waiting:
@@ -43,6 +45,7 @@ class Watcher:
             if waits:
                 break
             self._waiting.popleft()
+            self.judged.append(request)
             found += self.sessions.request(request)
 
         if now - self._last_forget > 3600:

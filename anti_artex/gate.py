@@ -102,6 +102,7 @@ class Gate:
         self._playbook = dict(PLAYBOOK, **profile["playbook"])
         self._enforced = None        # what was last handed to the proxy
         self.problem = None          # why the proxy is out of step, if it is
+        self.carried_out = {}        # address -> (kind, since when the proxy has had it)
         self._retry_at = 0
 
     # -- state on disk ------------------------------------------------------
@@ -136,6 +137,10 @@ class Gate:
     def actions(self):
         with self._state() as state:
             return list(state["actions"])
+
+    def note(self, event, **fields):
+        """Put something the watcher learnt into the audit log."""
+        self._audit(event, **fields)
 
     # -- decisions ----------------------------------------------------------
 
@@ -239,3 +244,7 @@ class Gate:
                 return
             self._enforced = wanted
             self.problem = None
+            # An action the proxy already had keeps the time it was handed over.
+            had = self.carried_out
+            self.carried_out = {src: had[src] if src in had and had[src][0] == kind else (kind, now)
+                                for src, kind in wanted}

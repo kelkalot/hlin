@@ -166,6 +166,12 @@ http {
 
 The two `.conf` files carry out the actions, answer the canary routes and define the log format. On Debian and Ubuntu the first line can go in a file of its own, `/etc/nginx/conf.d/anti-artex.conf`.
 
+A server block left without the `server.conf` line still writes its log, and anti-artex still finds things in it, but nginx slows and blocks nobody there. The watcher looks for that in the same log. When an address it has blocked is answered with a status from 200 to 299, or a slowed one is sent 4 kB or more at four times the rate set, it says so once for that action, in its output, in an alert, in `audit.log` and on the dashboard:
+
+```
+anti-artex: nginx is not carrying out the block of 198.51.100.5: it answered GET /shop/ with status 200. The server block that took the request has to include anti-artex's server.conf, and nginx has to read its list of actions from /etc/nginx/anti-artex/actors.map
+```
+
 The `access_log` line writes the log anti-artex reads. nginx stops writing a log that is set in the `http` block for any server that sets one of its own, so if yours is set there, repeat it beside this one.
 
 If nginx is behind a load balancer or a CDN, it has to take the visitor's address from the header the load balancer sets, with its `realip` module:

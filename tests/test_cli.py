@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -130,6 +131,35 @@ class Commands(unittest.TestCase):
         self.assertIn("1 line(s)", said)
         self.assertIn("anti_artex format", said)
         self.assertIn("203.0.113.9 - -", said)
+
+    def test_an_action_nginx_does_not_carry_out_is_reported(self):
+        # The reload "works" and nginx never reads the list: what a server
+        # block without the include looks like from here.
+        self.write_profile(actions="on", nginx={"map_file": self.map_file, "reload": ["true"]})
+        watcher = subprocess.Popen(
+            [sys.executable, "-m", "anti_artex", "watch", "--access-log", self.access, "--from-start",
+             "--profile", self.profile], cwd=str(REPO), stdout=subprocess.PIPE, text=True)
+        self.addCleanup(watcher.stdout.close)
+        self.addCleanup(watcher.wait)
+        self.addCleanup(watcher.kill)
+        for line in watcher.stdout:
+            if "action 1: slow" in line:
+                break
+        record = json.loads((DATA / "access.sample.log").read_text().splitlines()[0])
+        with open(self.access, "a") as handle:
+            handle.write(json.dumps(dict(record, ts=time.time() + 30, uri="/main.js", status=200,
+                                         bytes_out=75111, rt=0.02)) + "\n")
+        said = ""
+        for line in watcher.stdout:
+            if "not carrying out" in line:
+                said = line
+                break
+        self.assertIn("nginx is not carrying out the slow of %s: it sent the 75,111 bytes of GET /main.js in 0.0 seconds"
+                      % ATTACKER, said)
+        self.assertIn(self.map_file, said)
+        with open(os.path.join(self.folder.name, "audit.log")) as handle:
+            noted = [json.loads(line) for line in handle if "not-carried-out" in line]
+        self.assertEqual([(entry["src"], entry["kind"]) for entry in noted], [(ATTACKER, "slow")])
 
     def test_a_profile_with_a_plain_http_webhook_is_refused(self):
         self.write_profile(alerts={"webhook": "http://hooks.example/secret"})

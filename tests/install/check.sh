@@ -70,6 +70,12 @@ server {
         try_files $uri $uri/ =404;
     }
 }
+# A second site that was left without the include, as a missed step leaves it.
+server {
+    listen 8081;
+    root /var/www/html;
+    access_log /var/log/nginx/anti-artex.log anti_artex;
+}
 SITE
 mkdir -p /var/www/html/shop /var/www/html/api/products /var/www/html/account
 for page in index shop/index shop/cart api/products/index account/index; do
@@ -161,6 +167,16 @@ is "which starts a block for the visitor's own address" "$(anti-artex actions --
 is "that visitor is refused" "$(forwarded 203.0.113.9 /shop/)" 403
 is "another visitor behind the same load balancer is not" "$(forwarded 203.0.113.10 /shop/)" 200
 is "the watcher read every line of the log" "$(journalctl -u anti-artex --no-pager -o cat | grep -c 'could not be read')" 0
+
+echo "== a server block left without the include"
+sleep 3     # the watcher gives nginx five seconds after a block before it judges
+is "the watcher has seen nginx carry out every action so far" \
+    "$(journalctl -u anti-artex --no-pager -o cat | grep -c 'not carrying out')" 0
+is "the blocked address is served there" "$(status "http://$me:8081/shop/")" 200
+sleep 2
+is "and the watcher says that nginx is not carrying the block out" \
+    "$(journalctl -u anti-artex --no-pager -o cat | grep -c "nginx is not carrying out the block of $me: it answered GET /shop/ with status 200")" 1
+is "which the audit log has too" "$(grep -c '"not-carried-out"' $state/audit.log)" 1
 
 echo "== files"
 is "audit.log is private" "$(stat -c %a $state/audit.log)" 600
