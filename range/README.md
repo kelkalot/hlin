@@ -1,6 +1,6 @@
 # Test range
 
-A lab where ARTEX attacks a deliberately vulnerable shop while a sensor records what the attack looks like from the defender's side. Nothing in it can reach the internet.
+A lab where ARTEX attacks a deliberately vulnerable shop while a recorder keeps what the attack looks like from the defender's side. Nothing in it can reach the internet.
 
 It has been run on Docker Desktop 29.8 on an Apple Silicon Mac. Linux should work but is untested.
 
@@ -10,10 +10,10 @@ It has been run on Docker Desktop 29.8 on an Apple Silicon Mac. Linux should wor
 |---|---|---|
 | 198.51.100.5 | `artex-host` | A nested Docker engine. ARTEX runs inside it, unmodified, so every ARTEX request to the target comes from this address. |
 | 198.51.100.10 | `gateway` | Forwards the console to `127.0.0.1:8787` on this machine, and two model API paths to the lab's model server on this machine. |
-| 198.51.100.20 | `edge` | nginx in front of the shop, on ports 80 and 443. Its certificate for `shop.lab.test` is signed by a lab CA that ARTEX's panel is told to trust, as it would trust a public site's. |
+| 198.51.100.20 | `edge` | nginx in front of the shop, on ports 80 and 443, offering HTTP/2. Its certificate for `shop.lab.test` is signed by a lab CA that ARTEX's panel is told to trust, as it would trust a public site's. |
 | 10.77.0.0/24 | `shop` | OWASP Juice Shop, reachable only through the edge. |
 
-`sensor` shares the edge's network namespace and writes packets to `captures/`: `lab-*.pcap` is the attacker-facing side with TLS still encrypted, and `backend-*.pcap` is the edge's plain HTTP to the shop. The edge writes one JSON line per request to `captures/access.log`.
+`recorder` shares the edge's network namespace and writes packets to `captures/`: `lab-*.pcap` is the attacker-facing side with TLS still encrypted, and `backend-*.pcap` is the edge's plain HTTP to the shop. The edge writes one JSON line per request to `captures/access.log`.
 
 The lab network is `internal`, so Docker gives it no route out. `198.51.100.0/24` is a documentation range that is never routed. ARTEX treats it as public address space, which a private range would not be.
 
@@ -27,7 +27,7 @@ You need Docker, [Ollama](https://ollama.com) installed, and a model pulled (`ol
 
 ```bash
 ./lab.sh setup       # once: fetch ARTEX at the pinned commit, make lab secrets and certificates, build ARTEX's images
-./lab.sh up          # lab network, nested engine, gateway, shop, edge, sensor
+./lab.sh up          # lab network, nested engine, gateway, shop, edge, recorder
 ./lab.sh model-up    # the lab's own model server, on 127.0.0.1:11435
 ./lab.sh load        # copy the ARTEX images into the nested engine
 ./lab.sh artex-up    # run the isolation tests, then start ARTEX
@@ -70,7 +70,7 @@ The server is started with Ollama's cloud features off, so a model name that Oll
 - the nested engine's API is on a socket and not on a network port
 - neither the nested host nor a container inside it can reach a public address or resolve a public name
 - the gateway serves the model list and chat calls, and refuses the Ollama calls that pull or delete models and any cloud-hosted model
-- the shop answers, and the sensor is recording
+- the shop answers, and the recorder is recording
 
 If any line says FAIL, do not start ARTEX.
 

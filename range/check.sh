@@ -49,7 +49,7 @@ else
     echo "From inside the nested engine: skipped, ARTEX images not loaded yet"
 fi
 
-echo "Sensor"
+echo "Recorder"
 if ls captures/lab-*.pcap >/dev/null 2>&1; then pass "packet capture files exist"; else fail "packet capture files exist"; fi
 if [ -s captures/access.log ]; then pass "edge access log has entries"; else fail "edge access log has entries"; fi
 

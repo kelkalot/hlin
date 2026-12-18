@@ -65,8 +65,8 @@ services:
 
   # Packet capture in the edge's network namespace: what a sensor beside the
   # reverse proxy would see.
-  sensor:
-    build: ./sensor
+  recorder:
+    build: ./recorder
     network_mode: service:edge
     cap_add:
       - NET_ADMIN
