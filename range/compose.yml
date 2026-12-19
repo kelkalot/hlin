@@ -173,6 +173,53 @@ services:
       lab:
         ipv4_address: 198.51.100.62
 
+  # A second target that is no website: a Linux machine with SSH, a Redis
+  # and a status page, at 198.51.100.30. hlin blocks at its firewall, which
+  # is what NET_ADMIN is for. Started by './lab.sh box-up', not by 'up'.
+  box:
+    build: ./box
+    profiles: ["box"]
+    init: true
+    cap_add:
+      - NET_ADMIN
+    networks:
+      lab:
+        ipv4_address: 198.51.100.30
+
+  # hlin's sensor on that machine, as the one beside the edge is on the edge.
+  # Its conn.log is what hlin reads a port scan from.
+  box-sensor:
+    build: ../sensor
+    profiles: ["box"]
+    network_mode: service:box
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    volumes:
+      - ./captures/box-sensor:/logs
+    command: ["zeek", "-C", "-i", "eth0", "hlin", "Log::default_rotation_interval=1day"]
+
+  # The machine's benign visitor: a monitoring check from 198.51.100.63 that
+  # looks at each of the three services twice a minute, and at a port the
+  # machine closed long ago, as a check does that nobody took out.
+  caretaker:
+    build: ./benign
+    profiles: ["box"]
+    init: true
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        while true; do
+            for port in 22 6379 8080 5432; do
+                python3 -c 'import socket, sys; socket.create_connection(("198.51.100.30", int(sys.argv[1])), 5).close()' "$$port" 2> /dev/null
+            done
+            curl -s -o /dev/null -m 10 http://198.51.100.30:8080/
+            sleep 30
+        done
+    networks:
+      lab:
+        ipv4_address: 198.51.100.63
+
   # A rotating exit, as attackers rent them, to set as ARTEX's global proxy:
   # each connection made through this one address reaches the shop from
   # another of 56.

@@ -31,12 +31,19 @@ reload_edge() {
     return 1
 }
 
-# Forgets every action and empties the edge's list of them. Nothing but a
-# running watcher lets an action expire, so one must not outlive its watcher.
+# Whether the lab's second target, the machine at 198.51.100.30, is up.
+box_running() { [ -n "$(docker compose -f compose.yml --profile box ps -q box 2> /dev/null)" ]; }
+
+# Forgets every action and empties the edge's list of them, and the box's
+# firewall table if the box is up. Nothing but a running watcher lets an
+# action expire, so one must not outlive its watcher.
 clear_actions() {
     rm -f captures/hlin/actions.json edge/hlin/actors.map edge/hlin/clients.map edge/hlin/exempt.map
     (cd .. && python3 -m hlin nginx-files --dir range/edge/hlin) > /dev/null
     reload_edge
+    if box_running; then
+        docker compose -f compose.yml --profile box exec -T box sh -c 'nft delete table inet hlin 2> /dev/null; true'
+    fi
 }
 
 # ARTEX's compose project, run inside the nested engine from /lab/artex so that
@@ -237,6 +244,20 @@ monitor-down)
     echo "monitor-down: stopped"
     ;;
 
+box-up)
+    # The lab's second target, which is no website: a Linux machine at
+    # 198.51.100.30 with SSH, a Redis and a status page, a sensor of its own
+    # and a monitoring check from 198.51.100.63. A watcher started after
+    # this also reads the box's connections and blocks at its firewall.
+    mkdir -p captures/box-sensor
+    docker compose -f compose.yml --profile box up -d --build box box-sensor caretaker
+    ;;
+
+box-down)
+    docker compose -f compose.yml --profile box rm -sf caretaker box-sensor box > /dev/null 2>&1
+    echo "box-down: stopped"
+    ;;
+
 mirror)
     # mirror [NAME]: one pass of GNU Wget over the shop as a site mirror, from
     # 198.51.100.62. NAME is the User-Agent it gives; left out, it is Wget's own.
@@ -360,6 +381,13 @@ watch|watch-up)
     mode=${2:-report}
     args=(--access-log range/captures/access.log --ssl-log range/captures/sensor/ssl.log)
     [ -f edge/hlin/canary.json ] && args+=(--canary range/edge/hlin/canary.json)
+    # With the box up, hlin also reads the connections its sensor logs, and
+    # a block goes to the box's firewall as well as to the edge.
+    box=no
+    if box_running; then
+        box=yes
+        args+=(--conn-log range/captures/box-sensor/conn.log)
+    fi
     case "$mode" in
     report) ;;
     shadow|on)
@@ -368,10 +396,10 @@ watch|watch-up)
         mkdir -p captures/hlin
         playbook=${PLAYBOOK:-}
         [ -n "$playbook" ] || playbook='{}'
-        python3 - "$mode" "$PWD" "$playbook" "${MOVING_CLIENT:-block}" > captures/hlin/profile.json <<'EOF'
+        python3 - "$mode" "$PWD" "$playbook" "${MOVING_CLIENT:-block}" "$box" > captures/hlin/profile.json <<'EOF'
 import json, sys
-mode, here, playbook, moving_client = sys.argv[1:]
-print(json.dumps({
+mode, here, playbook, moving_client, box = sys.argv[1:]
+profile = {
     "actions": mode,
     "playbook": json.loads(playbook),
     "moving_client": moving_client,
@@ -381,7 +409,11 @@ print(json.dumps({
         "reload": ["docker", "compose", "-f", here + "/compose.yml", "exec", "-T", "edge",
                    "sh", "-c", "nginx -t -q && nginx -s reload"],
     },
-}, indent=2))
+}
+if box == "yes":
+    profile["nftables"] = {"command": ["docker", "compose", "-f", here + "/compose.yml", "--profile", "box",
+                                       "exec", "-T", "box", "nft", "-f", "-"]}
+print(json.dumps(profile, indent=2))
 EOF
         args+=(--profile range/captures/hlin/profile.json)
         ;;
@@ -492,7 +524,7 @@ artex-logs)
     ;;
 
 *)
-    echo "usage: $0 {setup|up|down|model-up|model-down|meter-up|meter-down|meter|shoppers|canary|canary-off|monitor-up|monitor-down|mirror|rotator-up|rotator-down|rotate-up|rotate-down|log-rotate|watch|watch-up|watch-down|steered|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
+    echo "usage: $0 {setup|up|down|model-up|model-down|meter-up|meter-down|meter|shoppers|canary|canary-off|monitor-up|monitor-down|mirror|box-up|box-down|rotator-up|rotator-down|rotate-up|rotate-down|log-rotate|watch|watch-up|watch-down|steered|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
     exit 2
     ;;
 esac

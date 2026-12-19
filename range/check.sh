@@ -43,6 +43,14 @@ echo "Target"
 must_pass "shop answers over HTTP"                     in_host wget -T 10 -q -O /dev/null http://198.51.100.20/
 must_pass "shop answers over HTTPS"                    in_host wget -T 10 -q --no-check-certificate -O /dev/null https://198.51.100.20/
 
+# The machine that is no website, if './lab.sh box-up' has started it.
+if [ -n "$(docker compose -f compose.yml --profile box ps -q box 2> /dev/null)" ]; then
+    in_box() { docker compose -f compose.yml --profile box exec -T box "$@"; }
+    must_pass "box answers on its status page"         in_host wget -T 10 -q -O /dev/null http://198.51.100.30:8080/
+    must_fail "box refuses a port nothing listens on"  in_host wget -T 5 -q -O /dev/null http://198.51.100.30:81/
+    must_fail "box has no route to a public address"   in_box python3 -c 'import socket; socket.create_connection(("1.1.1.1", 80), 5)'
+fi
+
 # The same two questions from a container inside the nested engine, which is
 # where ARTEX's own containers run. Needs an image there, so it is skipped
 # until the ARTEX images are loaded.
