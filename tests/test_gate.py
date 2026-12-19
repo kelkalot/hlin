@@ -51,6 +51,12 @@ class Playbook(GateCase):
         action = self.gate().consider(ATTACKER, finding("scanner-user-agent"))
         self.assertEqual((action["kind"], action["state"]), ("slow", "active"))
 
+    def test_several_signs_slow_and_can_be_switched_off(self):
+        action = self.gate().consider(ATTACKER, finding("several-signs"))
+        self.assertEqual((action["kind"], action["state"]), ("slow", "active"))
+        quiet = self.gate(playbook={"several-signs": "none"})
+        self.assertIsNone(quiet.consider("198.51.100.6", finding("several-signs")))
+
     def test_a_medium_finding_alone_leads_to_nothing(self):
         self.assertIsNone(self.gate().consider(ATTACKER, finding("tls-name-mismatch", "medium")))
         self.assertEqual(self.gate().actions(), [])

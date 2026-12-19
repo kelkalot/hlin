@@ -81,7 +81,7 @@ class Commands(unittest.TestCase):
         with open(self.access, "w") as handle:
             # Two visitors of a forum page that holds an image pointing at a canary route, then the attacker.
             for visitor in ("203.0.113.40", "203.0.113.41"):
-                handle.write(line % (2000000000, visitor, routes.routes[0], "Mozilla/5.0 Chrome/161.0.0.0",
+                handle.write(line % (2000000000, visitor, routes.routes[0], "Mozilla/5.0 (X11; Linux x86_64) Chrome/161.0.0.0",
                                      "cross-site", "image", "https://forum.example/thread/5"))
             handle.write(line % (2000000001, ATTACKER, routes.routes[0], "curl/7.88.1", "", "", ""))
         self.write_profile(actions="on", nginx={"map_file": self.map_file, "reload": ["true"]})

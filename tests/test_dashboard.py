@@ -79,7 +79,7 @@ class Served(unittest.TestCase):
     def test_the_state_carries_an_attackers_text_as_data(self):
         sessions = Sessions()
         sessions.request(request(ATTACKER, "/" + HOSTILE, "Mozilla/5.0 (spa-api-recon) " + HOSTILE))
-        sessions.request(request("198.51.100.128", "/", "Mozilla/5.0"))
+        sessions.request(request("198.51.100.128", "/", "Mozilla/5.0 (X11; Linux x86_64) Chrome/161.0.0.0"))
         self.board.publish(dashboard.view(sessions, [], "report", None, 2000.0))
         status, headers, body = self.ask("/state")
         self.assertIn("application/json", headers["Content-Type"])

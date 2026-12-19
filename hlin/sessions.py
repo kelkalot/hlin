@@ -16,7 +16,8 @@ from .events import printable
 
 # Every signal a session can raise. The gate's playbook is checked against this list.
 SIGNALS = ("canary", "artex-user-agent", "scanner-user-agent", "secret-file", "artex-announced",
-           "norma-user-agent", "refused-burst", "tls-name-mismatch", "path-sweep", "asked-by-a-page")
+           "norma-user-agent", "refused-burst", "tls-name-mismatch", "path-sweep", "asked-by-a-page",
+           "tool-read-scripts", "handmade-user-agent", "several-signs")
 EXAMPLES_KEPT = 3
 REFERER_SHOWN = 120
 # Sign-in guessing by a tool: this many POSTs to one path refused within this
@@ -38,6 +39,13 @@ SWEEP_KEPT = 64
 # lists, which a page asks for by the dozen.
 SWEEP_PAGE_BYTES = 512
 HANDSHAKES_KEPT = 200000
+# A finding of medium confidence is something an honest tool also does, and
+# starts no action. This many different ones from one address within this
+# many seconds are raised as one finding of high confidence. On gpt-5.4-mini
+# in the range ARTEX raised nothing higher than medium, and two of them in
+# four runs of five, between 32 and 243 seconds in.
+SEVERAL_SIGNS = 2
+SIGNS_SECONDS = 3600.0
 # What a canary finding says of each kind of canary an address asked for.
 CANARY_ASKED = {
     "route": "a canary route, which only the site's JavaScript mentions and no page uses",
@@ -83,6 +91,17 @@ def asked_by_a_page(request, ja4=None):
     return request.fetch_site == "same-origin" and request.fetch_dest not in ("", "document", "empty", "websocket")
 
 
+def sent_by_a_tool(request):
+    """Whether a request came over HTTPS with none of the headers a browser adds.
+
+    Chrome has sent Sec-Fetch-Site with every request to an HTTPS site since
+    version 76, Firefox since 90 and Safari since 16.4. A request without it
+    is a tool's, or an older browser's. Nothing can be said over plain HTTP,
+    where no browser sends the header, or of a log line with no place for it.
+    """
+    return bool(request.tls) and request.fetch_logged and not request.fetch_site and not request.fetch_dest
+
+
 def without_numbers(path):
     """A path with its numbers taken out, so that /products/13/reviews and /products/14/reviews are one."""
     return re.sub(r"/\d+(?=/|$)", "/0", plain(path))
@@ -102,7 +121,8 @@ class Session:
 
     def _found(self, signal, confidence, summary, request, sender=None):
         finding = self.findings.get(signal)
-        if finding is None:
+        first = finding is None
+        if first:
             finding = self.findings[signal] = Finding(signal, confidence, summary, request.start,
                                                       client=request.ciphers)
             self.fresh.append(finding)
@@ -110,6 +130,13 @@ class Session:
         if len(finding.examples) < EXAMPLES_KEPT:
             finding.examples.append(printable("%s %s  [%s]" % (request.method, request.path,
                                                               sender or request.user_agent)))
+        if first and confidence == "medium" and "several-signs" not in self.findings:
+            signs = sorted(f.signal for f in self.findings.values()
+                           if f.confidence == "medium" and request.start - f.first <= SIGNS_SECONDS)
+            if len(signs) >= SEVERAL_SIGNS:
+                self._found("several-signs", "high",
+                            "raised %d different findings of medium confidence within an hour, each of which an "
+                            "honest tool might raise alone: %s" % (len(signs), ", ".join(signs)), request)
 
     def _a_page_asked(self, what, request):
         where = "another site" if request.fetch_site != "same-origin" else "this site"
@@ -171,7 +198,27 @@ class Session:
                             "at paths is" % (SWEEP_PATHS, "told that none exists" if answer == 404
                                              else "sent the same page for each"), request)
 
+        # An agent finds a site's API by reading its scripts, and a tool has to
+        # ask for them to read them. In the range ARTEX's tools fetched one in
+        # 15 of the 17 runs recorded by 2026-12-19 that sent five requests or
+        # more, with curl, Python or its own Go client. On a site that answers
+        # every path with its front page, a script name the agent made up is
+        # answered 200 and counts as well. The run after those 17 did that.
+        if request.method == "GET" and request.status == 200 and sent_by_a_tool(request) \
+                and plain(request.path).lower().endswith((".js", ".mjs")):
+            self._found("tool-read-scripts", "medium",
+                        "asked for a script with none of the headers a browser sends, as a tool does that reads "
+                        "a site's scripts, which is how an agent finds a site's API", request)
+
         agent = request.user_agent
+        # Every browser, and every crawler that names one, puts its platform in
+        # brackets after "Mozilla/5.0". A model that writes its own script sets
+        # the name by habit and leaves that out: ARTEX's sent "Mozilla/5.0" and
+        # "Mozilla/5.0 route-coverage" in seven of its ten runs on a hosted model.
+        if agent.startswith("Mozilla/") and "(" not in agent:
+            self._found("handmade-user-agent", "medium",
+                        "calls itself Mozilla and leaves out what every browser's name has after it, as a script "
+                        "does whose author set the name by hand", request)
         for mark, owner in artex.USER_AGENT_MARKS.items():
             if mark in agent:
                 self._found("artex-user-agent", "high", "User-Agent carries the mark of %s" % owner, request)

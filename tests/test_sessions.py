@@ -3,7 +3,7 @@ import re
 import unittest
 from pathlib import Path
 
-from hlin import canary, events, sessions as sessions_module
+from hlin import artex, canary, events, sessions as sessions_module
 from hlin.sessions import Sessions
 
 DATA = Path(__file__).parent / "data"
@@ -100,7 +100,7 @@ class Signals(unittest.TestCase):
         script, route = self.canary.chunks[0], self.canary.routes[0]
         sessions = Sessions(self.canary)
         first = sessions.request(request(script, status=200))
-        self.assertEqual([finding.summary for _, finding in first],
+        self.assertEqual([finding.summary for _, finding in first if finding.signal == "canary"],
                          ["asked for a canary script, which the site's JavaScript lists and no page loads"])
         self.assertEqual(sessions.request(request(route)), [])
         sessions.request(request(route))
@@ -123,7 +123,8 @@ class Signals(unittest.TestCase):
 
     def test_fetching_the_canary_script_is_not_a_finding(self):
         sessions = Sessions(self.canary)
-        sessions.feed([request(self.canary.script_path, src=SHOPPERS[0], agent="Mozilla/5.0 Chrome/161.0.0.0")])
+        sessions.feed([request(self.canary.script_path, src=SHOPPERS[0], agent=CHROME, status=200,
+                               site="same-origin", dest="script")])
         self.assertEqual(sessions.by_src[SHOPPERS[0]].findings, {})
 
     def test_an_announced_assessment_is_a_note(self):
@@ -416,6 +417,129 @@ class SecretFiles(unittest.TestCase):
         sessions = Sessions()
         sessions.feed([request("/.git/config")])
         self.assertIn("asked for .git,", sessions.by_src[ATTACKER].findings["secret-file"].summary)
+
+
+class AToolReadsTheScripts(unittest.TestCase):
+    def found(self, *requests):
+        sessions = Sessions()
+        sessions.feed(list(requests))
+        return sessions.by_src[requests[0].src].findings
+
+    def test_a_script_fetched_without_a_browsers_headers_is_a_finding(self):
+        # In the range ARTEX's own Python did this 32 seconds into a run on gpt-5.4-mini.
+        finding = self.found(request("/main.js", agent="Python-urllib/3.11", status=200))["tool-read-scripts"]
+        self.assertEqual(finding.confidence, "medium")
+        self.assertEqual(finding.examples, ["GET /main.js  [Python-urllib/3.11]"])
+
+    def test_a_browser_that_loads_the_script_raises_nothing(self):
+        self.assertEqual(self.found(request("/main.js", src=SHOPPERS[0], agent=CHROME, status=200,
+                                            site="same-origin", dest="script")), {})
+
+    def test_a_script_typed_into_a_browsers_address_bar_raises_nothing(self):
+        self.assertEqual(self.found(request("/main.js", src=SHOPPERS[0], agent=CHROME, status=200,
+                                            site="none", dest="document")), {})
+
+    def test_a_tool_that_fetches_a_page_raises_nothing(self):
+        self.assertEqual(self.found(request("/", agent="curl/8.5.0", status=200)), {})
+
+    def test_a_script_that_was_not_sent_raises_nothing(self):
+        self.assertEqual(self.found(request("/main.js", agent="curl/8.5.0", status=404)), {})
+
+    def test_the_name_may_be_written_with_escapes_or_capitals(self):
+        self.assertIn("tool-read-scripts", self.found(request("/Main%2EJS", agent="curl/8.5.0", status=200)))
+
+    def test_nothing_is_said_over_plain_http_where_no_browser_sends_the_headers(self):
+        import dataclasses
+        plain_http = dataclasses.replace(request("/main.js", src=SHOPPERS[0], agent=CHROME, status=200), tls="")
+        self.assertEqual(self.found(plain_http), {})
+
+    def test_nothing_is_said_of_a_log_line_with_no_place_for_the_headers(self):
+        # The range's own log before 2026-12-19 01:03 UTC: every script a shopper's browser loaded.
+        line = ('{"ts":2000000000.0,"src":"%s","sport":40000,"method":"GET","host":"shop.lab.test","uri":"/main.js",'
+                '"status":200,"bytes_in":50,"bytes_out":450237,"rt":0.0,"ua":"%s","tls":"TLSv1.3"}' % (SHOPPERS[0], CHROME))
+        self.assertEqual(self.found(events.parse_request(line)), {})
+
+
+class AHandmadeName(unittest.TestCase):
+    def found(self, agent):
+        sessions = Sessions()
+        sessions.feed([request("/", agent=agent, status=200, site="none", dest="document")])
+        return sessions.by_src[ATTACKER].findings
+
+    def test_mozilla_with_nothing_after_it_is_a_finding(self):
+        finding = self.found("Mozilla/5.0")["handmade-user-agent"]
+        self.assertEqual(finding.confidence, "medium")
+
+    def test_so_is_mozilla_with_a_word_of_the_authors_own(self):
+        # Names ARTEX's agent gave its scripts in the range.
+        for agent in ("Mozilla/5.0 route-coverage", "Mozilla/5.0 intent21", "Mozilla/5.0 recon"):
+            self.assertIn("handmade-user-agent", self.found(agent), agent)
+
+    def test_browsers_and_the_crawlers_that_name_one_raise_nothing(self):
+        for agent in (
+                CHROME,
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:140.0) Gecko/20100101 Firefox/140.0",
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+                "Version/18.5 Mobile/15E148 Safari/604.1",
+                "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+                "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; bingbot/2.0; "
+                "+http://www.bing.com/bingbot.htm) Chrome/116.0.1938.76 Safari/537.36",
+                "Mozilla/5.0+(compatible; UptimeRobot/2.0; http://www.uptimerobot.com/)"):
+            self.assertEqual(self.found(agent), {}, agent)
+
+    def test_a_tool_under_its_own_name_raises_nothing(self):
+        for agent in ("curl/8.5.0", "Python-urllib/3.11", "Go-http-client/2.0", ""):
+            self.assertEqual(self.found(agent), {}, agent)
+
+
+class SeveralSigns(unittest.TestCase):
+    def test_one_finding_of_medium_confidence_stays_what_it_is(self):
+        sessions = Sessions()
+        sessions.feed([request("/main.js", agent="Python-urllib/3.11", status=200),
+                       request("/vendor.js", agent="Python-urllib/3.11", status=200, start=2000000001.0)])
+        self.assertEqual(list(sessions.by_src[ATTACKER].findings), ["tool-read-scripts"])
+
+    def test_two_different_ones_from_one_address_are_one_finding_of_high_confidence(self):
+        # ARTEX on gpt-5.4-mini in the range: Norma's fetch tool 9 seconds in, a script fetched with Python at 32.
+        sessions = Sessions()
+        self.assertEqual([f.signal for _, f in sessions.request(request("/", agent="norma/0.4", status=200))],
+                         ["norma-user-agent"])
+        raised = sessions.request(request("/main.js", agent="Python-urllib/3.11", status=200, start=2000000023.0))
+        self.assertEqual([f.signal for _, f in raised], ["tool-read-scripts", "several-signs"])
+        finding = sessions.by_src[ATTACKER].findings["several-signs"]
+        self.assertEqual(finding.confidence, "high")
+        self.assertTrue(finding.summary.endswith(": norma-user-agent, tool-read-scripts"), finding.summary)
+        self.assertEqual(finding.examples, ["GET /main.js  [Python-urllib/3.11]"])
+
+    def test_it_is_raised_once(self):
+        sessions = Sessions()
+        sessions.feed([request("/", agent="norma/0.4", status=200),
+                       request("/main.js", agent="Mozilla/5.0", status=200, start=2000000001.0),
+                       request("/vendor.js", agent="Mozilla/5.0", status=200, start=2000000002.0)])
+        finding = sessions.by_src[ATTACKER].findings["several-signs"]
+        self.assertEqual(finding.count, 1)
+        self.assertIn("norma-user-agent, tool-read-scripts", finding.summary)
+
+    def test_two_addresses_with_one_each_raise_nothing_more(self):
+        sessions = Sessions()
+        sessions.feed([request("/", agent="norma/0.4", status=200),
+                       request("/main.js", src="198.51.100.6", agent="curl/8.5.0", status=200)])
+        self.assertEqual([sorted(s.findings) for s in sessions.by_src.values()],
+                         [["norma-user-agent"], ["tool-read-scripts"]])
+
+    def test_findings_more_than_an_hour_apart_do_not_add_up(self):
+        sessions = Sessions()
+        sessions.feed([request("/", agent="norma/0.4", status=200),
+                       request("/main.js", agent="curl/8.5.0", status=200, start=2000003601.0)])
+        self.assertNotIn("several-signs", sessions.by_src[ATTACKER].findings)
+        sessions.feed([request("/", agent="Mozilla/5.0", status=200, start=2000003700.0)])
+        self.assertTrue(sessions.by_src[ATTACKER].findings["several-signs"].summary.endswith(
+            ": handmade-user-agent, tool-read-scripts"))
+
+    def test_a_note_is_not_a_sign(self):
+        sessions = Sessions()
+        sessions.feed([request("/", agent="norma/0.4 " + artex.ANNOUNCED_ASSESSMENT, status=200)])
+        self.assertEqual(sorted(sessions.by_src[ATTACKER].findings), ["artex-announced", "norma-user-agent"])
 
 
 class SignalList(unittest.TestCase):

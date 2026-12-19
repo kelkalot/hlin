@@ -33,6 +33,9 @@ class Request:
     fetch_site: str = ""
     fetch_dest: str = ""
     referer: str = ""
+    # Whether the log line has a place for those headers at all. Without it
+    # an empty fetch_site says nothing about who sent the request.
+    fetch_logged: bool = False
     # The ciphers the client offered in its handshake, as nginx names them.
     # Empty over plain HTTP, from a browser whose list changes with every
     # connection, and in a log written before this was logged.
@@ -99,6 +102,7 @@ def parse_request(line):
             fetch_site=entry.get("fetch_site", "").strip().lower(),
             fetch_dest=entry.get("fetch_dest", "").strip().lower(),
             referer=entry.get("referer", ""),
+            fetch_logged="fetch_site" in entry,
             ciphers=entry.get("ciphers", ""),
         )
     except (ValueError, KeyError, TypeError, AttributeError):
