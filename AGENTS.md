@@ -8,10 +8,10 @@ Hlín detects, slows and blocks attacks run by LLM agent frameworks, starting wi
 
 ## Layout
 
-- `hlin/`: the package. `sessions.py` holds the detection signals, `artex.py` what ARTEX gives away, `gate.py` the playbook and the bounds on every action, `clients.py` the TLS client behind a request and who used it before, `nginx.py` and `nftables.py` the enforcement, `watch.py` the watcher, `canary.py` the canary routes, `incident.py` the report on one address, `events.py` and `follow.py` the reading of the logs, `alerts.py` the webhook, `dashboard.py` and `web/` the dashboard, `conf/` the nginx files Hlín installs.
+- `hlin/`: the package. `sessions.py` holds the detection signals, `artex.py` what ARTEX gives away, `gate.py` the playbook and the bounds on every action, `clients.py` the TLS client behind a request and who used it before, `nginx.py` and `nftables.py` the enforcement, `watch.py` the watcher, `setup.py` the setup command and the systemd unit it writes, `canary.py` the canary routes, `incident.py` the report on one address, `events.py` and `follow.py` the reading of the logs, `alerts.py` the webhook, `dashboard.py` and `web/` the dashboard, `conf/` the nginx files Hlín installs.
 - `tests/`: unit tests. `tests/install/` is the install check, which runs in Docker.
-- `range/`: the lab where a real ARTEX attacks a vulnerable shop. `range/README.md` explains it.
-- `sensor/`: the Zeek image. `deploy/`: the systemd unit.
+- `range/`: the lab where a real ARTEX attacks a vulnerable shop, or a machine that is no website. `range/README.md` explains it.
+- `sensor/`: the Zeek image.
 
 ## Commands
 

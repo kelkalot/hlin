@@ -201,6 +201,8 @@ Passive and inline operation are separate switches. Inline actions are carried o
 
 `setup` lets the agent inspect the host read-only (proxy, log paths, containers, cloud profiles), ask the operator what it cannot find, and write a profile the operator confirms. The profile holds the switches: passive or inline, automatic or approval, which model.
 
+Built on 2026-12-19, without the agent: `hlin setup` reads nginx's configuration as `nginx -T` prints it, writes Hlín's files, a profile in shadow mode and the systemd unit, and starts the service. What only the operator can decide it prints as a numbered list: which server blocks to protect, whether the canary routes may go out as they are, and what must never be acted on. It is run again after each step and then says what is left. It does not look at containers or cloud profiles, and it asks nothing.
+
 A shadow period follows. The tool runs, records what it would have done, and takes no action. It reports those would-be actions so the operator can fix the protected list before turning actions on.
 
 ### Operator interface

@@ -90,7 +90,11 @@ NO_ROW = "the playbook has no action for this finding"
 
 def load_profile(path):
     with open(path) as handle:
-        given = json.load(handle)
+        return check_profile(json.load(handle))
+
+
+def check_profile(given):
+    """The profile as the gate uses it, with the defaults filled in. Raises ValueError for one it cannot use."""
     unknown = set(given) - set(DEFAULTS) - {"nginx", "nftables", "alerts"}
     if unknown:
         raise ValueError("unknown profile settings: %s" % ", ".join(sorted(unknown)))

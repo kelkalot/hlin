@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 
 import time
 
-from . import alerts, canary, clients, dashboard, events, gate, incident, nftables, nginx
+from . import alerts, canary, clients, dashboard, events, gate, incident, nftables, nginx, setup
 from .sessions import Sessions
 from .watch import Watcher
 
@@ -531,6 +531,30 @@ def cmd_undo(args):
 def main():
     parser = argparse.ArgumentParser(prog="hlin", description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
+
+    first = sub.add_parser("setup", help="put hlin in place on this machine, as root, and say what is left to do; "
+                                         "run it again after each step")
+    first.add_argument("--protect", nargs="+", default=[], metavar="NETWORK",
+                       help="add these addresses or networks to the protected list, which no action reaches")
+    first.add_argument("--actions", choices=("shadow", "on"),
+                       help="shadow records what would be done; on does it (a new profile starts in shadow)")
+    first.add_argument("--firewall", action="store_true",
+                       help="also carry out blocks in the machine's firewall, with nftables")
+    first.add_argument("--conn-log", metavar="FILE",
+                       help="Zeek's conn.log from the sensor, for the port-sweep check; kept on later runs, "
+                            "and '' drops it")
+    first.add_argument("--ssl-log", metavar="FILE",
+                       help="Zeek's ssl.log from the sensor, for the handshake check; kept on later runs, "
+                            "and '' drops it")
+    first.add_argument("--nginx-dir", default=nginx.USUAL_FOLDER,
+                       help="folder for the files nginx reads (default %s)" % nginx.USUAL_FOLDER)
+    first.add_argument("--state-dir", default=setup.STATE_FOLDER,
+                       help="folder for the profile, the actions and the audit log (default %s)" % setup.STATE_FOLDER)
+    first.add_argument("--conf-d", default=setup.CONF_D,
+                       help="folder nginx reads inside its http block (default %s)" % setup.CONF_D)
+    first.add_argument("--unit-file", default=setup.UNIT_FILE,
+                       help="the systemd unit to write (default %s)" % setup.UNIT_FILE)
+    first.set_defaults(func=lambda args: setup.run(args))
 
     make = sub.add_parser("canary", help="make canary routes and the nginx configuration that serves them")
     make.add_argument("--access-log", required=True, nargs="+",

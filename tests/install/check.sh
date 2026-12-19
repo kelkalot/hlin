@@ -1,9 +1,9 @@
 #!/bin/sh
 # Runs inside the image, as root, once before the host is restarted and once
-# after. Before: sets nginx and the service up the way the README says, in
-# shadow mode first, then takes one address from a finding to a slow and to a
-# block. After: checks that the block is still in force, undoes it and stops
-# the service.
+# after. Before: sets nginx and the service up with `hlin setup` the way the
+# README says, in shadow mode first, then takes one address from a finding to
+# a slow and to a block, and hands the blocks to the firewall. After: checks
+# that the block is still in force, undoes it and stops the service.
 set -u
 fails=0
 ok()  { echo "ok    $*"; }
@@ -29,10 +29,12 @@ if [ "${1:-}" = restarted ]; then
     is "nginx is running" "$(systemctl is-active nginx)" active
     is "hlin is running" "$(systemctl is-active hlin)" active
     is "the blocked address is still refused" "$(status "http://$me/shop/")" 403
+    is "and the firewall has its table again" "$(nft list set inet hlin blocked4 | grep -c "$me")" 1
     id=$(hlin actions --profile $profile | awk -v me="$me" '$2 == "block" && $3 == me {print $1}')
     hlin undo "$id" --profile $profile > /dev/null
     sleep 1
     is "undone, it is served again" "$(status "http://$me/shop/")" 200
+    is "and is out of the firewall's table" "$(nft list set inet hlin blocked4 | grep -c "$me")" 0
     systemctl stop hlin
     is "the service stops with status 0" "$(systemctl show hlin -p ExecMainStatus --value)" 0
     finish
@@ -49,14 +51,28 @@ else
     bad "unit tests"; tail -n 30 /tmp/unit.out
 fi
 
-echo "== nginx"
+echo "== setup"
 began=$(date +%s)
-hlin nginx-files --dir /etc/nginx/hlin > /dev/null
+hlin setup > /tmp/setup.out 2>&1 || bad "setup's first run failed: $(tail -n 3 /tmp/setup.out)"
+is "setup's first run has nginx include hlin's http.conf" "$(cat /etc/nginx/conf.d/hlin.conf)" "include /etc/nginx/hlin/http.conf;"
+is "it found the distribution's one server block, and not the ones commented out" \
+    "$(grep -c "0 of 1 server blocks include hlin's server.conf" /tmp/setup.out)" 1
+is "it names the lines for a server block" "$(grep -c '^ *include /etc/nginx/hlin/server.conf;$' /tmp/setup.out)" 1
+is "it starts no service while there is no log" "$(systemctl is-active hlin)" inactive
+is "the profile it wrote is in shadow mode" "$(grep -c '"actions": "shadow"' $profile)" 1
+# The check plays an attacker with several addresses from 127.0.0.21 on, which
+# are this host's own like all of 127.0.0.0/8. So only 127.0.0.1 is protected
+# here, and not the whole network as it is by default.
+python3 - $profile <<'PROFILE'
+import json, sys
+profile = json.load(open(sys.argv[1]))
+profile["protected"] = ["127.0.0.1/32", "::1/128"]
+json.dump(profile, open(sys.argv[1], "w"), indent=2)
+PROFILE
 # 127.0.0.1 stands in for a load balancer that names the visitor in a header.
-cat > /etc/nginx/conf.d/hlin.conf <<'HTTP'
+cat > /etc/nginx/conf.d/realip.conf <<'HTTP'
 set_real_ip_from 127.0.0.1;
 real_ip_header X-Forwarded-For;
-include /etc/nginx/hlin/http.conf;
 HTTP
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost \
     -keyout /etc/nginx/check.key -out /etc/nginx/check.crt 2> /dev/null
@@ -86,7 +102,12 @@ mkdir -p /var/www/html/shop /var/www/html/api/products /var/www/html/account
 for page in index shop/index shop/cart api/products/index account/index; do
     echo "<html><head><title>$page</title></head><body><p>$page</p></body></html>" > /var/www/html/$page.html
 done
-if nginx -t -q && systemctl reload nginx; then ok "nginx takes the configuration"; else bad "nginx refuses the configuration"; fi
+hlin setup > /tmp/setup.out 2>&1 || bad "setup's second run failed: $(tail -n 3 /tmp/setup.out)"
+is "setup's second run finds the lines in one server block of two" \
+    "$(grep -c "1 of 2 server blocks include hlin's server.conf" /tmp/setup.out)" 1
+is "and starts the service" "$(systemctl is-active hlin)" active
+is "which the host starts with" "$(systemctl is-enabled hlin)" enabled
+is "its next step is the canary routes" "$(grep -c '^ *hlin canary --access-log /var/log/nginx/hlin.log --secret-file /var/lib/hlin/secret --out /etc/nginx/hlin$' /tmp/setup.out)" 1
 sleep 1     # until then the old workers answer, and they do not write the new log
 for round in 1 2 3; do
     for path in / /shop/ /shop/cart.html /api/products/ /account/; do
@@ -94,32 +115,19 @@ for round in 1 2 3; do
     done
 done
 
-mkdir -p $state
 hlin canary --access-log /var/log/nginx/hlin.log --secret-file $state/secret \
     --out /etc/nginx/hlin > /dev/null
-if nginx -t -q && systemctl reload nginx; then ok "nginx takes the canary files"; else bad "nginx refuses the canary files"; fi
+hlin setup > /tmp/setup.out 2>&1 || bad "setup's third run failed: $(tail -n 3 /tmp/setup.out)"
+is "setup's third run gives the service the canary routes" \
+    "$(grep -c -- '--canary /etc/nginx/hlin/canary.json' /etc/systemd/system/hlin.service)" 1
+is "all that is left is to end shadow mode" "$(grep '^  [0-9]\. ' /tmp/setup.out)" \
+    "  1. After a few days in shadow mode, read what hlin would have done, and turn actions on:"
 sleep 1
 is "the page carries the canary script" "$(curl -s http://127.0.0.1/ | grep -c 'routes\.[0-9a-f]*\.js')" 1
 is "so does the compressed page" "$(curl -s --compressed http://127.0.0.1/ | grep -c 'routes\.[0-9a-f]*\.js')" 1
 
 echo "== the service"
-# The check plays an attacker with several addresses from 127.0.0.21 on, which
-# are this host's own like all of 127.0.0.0/8. So only 127.0.0.1 is protected
-# here, and not the whole network as it is by default.
-cat > $profile <<'PROFILE'
-{
-  "actions": "shadow",
-  "protected": ["127.0.0.1/32", "::1/128"],
-  "nginx": {
-    "map_file": "/etc/nginx/hlin/actors.map",
-    "reload": ["sh", "-c", "nginx -t -q && nginx -s reload"]
-  }
-}
-PROFILE
-cp /src/deploy/hlin.service /etc/systemd/system/
-systemctl daemon-reload
-systemctl enable -q --now hlin
-sleep 2
+sleep 1
 is "hlin is running" "$(systemctl is-active hlin)" active
 ok "set up in $(( $(date +%s) - began )) s"
 pid=$(systemctl show hlin -p MainPID --value)
@@ -138,9 +146,9 @@ is "ARTEX's recon User-Agent is recorded as a block" "$(hlin actions --profile $
 is "and the address is still served" "$(status "http://$me/shop/")" 200
 
 echo "== slow, with actions turned on"
-sed -i 's/"shadow"/"on"/' $profile
-systemctl restart hlin
-sleep 2
+hlin setup --actions on > /tmp/setup.out 2>&1 || bad "setup --actions on failed: $(tail -n 3 /tmp/setup.out)"
+is "setup turns actions on" "$(grep -c 'profile: /var/lib/hlin/profile.json, actions on' /tmp/setup.out)" 1
+sleep 1
 curl -s -o /dev/null -A 'Fuzz Faster U Fool v2.3.0' "http://$me/api/products/"
 sleep 3
 is "a stock scanner's User-Agent starts a slow" "$(hlin actions --profile $profile | grep -c "slow *$me *active")" 1
@@ -262,6 +270,15 @@ sleep 2
 is "and the watcher says that nginx is not carrying the block out" \
     "$(journalctl -u hlin --no-pager -o cat | grep -c "nginx is not carrying out the block of $me: it answered GET /shop/ with status 200")" 1
 is "which the audit log has too" "$(grep -c '"not-carried-out"' $state/audit.log)" 1
+
+echo "== the firewall"
+hlin setup --firewall > /tmp/setup.out 2>&1 || bad "setup --firewall failed: $(tail -n 3 /tmp/setup.out)"
+sleep 2
+is "the service is running again" "$(systemctl is-active hlin)" active
+is "from inside its sandbox it has loaded the table, with the blocked address" \
+    "$(nft list set inet hlin blocked4 | grep -c "$me")" 1
+is "the service has had nothing to say against the firewall" \
+    "$(journalctl -u hlin --no-pager -o cat | grep -c 'could not hand the actions over')" 0
 
 echo "== files"
 is "audit.log is private" "$(stat -c %a $state/audit.log)" 600

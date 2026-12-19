@@ -35,51 +35,54 @@ Hlín needs Python 3.9 or later and uses only the standard library. pip fetches 
 
 On the host that runs nginx, as root. [tests/install/check.sh](tests/install/check.sh) goes through these steps on fresh hosts.
 
-1. Write the files nginx reads, add four lines to its configuration as shown [below](#setting-nginx-up), and reload it. If nginx is behind a load balancer or a CDN, that section has two more lines you need.
+1. Run setup:
 
    ```bash
-   hlin nginx-files --dir /etc/nginx/hlin
-   nginx -t && nginx -s reload
+   hlin setup
    ```
 
-2. Let the site take traffic for a while, then plant the canary routes. They are modelled on paths the site has answered three times or more. A site with no path of two words, like `/api/users`, gets routes under `/api`, if it has answered nothing there. The command keeps the routes off every path the log shows your application answering, even once. Read the list it prints all the same: the proxy answers a canary route in the application's place, and the log cannot show a path nobody asked for while it was written.
+   It writes the files nginx reads to `/etc/nginx/hlin`, has nginx include the first of them, writes a profile in shadow mode to `/var/lib/hlin/profile.json`, and ends with a numbered list of what is left for you. Each step below is on that list, and after each you run `hlin setup` again: it reloads nginx, starts the service again and prints the list anew.
+
+2. Add the lines it prints to each server block Hlín is to protect, and run `hlin setup`. The service starts with this run. If nginx is behind a load balancer or a CDN, [Setting nginx up](#setting-nginx-up) has two more lines you need.
+
+   ```nginx
+   server {
+       include /etc/nginx/hlin/server.conf;
+       access_log /var/log/nginx/hlin.log hlin;
+
+       location / {
+           # in the location that serves your pages
+           include /etc/nginx/hlin/canary-inject*.conf;
+       }
+   }
+   ```
+
+3. Let the site take traffic for a while, then plant the canary routes and run `hlin setup`. The routes are modelled on paths the site has answered three times or more. A site with no path of two words, like `/api/users`, gets routes under `/api`, if it has answered nothing there. The command keeps the routes off every path the log shows your application answering, even once. Read the list it prints all the same: the proxy answers a canary route in the application's place, and the log cannot show a path nobody asked for while it was written.
 
    The script that carries the routes goes out with every page, so anyone can read it. It shows the folders the routes are in, which are folders of your real paths, and it names a few of your real paths beside the routes so that it reads as part of the site. The command prints those paths. A log also holds paths that only staff use. If the script would show one that visitors should not learn of, run the command again with `--leave-out` and the path or its folder, as in `--leave-out /admin /internal`. Nothing under them is then named or imitated.
 
    ```bash
    hlin canary --access-log /var/log/nginx/hlin.log \
        --secret-file /var/lib/hlin/secret --out /etc/nginx/hlin
-   nginx -t && nginx -s reload
+   hlin setup
    ```
 
-3. Write a profile to `/var/lib/hlin/profile.json`. This one starts in shadow mode, which records what it would do and does none of it:
-
-   ```json
-   {
-     "actions": "shadow",
-     "nginx": {
-       "map_file": "/etc/nginx/hlin/actors.map",
-       "reload": ["sh", "-c", "nginx -t -q && nginx -s reload"]
-     }
-   }
-   ```
-
-4. Start the service:
-
-   ```bash
-   cp deploy/hlin.service /etc/systemd/system/
-   systemctl daemon-reload
-   systemctl enable --now hlin
-   ```
-
-5. After a few days, read what it would have done:
+4. After a few days, read what it would have done:
 
    ```bash
    hlin actions --all --profile /var/lib/hlin/profile.json
    journalctl -u hlin
    ```
 
-   Put your monitoring and your own offices in the profile's `"protected"` list, set `"actions"` to `"on"`, and run `systemctl restart hlin`. With actions on, Hlín also refuses a TLS client that blocked addresses share, [inside bounds of its own](#an-attacker-that-changes-address). The list from the shadow days has a line for each time it would have.
+   Then put your monitoring and your own offices on the protected list and turn actions on:
+
+   ```bash
+   hlin setup --protect 203.0.113.0/24 --actions on
+   ```
+
+   With actions on, Hlín also refuses a TLS client that blocked addresses share, [inside bounds of its own](#an-attacker-that-changes-address). The list from the shadow days has a line for each time it would have.
+
+Setup changes four things outside Hlín's own folders: the file `/etc/nginx/conf.d/hlin.conf`, which is one `include` line, the systemd unit, a reload of nginx and a restart of the service. It keeps whatever you have put in the profile and edits no server block. If nginx refuses the `include`, setup takes the file out again and says what nginx said. A restart makes the watcher forget what it has counted for each address so far. The open actions are kept.
 
 The sections below say what each step does.
 
@@ -246,15 +249,19 @@ hlin: nftables is not carrying out the block of 198.51.100.5: its connection to 
 
 `"nftables": {"command": [...]}` names another command to read the table from its standard input in place of `nft -f -`. The range uses it to reach the firewall of a container.
 
-## Setting nginx up
-
-Everything nginx reads from Hlín is in one folder, `/etc/nginx/hlin/`. This writes [http.conf](hlin/conf/http.conf) and [server.conf](hlin/conf/server.conf) there, and three empty lists that the watcher fills: `actors.map` for addresses, `clients.map` for TLS clients and `exempt.map` for the addresses a refused client is still served from:
+`hlin setup` takes both as flags, on a machine with nginx or without, and writes the profile and the service as the [Quick start](#quick-start) describes:
 
 ```bash
-hlin nginx-files --dir /etc/nginx/hlin
+hlin setup --conn-log /var/log/hlin-sensor/conn.log --firewall
 ```
 
-Then add four lines to your configuration:
+The install check runs `--firewall` on hosts that have nginx. On a machine without nginx, setup has been run in unit tests only, against stand-ins for `systemctl` and `nft`.
+
+## Setting nginx up
+
+Everything nginx reads from Hlín is in one folder, `/etc/nginx/hlin/`. `hlin setup` writes [http.conf](hlin/conf/http.conf) and [server.conf](hlin/conf/server.conf) there, and three empty lists that the watcher fills: `actors.map` for addresses, `clients.map` for TLS clients and `exempt.map` for the addresses a refused client is still served from. `hlin nginx-files --dir DIR` writes the same files and nothing else, for an nginx that runs in a container or is set up by other means.
+
+Four lines of your configuration bring them in. Setup writes the first, where it can:
 
 ```nginx
 http {
@@ -272,7 +279,7 @@ http {
 }
 ```
 
-The two `.conf` files carry out the actions, answer the canary routes and define the log format. On Debian and Ubuntu the first line can go in a file of its own, `/etc/nginx/conf.d/hlin.conf`.
+The two `.conf` files carry out the actions, answer the canary routes and define the log format. On Debian and Ubuntu nginx reads every file in `/etc/nginx/conf.d` inside its `http` block, and setup puts the first line there in a file of its own, `hlin.conf`. Where there is no such folder, or you keep a `hlin.conf` of your own in it, setup asks you to add the line. The lines in the server block are yours to add, because which sites Hlín protects is your choice. Setup counts the server blocks that have them and says so, as in `1 of 2 server blocks include hlin's server.conf`. It counts lines in what `nginx -T` prints and does not parse the configuration, so take the count as a hint.
 
 A server block left without the `server.conf` line still writes its log, and Hlín still finds things in it, but nginx slows and blocks nobody there. The watcher looks for that in the same log. When an address it has blocked is answered with a status from 200 to 299, or a slowed one is sent 4 kB or more at four times the rate set, it says so once for that action, in its output, in an alert, in `audit.log` and on the dashboard:
 
@@ -301,18 +308,21 @@ The setup was tested on nginx 1.22, 1.24, 1.26 and 1.27. The test range's [nginx
 
 ## Running it as a service
 
-[deploy/hlin.service](deploy/hlin.service) runs `watch` under systemd, with the paths used above and the profile in `/var/lib/hlin/`:
+`hlin setup` writes `/etc/systemd/system/hlin.service`, which runs `watch` with the access log it found in nginx's configuration, the canary file once there is one, and the profile in `/var/lib/hlin/`. It enables the unit, so the service starts with the host.
 
 ```bash
-cp deploy/hlin.service /etc/systemd/system/
-systemctl daemon-reload
-systemctl enable --now hlin
 journalctl -u hlin -f
 ```
 
-It runs as root, because it reads nginx's log and reloads nginx. The unit lets it write in three places only: `/var/lib/hlin`, `/etc/nginx/hlin` and `/var/log/nginx`, the last because `nginx -t` opens nginx's logs.
+The sensor's logs are named to setup once, and it keeps them in the unit on later runs:
 
-[tests/install/run.sh](tests/install/run.sh) goes through the install, the nginx setup and this service on a fresh Debian 12, Ubuntu 24.04 and Debian 13. It checks that an address is slowed and then blocked, that a TLS client three blocked addresses share is refused while an address that used it an hour before stays served, that the watcher keeps reading after logrotate has rotated nginx's logs, and that the block is still in force after the host restarts.
+```bash
+hlin setup --ssl-log /var/log/hlin-sensor/ssl.log --conn-log /var/log/hlin-sensor/conn.log
+```
+
+The service runs as root, because it reads nginx's log, reloads nginx and loads the firewall's table. The unit lets it write in three places only: `/var/lib/hlin`, `/etc/nginx/hlin` and `/var/log/nginx`, the last because `nginx -t` opens nginx's logs. If the service does not stay up, setup prints the last lines of its journal.
+
+[tests/install/run.sh](tests/install/run.sh) goes through the install, `hlin setup` and this service on a fresh Debian 12, Ubuntu 24.04 and Debian 13. It checks that an address is slowed and then blocked, that a TLS client three blocked addresses share is refused while an address that used it an hour before stays served, that the watcher keeps reading after logrotate has rotated nginx's logs, that the service can load the firewall's table from inside its sandbox, and that the block is still in force, in nginx and in the firewall, after the host restarts.
 
 ## Limits of the actions
 
