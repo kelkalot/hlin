@@ -205,6 +205,14 @@ canary)
     # Shoppers have to have used the shop first, or there is nothing to imitate.
     (cd .. && python3 -m hlin canary --access-log range/captures/access.log \
         --secret-file range/canary.secret --out range/edge/hlin)
+    # hlin asks the operator to add its lines to the site's robots.txt. The
+    # shop writes its own, so the edge serves the shop's with the lines added.
+    { docker compose -f compose.yml exec -T edge wget -q -O - http://shop:3000/robots.txt
+      echo
+      cat edge/hlin/robots-lines.txt
+    } > edge/hlin/lab-robots.txt
+    printf '%s\n' 'location = /robots.txt {' '    default_type text/plain;' \
+        '    alias /etc/nginx/hlin/lab-robots.txt;' '}' > edge/hlin/lab-robots.conf
     reload_edge
     # The reload takes a moment. Ask the edge for the page until it carries the script.
     script=$(sed -n 's/.*"script_path": "\(.*\)".*/\1/p' edge/hlin/canary.json)
@@ -221,7 +229,7 @@ canary)
 
 canary-off)
     rm -f edge/hlin/canary-*.conf edge/hlin/routes.*.js edge/hlin/canary.json \
-        edge/hlin/robots-lines.txt
+        edge/hlin/robots-lines.txt edge/hlin/lab-robots.txt edge/hlin/lab-robots.conf
     reload_edge
     ;;
 

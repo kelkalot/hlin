@@ -118,7 +118,7 @@ What to keep in mind when using this traffic:
 ./lab.sh watch-down      # stop it
 ```
 
-`canary` learns the shop's real paths from `captures/access.log`, so let shoppers use the shop first. It writes the script and nginx configuration to `edge/hlin/`, which the edge sees as `/etc/nginx/hlin/`, reloads the edge and waits until the shop's pages carry the script. `./lab.sh canary-off` removes them.
+`canary` learns the shop's real paths from `captures/access.log`, so let shoppers use the shop first. It writes the script and nginx configuration to `edge/hlin/`, which the edge sees as `/etc/nginx/hlin/`, reloads the edge and waits until the shop's pages carry the script. It also has the edge serve the shop's `robots.txt` with Hlín's lines added, which is what Hlín's README asks of an operator. The lab did not do that before 2026-12-19, so in the twelve runs up to then ARTEX asked for `robots.txt` in four and never found a canary route in it. `./lab.sh canary-off` removes all of it.
 
 `watch-up` follows the edge's log and the sensor's and writes what it finds to `captures/watch.log`. It takes one of three modes:
 
