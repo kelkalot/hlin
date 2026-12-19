@@ -303,6 +303,15 @@ def lines_of(path):
     return path.read_text().splitlines() if path.exists() else []
 
 
+def access_lines():
+    """The edge's access log, with the ones './lab.sh log-rotate' put away before it, oldest first."""
+    folder = HERE / "captures"
+    older = sorted(folder.glob("access.log.*"), key=lambda path: -int(path.suffix[1:]))
+    for path in older + [folder / "access.log"]:
+        for line in lines_of(path):
+            yield line
+
+
 def rotating():
     """The addresses './lab.sh rotate-up' has the nested host's connections to the shop leave from. Empty if it is off."""
     rules = subprocess.run(["docker", "exec", NESTED_HOST, "iptables", "-t", "nat", "-S", "LAB_ROTATE"],
@@ -351,7 +360,7 @@ def cmd_summary(args):
                 pass
 
     by_src = {}
-    for line in lines_of(HERE / "captures" / "access.log"):
+    for line in access_lines():
         try:
             entry = json.loads(line)
             # The edge writes these two in quotes since 2026-12-18. Lines from before have numbers.

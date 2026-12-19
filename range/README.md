@@ -147,6 +147,12 @@ That setting moves less than its name says. In a five-minute run on 2026-12-19 w
 
 Both pools are small. Each has more addresses than Hlín blocks in an hour, which is 20, so blocking each address cannot empty it. But the addresses are handed out in turn, and the 40th or 57th connection leaves from the first one again. A rented pool has thousands of addresses or more, and an attacker there seldom meets an address Hlín has already blocked. Blocks of single addresses therefore stop more in this lab than they would stop outside it.
 
+```bash
+./lab.sh log-rotate
+```
+
+A rotating run leaves its addresses in the edge's access log, and Hlín reads that log to learn who used a TLS client before. `./lab.sh watch-down` forgets what Hlín did and leaves the log, so in the next run the addresses that were served in the last one would pass for regulars of ARTEX's clients and stay served. `log-rotate` puts the log away as logrotate does on a server: `access.log` becomes `access.log.1`, and the older ones move up a number. Hlín reads the log and the one before it. Two of these half an hour or more apart, with the monitor running in between, leave it a log in which the monitor is known and the attacker's addresses are new. `run.py summary` reads all of them.
+
 ## Running Hlín against the attack
 
 ```bash

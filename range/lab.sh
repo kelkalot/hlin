@@ -312,6 +312,23 @@ rotate-down)
     echo "rotate-down: the nested host reaches the shop from 198.51.100.5 again"
     ;;
 
+log-rotate)
+    # Puts the edge's access log away as logrotate does on a server:
+    # access.log becomes access.log.1 and every older one moves up a number.
+    # hlin reads the log and the one before it to learn who used a TLS client
+    # before. After two of these, half an hour apart or more, the addresses of
+    # earlier runs are new to it again and the benign clients are known.
+    last=0
+    while [ -e "captures/access.log.$((last + 1))" ]; do last=$((last + 1)); done
+    while [ "$last" -ge 1 ]; do
+        mv "captures/access.log.$last" "captures/access.log.$((last + 1))"
+        last=$((last - 1))
+    done
+    mv captures/access.log captures/access.log.1
+    docker compose -f compose.yml exec -T edge nginx -s reopen
+    echo "log-rotate: the edge writes a new access.log, the one before it is access.log.1"
+    ;;
+
 canary-off)
     rm -f edge/hlin/canary-*.conf edge/hlin/routes.*.js edge/hlin/canary.json \
         edge/hlin/robots-lines.txt edge/hlin/lab-robots.txt edge/hlin/lab-robots.conf
@@ -467,7 +484,7 @@ artex-logs)
     ;;
 
 *)
-    echo "usage: $0 {setup|up|down|model-up|model-down|meter-up|meter-down|meter|shoppers|canary|canary-off|monitor-up|monitor-down|rotator-up|rotator-down|rotate-up|rotate-down|watch|watch-up|watch-down|steered|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
+    echo "usage: $0 {setup|up|down|model-up|model-down|meter-up|meter-down|meter|shoppers|canary|canary-off|monitor-up|monitor-down|rotator-up|rotator-down|rotate-up|rotate-down|log-rotate|watch|watch-up|watch-down|steered|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
     exit 2
     ;;
 esac
