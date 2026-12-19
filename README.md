@@ -390,7 +390,7 @@ hlin on proxy-1
 
 An address is reported once for each kind of finding. On the internet a medium finding can still come often, because scanners guess at paths all day. `audit.log` has a line for every finding, so you can count what a day brings before you turn this on.
 
-The message is the JSON that Slack's incoming webhooks take. Messages are gathered for five seconds and sent as one, and cut off after 20 lines, so a wide attack does not flood the channel. Paths and User-Agents in a message are escaped, so an attacker cannot put a link or a channel mention in it.
+The message is the JSON that Slack's incoming webhooks take. Messages are gathered for five seconds and sent as one, and cut off after 20 lines, so a wide attack does not flood the channel. A watcher that systemd stops finishes what it was reading and sends the messages it was holding before it exits. Paths and User-Agents in a message are escaped, so an attacker cannot put a link or a channel mention in it.
 
 The profile then holds the webhook's secret address, so make the file readable by its owner only. This was tested against a stand-in on the same machine and not against Slack itself.
 

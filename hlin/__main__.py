@@ -473,11 +473,12 @@ def cmd_watch(args):
         say("alerts go to the profile's webhook: each action%s" % (
             ", and each finding from %s confidence up that starts none" % findings_from if findings_from else ""))
 
-    # A service manager stops a service with SIGTERM. Taken as Ctrl-C is, it
-    # lets the alerts still waiting go out.
-    def stop(signum, frame):
-        raise KeyboardInterrupt
-    signal.signal(signal.SIGTERM, stop)
+    # A service manager stops a service with SIGTERM. The round in hand is
+    # finished first, so that an action taken in it is printed and its alert
+    # handed over, and then the alerts still waiting go out. Stopped in the
+    # middle, an action could be in force with nobody told.
+    stopping = []
+    signal.signal(signal.SIGTERM, lambda signum, frame: stopping.append(signum))
 
     problem = None
     alert_problem = None
@@ -487,7 +488,7 @@ def cmd_watch(args):
     unread_requests = 0
     unread_tell_at = 0
     try:
-        while True:
+        while not stopping:
             watch_round(watcher, the_gate, say, notes.add if notes else None, findings_from)
             # A watcher that cannot read its log finds nothing and looks the
             # same as a quiet day, so it says so: at once, then once an hour.
