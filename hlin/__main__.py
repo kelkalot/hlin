@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import signal
+import subprocess
 import sys
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from datetime import datetime, timezone
 
 import time
 
-from . import alerts, canary, clients, dashboard, events, gate, incident, nginx
+from . import alerts, canary, clients, dashboard, events, gate, incident, nftables, nginx
 from .sessions import Sessions
 from .watch import Watcher
 
@@ -296,7 +297,26 @@ def open_gate(profile_path, access_log=None):
     folder = Path(profile_path).resolve().parent
     # In shadow mode the proxy is still kept in step, so that actions taken
     # before the switch to shadow expire from it.
-    enforce = nginx.enforcer(profile["nginx"], profile["protected"]) if "nginx" in profile else None
+    enforcers = []
+    if "nginx" in profile:
+        enforcers.append(nginx.enforcer(profile["nginx"], profile["protected"]))
+    if "nftables" in profile:
+        enforcers.append(nftables.enforcer(profile["nftables"]))
+
+    def enforce(actions):
+        # Each is handed the actions even if another fails, so that one broken
+        # reload does not leave the firewall behind as well.
+        failed = []
+        for one in enforcers:
+            try:
+                one(actions)
+            except (OSError, subprocess.SubprocessError) as error:
+                failed.append(str(error))
+        if failed:
+            raise OSError("; ".join(failed))
+
+    if not enforcers:
+        enforce = None
     the_gate = gate.Gate(profile, str(folder / "actions.json"), str(folder / "audit.log"), enforce)
     if access_log:
         the_gate.regulars = lambda when, flagged, reading: clients.regulars(
@@ -388,7 +408,9 @@ def cmd_watch(args):
         say("shadow mode: actions are recorded in %s and not carried out" % the_gate.state_file)
     else:
         mode = "on"
-        say("actions are on, through %s" % the_gate.profile["nginx"]["map_file"])
+        through = [the_gate.profile["nginx"]["map_file"]] if "nginx" in the_gate.profile else []
+        through += ["nftables, where only a block is carried out"] if "nftables" in the_gate.profile else []
+        say("actions are on, through %s" % " and ".join(through))
 
     board = None
     if args.dashboard:
@@ -417,6 +439,7 @@ def cmd_watch(args):
     problem = None
     alert_problem = None
     proof = nginx.Proof(the_gate.profile["nginx"]["map_file"]) if the_gate and "nginx" in the_gate.profile else None
+    firewall_proof = nftables.Proof() if the_gate and "nftables" in the_gate.profile and args.conn_log else None
     unread_told = 0
     unread_requests = 0
     unread_tell_at = 0
@@ -443,21 +466,26 @@ def cmd_watch(args):
                 unread_tell_at = time.time() + 3600
             # An action that nginx was handed and does not carry out is the
             # other failure that looks like a quiet day.
-            for src, kind, shown, said in (proof.look(watcher.judged, the_gate.carried_out) if proof else ()):
-                the_gate.note("not-carried-out", src=src, kind=kind, why="nginx " + shown)
+            missing = [("nginx ", found) for found in (proof.look(watcher.judged, the_gate.carried_out)
+                                                       if proof else ())]
+            missing += [("nftables: ", found) for found in (
+                firewall_proof.look(watcher.connections, the_gate.carried_out) if firewall_proof else ())]
+            for who, (src, kind, shown, said) in missing:
+                the_gate.note("not-carried-out", src=src, kind=kind, why=who + shown)
                 say("hlin: " + said)
                 if notes:
                     notes.add(said)
             if the_gate and the_gate.problem != problem:
                 problem = the_gate.problem
-                say("hlin: %s" % (problem or "the proxy has the actions again"))
+                say("hlin: %s" % (problem or "the actions are handed over again"))
                 if notes:
-                    notes.add(problem or "the proxy has the actions again")
+                    notes.add(problem or "the actions are handed over again")
             if notes and notes.problem != alert_problem:
                 alert_problem = notes.problem
                 say("hlin: %s" % (alert_problem or "alerts are going out again"))
             if board:
-                failing = sorted(proof.failing.values()) if proof else []
+                failing = sorted(list(proof.failing.values() if proof else [])
+                                 + list(firewall_proof.failing.values() if firewall_proof else []))
                 board.publish(dashboard.view(watcher.sessions, the_gate.actions() if the_gate else [],
                                              mode, problem or (failing[0] if failing else None), time.time()))
             time.sleep(0.5)

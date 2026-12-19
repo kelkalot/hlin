@@ -38,7 +38,8 @@ PLAYBOOK = {
     # Two findings of medium confidence from one address. Each is something
     # an honest tool does too, so the address is slowed and not blocked.
     "several-signs": "slow",
-    # A port scan of a machine.
+    # A port scan of a machine. Carried out at the firewall, where the
+    # profile has an "nftables" section.
     "port-sweep": "block",
 }
 STRENGTH = {"slow": 1, "block": 2}
@@ -90,14 +91,14 @@ NO_ROW = "the playbook has no action for this finding"
 def load_profile(path):
     with open(path) as handle:
         given = json.load(handle)
-    unknown = set(given) - set(DEFAULTS) - {"nginx", "alerts"}
+    unknown = set(given) - set(DEFAULTS) - {"nginx", "nftables", "alerts"}
     if unknown:
         raise ValueError("unknown profile settings: %s" % ", ".join(sorted(unknown)))
     profile = dict(DEFAULTS, **given)
     if profile["actions"] not in ("shadow", "on"):
         raise ValueError('profile "actions" must be "shadow" or "on"')
-    if profile["actions"] == "on" and "nginx" not in profile:
-        raise ValueError('profile has "actions": "on" but no "nginx" section to carry them out')
+    if profile["actions"] == "on" and "nginx" not in profile and "nftables" not in profile:
+        raise ValueError('profile has "actions": "on" but no "nginx" or "nftables" section to carry them out')
     for network in profile["protected"]:
         ipaddress.ip_network(network)
     if profile["moving_client"] not in ("block", "none"):
@@ -125,6 +126,13 @@ def load_profile(path):
                 and isinstance(command, list) and command and all(isinstance(word, str) for word in command)):
             raise ValueError('the profile\'s "nginx" section needs "map_file", a path, '
                              'and "reload", a command as a list of words')
+    if "nftables" in profile:
+        settings = profile["nftables"]
+        command = settings.get("command", ["nft"]) if isinstance(settings, dict) else None
+        if not (isinstance(command, list) and command and all(isinstance(word, str) for word in command)
+                and not set(settings) - {"command"}):
+            raise ValueError('the profile\'s "nftables" section is {} for the nft command as it is, or has '
+                             '"command", a command as a list of words that reads the table from its input')
     return profile
 
 
@@ -495,7 +503,7 @@ class Gate:
                 self._enforce(in_force)
             except (OSError, subprocess.SubprocessError) as error:
                 # Left as not enforced, so a later sync tries again.
-                problem = "could not hand the actions to the proxy: %s" % error
+                problem = "could not hand the actions over: %s" % error
                 if problem != self.problem:
                     self._audit("enforce-failed", why=str(error))
                 self.problem = problem

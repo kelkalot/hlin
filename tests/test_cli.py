@@ -359,7 +359,7 @@ class Commands(unittest.TestCase):
         self.watch_once()
         listed = self.command("actions")
         self.assertNotEqual(listed.returncode, 0)
-        self.assertIn("could not hand the actions to the proxy", listed.stderr)
+        self.assertIn("could not hand the actions over", listed.stderr)
 
 
 MACHINE = "203.0.113.10"
@@ -374,15 +374,75 @@ def sweep(src=ATTACKER, ports=range(1, 21), start=2000000000.0, state="REJ"):
 
 
 class AMachine(unittest.TestCase):
-    """A machine with no website: the sensor's connection log is the only log."""
+    """A machine with no website: the sensor's connection log is the only log, and the firewall acts."""
 
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
+        self.profile = os.path.join(self.folder.name, "profile.json")
         self.conn = os.path.join(self.folder.name, "conn.log")
+        self.table = os.path.join(self.folder.name, "table")
         with open(self.conn, "w") as handle:
             # A client that is served on SSH, then a scan.
             handle.write(sweep("203.0.113.77", ports=[22] * 30, state="SF") + sweep())
+
+    def write_profile(self, **settings):
+        settings.setdefault("nftables", {"command": ["sh", "-c", "cat > %s" % self.table]})
+        with open(self.profile, "w") as handle:
+            json.dump(settings, handle)
+
+    def watch_once(self):
+        said = []
+        watcher = watch.Watcher(conn_log=self.conn, from_start=True)
+        self.addCleanup(watcher.close)
+        cli.watch_round(watcher, cli.open_gate(self.profile), said.append)
+        return "\n".join(said)
+
+    def test_a_port_sweep_is_blocked_at_the_firewall(self):
+        self.write_profile(actions="on")
+        said = self.watch_once()
+        self.assertIn("%s  HIGH  tried 15 TCP ports of %s within a minute" % (ATTACKER, MACHINE), said)
+        self.assertIn("    tcp %s, ports 1, 2, 3" % MACHINE, said)
+        self.assertIn("action 1: block %s until" % ATTACKER, said)
+        self.assertEqual(said.count("action "), 1)
+        with open(self.table) as handle:
+            self.assertIn("elements = { %s }" % ATTACKER, handle.read())
+
+    def test_in_shadow_mode_the_firewall_is_handed_an_empty_table(self):
+        self.write_profile()
+        self.assertIn("action 1, shadow mode, nothing done: would block %s" % ATTACKER, self.watch_once())
+        with open(self.table) as handle:
+            self.assertNotIn("elements", handle.read())
+
+    def test_undo_takes_the_address_out_of_the_table(self):
+        self.write_profile(actions="on")
+        self.watch_once()
+        undone = subprocess.run([sys.executable, "-m", "hlin", "undo", "1", "--profile", self.profile],
+                                cwd=str(REPO), capture_output=True, text=True)
+        self.assertEqual(undone.returncode, 0, undone.stderr)
+        with open(self.table) as handle:
+            self.assertNotIn("elements", handle.read())
+
+    def test_with_nginx_as_well_a_block_goes_to_both(self):
+        map_file = os.path.join(self.folder.name, "actors.map")
+        self.write_profile(actions="on", nginx={"map_file": map_file, "reload": ["true"]})
+        self.watch_once()
+        with open(map_file) as handle:
+            self.assertIn("%s block;" % ATTACKER, handle.read())
+        with open(self.table) as handle:
+            self.assertIn("elements = { %s }" % ATTACKER, handle.read())
+
+    def test_a_firewall_that_refuses_the_table_is_reported_and_nginx_still_gets_its_list(self):
+        map_file = os.path.join(self.folder.name, "actors.map")
+        self.write_profile(actions="on", nginx={"map_file": map_file, "reload": ["true"]},
+                           nftables={"command": ["sh", "-c", "echo Operation not permitted >&2; exit 1"]})
+        self.watch_once()
+        listed = subprocess.run([sys.executable, "-m", "hlin", "actions", "--profile", self.profile],
+                                cwd=str(REPO), capture_output=True, text=True)
+        self.assertIn("could not hand the actions over", listed.stderr)
+        self.assertIn("Operation not permitted", listed.stderr)
+        with open(map_file) as handle:
+            self.assertIn("%s block;" % ATTACKER, handle.read())
 
     def test_the_watch_command_needs_a_log_of_one_kind_or_the_other(self):
         done = subprocess.run([sys.executable, "-m", "hlin", "watch"], cwd=str(REPO), capture_output=True, text=True)

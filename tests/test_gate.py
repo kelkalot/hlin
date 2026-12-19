@@ -38,10 +38,6 @@ class GateCase(unittest.TestCase):
 
 
 class Playbook(GateCase):
-    def test_a_port_sweep_blocks(self):
-        action = self.gate().consider(ATTACKER, finding("port-sweep"))
-        self.assertEqual((action["kind"], action["state"]), ("block", "active"))
-
     def test_a_canary_blocks(self):
         action = self.gate().consider(ATTACKER, finding("canary"))
         self.assertEqual((action["kind"], action["state"]), ("block", "active"))
@@ -54,6 +50,10 @@ class Playbook(GateCase):
     def test_a_stock_scanner_slows(self):
         action = self.gate().consider(ATTACKER, finding("scanner-user-agent"))
         self.assertEqual((action["kind"], action["state"]), ("slow", "active"))
+
+    def test_a_port_sweep_blocks(self):
+        action = self.gate().consider(ATTACKER, finding("port-sweep"))
+        self.assertEqual((action["kind"], action["state"]), ("block", "active"))
 
     def test_several_signs_slow_and_can_be_switched_off(self):
         action = self.gate().consider(ATTACKER, finding("several-signs"))
@@ -668,6 +668,14 @@ class Profile(GateCase):
         profile = gate.load_profile(self.write({"nginx": {"map_file": "/etc/nginx/hlin/actors.map",
                                                            "reload": ["nginx", "-s", "reload"]}}))
         self.assertEqual(profile["actions"], "shadow")
+
+    def test_the_nftables_section_may_be_empty_or_name_a_command(self):
+        for section in ({}, {"command": ["docker", "exec", "-i", "box", "nft", "-f", "-"]}):
+            profile = gate.load_profile(self.write({"actions": "on", "nftables": section}))
+            self.assertEqual(profile["nftables"], section)
+        for section in ({"command": "nft -f -"}, {"command": []}, {"table": "inet other"}, ["nft"]):
+            with self.assertRaisesRegex(ValueError, "nftables"):
+                gate.load_profile(self.write({"nftables": section}))
 
     def test_a_playbook_row_has_to_name_a_real_signal_and_a_real_action(self):
         with self.assertRaisesRegex(ValueError, "tls-mismatch"):

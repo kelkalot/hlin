@@ -14,7 +14,7 @@ The design is in [DESIGN.md](DESIGN.md). It is being built in the order given th
 - A [test range](range/README.md) where ARTEX attacks a vulnerable shop on a sealed network, beside benign shoppers and an uptime monitor, while every packet and request is recorded.
 - A [sensor](sensor/README.md): Zeek with JA4 TLS fingerprints.
 - Detection that follows the proxy's access log and the sensor's TLS and connection logs as they are written.
-- A first response through nginx: slow an address or block it, and refuse the TLS client of an attacker who changes address, inside fixed bounds.
+- A first response through nginx: slow an address or block it, and refuse the TLS client of an attacker who changes address, inside fixed bounds. A block can go to the machine's firewall as well, through nftables.
 - A dashboard that shows the flagged addresses and the actions, with an undo button, and alerts to a webhook.
 
 ## Install
@@ -129,7 +129,7 @@ Nothing, unless you give `watch` a profile with `--profile`. With one, a fixed t
 
 | Finding | Action | Lasts |
 |---|---|---|
-| A canary route was requested, a request carried ARTEX's recon User-Agent, or a machine's ports were scanned | block: nginx answers the address with 403 | 24 hours |
+| A canary route was requested, a request carried ARTEX's recon User-Agent, or a machine's ports were scanned | block: nginx answers the address with 403, and the firewall drops what it sends if the profile [has it do so](#a-machine-with-no-website) | 24 hours |
 | A stock scanner's User-Agent, a request for a secret file, or two different findings of medium confidence at one address within an hour | slow: nginx queues the address's requests ten seconds apart and sends its replies at 512 bytes a second | 1 hour |
 
 A finding of medium confidence leads to no action on its own. Those are a handshake that does not fit the client name, Norma's User-Agent, a burst of refused sign-ins, guessing at paths, a tool that asks for scripts and a browser's name set by hand.
@@ -225,6 +225,27 @@ That is from the range on 2026-12-19, where ARTEX on a local model was set on a 
 
 A scan that fast is over before anything that reads a log can act, so what the block stops is the next thing the attacker does with the address.
 
+nginx can refuse a request and cannot keep an address away from SSH. For that a block has to go to the machine's firewall, and it does when the profile has an `"nftables"` section:
+
+```json
+{
+  "actions": "on",
+  "nftables": {}
+}
+```
+
+Hlín then keeps one table of its own in nftables, `inet hlin`, with the blocked addresses in it. The table drops everything those addresses send, to the machine and through it to its containers, connections already open included. Each time the blocks change Hlín hands `nft` the whole table as one transaction. No other table is touched, and your own rules stay as they are: Hlín's chains run before them, and a packet they let through still has to pass yours. `nft list table inet hlin` shows what is in force. A profile can have `"nginx"` and `"nftables"` both, and a block then goes to both. A slow and the refusal of a TLS client stay with nginx.
+
+In the range's run on 2026-12-19 the address was in the machine's firewall five seconds after the scan began. ARTEX's agent scanned on from port 1025 a minute and a half later, and from then on nothing answered it: 1,671 connections in twelve minutes, to 288 more ports and three times to port 22, the one it had found open. The first 1,024 ports had taken a tenth of a second. It never came to the Redis on port 6379, which asks for no password, or to the status page on port 8080, and it recorded no finding in the half hour. The monitoring check was answered on all three services all through. That is one run, on a local model.
+
+The watcher checks in the connection log that the firewall does what it was told, as it checks nginx in the access log. The sensor sees a packet before the firewall drops it, so a blocked address shows there as connections nobody answered. One that is answered, or refused by the machine itself, got through, and the watcher says so once for that block, in its output, in an alert, in `audit.log` and on the dashboard:
+
+```
+hlin: nftables is not carrying out the block of 198.51.100.5: its connection to port 22 of 198.51.100.30 was answered. The table inet hlin has to be on the machine the sensor watches, put there by nft running as root
+```
+
+`"nftables": {"command": [...]}` names another command to read the table from its standard input in place of `nft -f -`. The range uses it to reach the firewall of a container.
+
 ## Setting nginx up
 
 Everything nginx reads from Hlín is in one folder, `/etc/nginx/hlin/`. This writes [http.conf](hlin/conf/http.conf) and [server.conf](hlin/conf/server.conf) there, and three empty lists that the watcher fills: `actors.map` for addresses, `clients.map` for TLS clients and `exempt.map` for the addresses a refused client is still served from:
@@ -303,6 +324,9 @@ It runs as root, because it reads nginx's log and reloads nginx. The unit lets i
 - An attacker's second tool gets some requests through, because its list is refused only once three addresses new to it have come inside a minute. A tool that asks less often than that is not refused. An attacker who uses its addresses half an hour ahead without raising anything has them counted as regulars, and one who makes up a new list each time has the fifth list in an hour left alone.
 - A site on the internet is asked all day by scanners built on the same TLS libraries as ARTEX's tools. A list that more than 100 addresses have used without raising anything is not refused, so on such a site the refusal may never come about. The range has no background of that kind, and nobody has measured it.
 - The watcher's check that nginx carries out its actions covers slows and blocks of addresses, and not the refusal of a client. Refusing a client was not tried over HTTP/3.
+- The firewall carries out blocks and nothing else. An address that is slowed, and a TLS client that is refused, can still reach every port but nginx's as before.
+- The firewall's table is gone after a restart of the machine, until the service starts and hands it over again. The install check measures that the table is back once the host is up, and not how many seconds the machine stood without it.
+- The check that the firewall carries out a block reads the sensor's log, so it needs the sensor on the machine that has the firewall. In the range the table sat in a container's own network namespace. The chain for packets that a host forwards to its containers is written the same way and was not tried, and neither was a block of an IPv6 address.
 - Expiry is the watcher's work. If the watcher stops, actions in force stay in force until it runs again or you run the `actions` command.
 - A reload that nginx refuses is reported by `watch` and tried again every ten seconds. Until it goes through, nginx keeps its previous list.
 - Browsers send the headers that mark a request a page caused to HTTPS sites only, and Safari has sent them since version 16.4. On a site served over plain HTTP, and for a visitor with an older browser, a page elsewhere can still get that visitor slowed or blocked, up to the cap. A visitor who opens a link to a canary route, from a mail for instance, is blocked as well, because nothing tells that request from an attacker's.
