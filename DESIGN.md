@@ -97,7 +97,7 @@ The built-in areas are modules: web apps and APIs, cloud accounts, internal netw
 | TLS fingerprint disagrees with the User-Agent | packets | ARTEX's interception proxy | Built. Seen in all three runs with recording on, and not in the one with it off |
 | Requests 1 to 2 s apart, in bursts with pauses between | packets | Reported by Unit 42 and F5 | Not measurable on a local model |
 | Each probe is a variation of the one just refused | proxy logs | Reported by F5 | Not measured |
-| Dozens of route variants within minutes | proxy logs | Reported by Wiz | Seen once, as the ffuf burst |
+| Many paths that are not there, within a minute | proxy logs | Reported by Wiz as dozens of route variants within minutes | Built, at medium confidence: 15 different paths that are each answered with a 404 or with one and the same page. Seen in two runs, as ffuf's wordlist in one and a curl loop by the agent in the other |
 | Many short completed TCP connections to distinct ports | packets | ARTEX's nmap shim docs | Not seen |
 | The pause before a request grows with the size of the last response | packets | Our hypothesis: a model has to read the response | Not measurable on a local model |
 
@@ -108,6 +108,7 @@ Three things the range has changed in this table:
 - Timing cannot carry the detection. An attacker on a slow model sends a few requests an hour between tool bursts, and the rows built so far are the ones that do not care.
 - The handshake row needs ARTEX's traffic recording on, which is not its default. In the one run of a default ARTEX it raised nothing. That run sent 43 requests in 45 minutes, all but the first with curl, and only two rows fired on it: the refused sign-ins after 5 minutes and the canary after 12.
 - Counting refused requests does not work on a site that answers every path with 200. Counting refused sign-ins does, because a sign-in is refused with 401 whatever the site does with an unknown path.
+- Guessing at paths can be counted on such a site after all, by the answer and not the status: the shop sent one page of one size for every path it does not have, 32 times to the agent's curl loop and 956 times to ffuf. [jsik22/anti-artex](https://github.com/jsik22/anti-artex) counts 15 paths a minute for clients named curl, and ArtexShield 15 paths answered 404 in a minute. The row here takes the number from them, leaves the client's name out and treats one page for many paths as a 404.
 
 A request that a page made a browser send is left out of the rows that read paths and answers: the canary, the secret file and the refused sign-ins. Canary routes are public, since they are in a script every page loads, and so is the name `/.env`. A page anywhere can hold an image that points at one, and each of its visitors would then be blocked or slowed on the protected site. Browsers mark such requests in `Sec-Fetch-Site` and `Sec-Fetch-Dest`, and the session reports them as a note in place of the finding. The rule for which requests count as the page's doing is the one [ArtexShield](https://github.com/maghrebiuchiha/ArtexShield) uses in `src/artex_shield/util.py`, without its fallback to `Origin` and `Referer` for clients that send no such header. The cost is that a tool which sends the headers gets past the canary block, unless the sensor shows a handshake that no browser makes.
 

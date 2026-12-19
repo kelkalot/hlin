@@ -16,11 +16,11 @@ def sample(name, parse):
 
 
 def request(path, src=ATTACKER, sport=40000, agent="curl/7.88.1", start=2000000000.0, method="GET", status=401,
-            site="", dest="", referer=""):
+            site="", dest="", referer="", size=24):
     line = ('{"ts":%f,"src":"%s","sport":%d,"method":"%s","proto":"HTTP/2.0","host":"shop.lab.test","uri":"%s",'
-            '"status":%d,"bytes_in":50,"bytes_out":24,"rt":0.0,"ua":"%s","tls":"TLSv1.3",'
+            '"status":%d,"bytes_in":50,"bytes_out":%d,"rt":0.0,"ua":"%s","tls":"TLSv1.3",'
             '"fetch_site":"%s","fetch_dest":"%s","referer":"%s"}'
-            % (start, src, sport, method, path, status, agent, site, dest, referer))
+            % (start, src, sport, method, path, status, size, agent, site, dest, referer))
     return events.parse_request(line)
 
 
@@ -217,6 +217,70 @@ class AgentLibrary(unittest.TestCase):
         sessions = Sessions()
         sessions.feed([request("/", agent="Mozilla/5.0 (compatible; norma/0.4)")])
         self.assertEqual(sessions.by_src[ATTACKER].findings, {})
+
+
+class PathSweep(unittest.TestCase):
+    def sweep(self, paths, status=404, size=153, gap=0.1, grows=0, **more):
+        sessions = Sessions()
+        sessions.feed([request(path, status=status, size=size + n * grows, start=1000.0 + n * gap, **more)
+                       for n, path in enumerate(paths)])
+        return sessions.by_src[more.get("src", ATTACKER)].findings
+
+    def test_the_paths_artexs_agent_guessed_at_in_the_range(self):
+        # Four minutes into a run: one curl loop over 38 paths in half a second, 32 of them answered with
+        # the shop's front page.
+        sessions = Sessions()
+        sessions.feed(sample("access.sweep.log", events.parse_request))
+        finding = sessions.by_src[ATTACKER].findings["path-sweep"]
+        self.assertEqual(finding.confidence, "medium")
+        self.assertIn("sent the same page for each", finding.summary)
+        self.assertEqual(finding.examples[0], "GET /docs  [curl/7.88.1]")
+        self.assertEqual(finding.count, 20)     # raised at the 15th such path and at each request after it
+
+    def test_a_shoppers_busiest_minute_in_the_range_is_not_one(self):
+        # 90 requests for 64 different paths, by a real browser.
+        sessions = Sessions()
+        sessions.feed(sample("access.shopper.log", events.parse_request))
+        self.assertEqual(sessions.by_src[SHOPPERS[0]].requests, 90)
+        self.assertEqual(sessions.by_src[SHOPPERS[0]].findings, {})
+
+    def test_fifteen_paths_that_are_not_there(self):
+        guesses = ["/guess-%s" % chr(97 + n) for n in range(15)]
+        self.assertIn("told that none exists", self.sweep(guesses)["path-sweep"].summary)
+        self.assertEqual(self.sweep(guesses[:14]), {})
+
+    def test_the_same_missing_path_asked_for_again_and_again_is_one_path(self):
+        self.assertEqual(self.sweep(["/favicon.ico"] * 40), {})
+
+    def test_spread_over_more_than_a_minute_it_is_not_a_sweep(self):
+        self.assertEqual(self.sweep(["/guess-%d-x" % n for n in range(40)], gap=4.5), {})
+
+    def test_one_thing_asked_for_many_numbered_items_is_one_path(self):
+        self.assertEqual(self.sweep(["/rest/products/%d/reviews" % n for n in range(40)], status=200, size=900), {})
+
+    def test_one_page_for_fifteen_paths_on_a_site_that_answers_every_path(self):
+        guesses = ["/guess-%s" % chr(97 + n) for n in range(15)]
+        self.assertIn("sent the same page for each", self.sweep(guesses, status=200, size=11945)["path-sweep"].summary)
+        self.assertEqual(self.sweep(guesses[:14], status=200, size=11945), {})
+
+    def test_pages_of_different_sizes_are_what_a_site_has(self):
+        pages = ["/page-%s" % chr(97 + n) for n in range(30)]
+        self.assertEqual(self.sweep(pages, status=200, size=5000, grows=7), {})
+
+    def test_small_answers_that_repeat_are_an_apis_empty_lists(self):
+        paths = ["/api/widgets/%s" % chr(97 + n) for n in range(30)]
+        self.assertEqual(self.sweep(paths, status=200, size=24), {})
+
+    def test_refusals_are_not_counted(self):
+        # A page whose session has run out is refused on every request it makes.
+        paths = ["/api/widgets/%s" % chr(97 + n) for n in range(30)]
+        self.assertEqual(self.sweep(paths, status=401), {})
+        self.assertEqual(self.sweep(paths, status=403), {})
+
+    def test_missing_images_a_page_asks_for_are_the_pages_doing(self):
+        paths = ["/img/gone-%s.png" % chr(97 + n) for n in range(30)]
+        found = self.sweep(paths, src=VISITOR, agent=CHROME, site="same-origin", dest="image")
+        self.assertEqual(found, {})
 
 
 class RefusedBurst(unittest.TestCase):

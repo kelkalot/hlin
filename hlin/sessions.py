@@ -7,6 +7,7 @@ The signals here are the ones the test range has shown so far. None of them
 depends on how fast the attacker's model is.
 """
 import collections
+import re
 from dataclasses import dataclass, field
 
 from . import artex
@@ -15,7 +16,7 @@ from .events import printable
 
 # Every signal a session can raise. The gate's playbook is checked against this list.
 SIGNALS = ("canary", "artex-user-agent", "scanner-user-agent", "secret-file", "artex-announced",
-           "norma-user-agent", "refused-burst", "tls-name-mismatch", "asked-by-a-page")
+           "norma-user-agent", "refused-burst", "tls-name-mismatch", "path-sweep", "asked-by-a-page")
 EXAMPLES_KEPT = 3
 REFERER_SHOWN = 120
 # Sign-in guessing by a tool: this many POSTs to one path refused within this
@@ -24,6 +25,18 @@ REFERER_SHOWN = 120
 REFUSED_BURST = 5
 REFUSED_BURST_SECONDS = 5.0
 REFUSED_PATHS_KEPT = 8
+# Guessing at paths: this many different ones within this many seconds, each
+# given the answer the site gives for a path it does not have. That answer is
+# a 404, or on a site that answers every path, one page of one size. In the
+# range ARTEX's agent asked for 38 paths in half a second with curl and was
+# sent the same page for 32 of them, and its ffuf was sent one page for 956.
+# The most a shopper was sent one answer for within a minute was 2 paths.
+SWEEP_PATHS = 15
+SWEEP_SECONDS = 60.0
+SWEEP_KEPT = 64
+# A page is at least this big. Smaller answers that repeat are an API's empty
+# lists, which a page asks for by the dozen.
+SWEEP_PAGE_BYTES = 512
 HANDSHAKES_KEPT = 200000
 
 
@@ -64,6 +77,11 @@ def asked_by_a_page(request, ja4=None):
     return request.fetch_site == "same-origin" and request.fetch_dest not in ("", "document", "empty", "websocket")
 
 
+def without_numbers(path):
+    """A path with its numbers taken out, so that /products/13/reviews and /products/14/reviews are one."""
+    return re.sub(r"/\d+(?=/|$)", "/0", plain(path))
+
+
 class Session:
     def __init__(self, src):
         self.src = src
@@ -73,6 +91,7 @@ class Session:
         self.findings = {}
         self.fresh = []     # findings not yet handed to whoever is watching
         self._refused = collections.OrderedDict()   # path -> when its latest refused POSTs came
+        self._answers = collections.deque(maxlen=SWEEP_KEPT)    # (when, answer, path) of the latest GETs
 
     def _found(self, signal, confidence, summary, request, sender=None):
         finding = self.findings.get(signal)
@@ -128,6 +147,18 @@ class Session:
                 self._found("refused-burst", "medium",
                             "%d POSTs to %s were refused within %d seconds, faster than a person signs in"
                             % (REFUSED_BURST, printable(request.path), REFUSED_BURST_SECONDS), request)
+
+        if own and request.method == "GET" and (
+                request.status == 404 or (request.status == 200 and request.bytes_out >= SWEEP_PAGE_BYTES)):
+            answer = 404 if request.status == 404 else request.bytes_out
+            self._answers.append((request.start, answer, without_numbers(request.path)))
+            while self._answers[0][0] < request.start - SWEEP_SECONDS:
+                self._answers.popleft()
+            if len({path for _, given, path in self._answers if given == answer}) >= SWEEP_PATHS:
+                self._found("path-sweep", "medium",
+                            "asked for %d different paths within a minute and was %s, as a client that guesses "
+                            "at paths is" % (SWEEP_PATHS, "told that none exists" if answer == 404
+                                             else "sent the same page for each"), request)
 
         agent = request.user_agent
         for mark, owner in artex.USER_AGENT_MARKS.items():

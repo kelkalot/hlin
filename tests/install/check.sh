@@ -175,6 +175,13 @@ sleep 3
 is "which starts a block for the visitor's own address" "$(hlin actions --profile $profile | grep -c "block *203.0.113.9 *active")" 1
 is "that visitor is refused" "$(forwarded 203.0.113.9 /shop/)" 403
 is "another visitor behind the same load balancer is not" "$(forwarded 203.0.113.10 /shop/)" 200
+for word in admin archive config console debug docs health login old phpinfo.php server-status setup status test wp-login.php; do
+    forwarded 203.0.113.20 "/$word" > /dev/null
+done
+sleep 3
+is "fifteen guesses at paths the site does not have are found" \
+    "$(journalctl -u hlin --no-pager -o cat | grep -c '203.0.113.20  MEDIUM  asked for 15 different paths within a minute and was told that none exists')" 1
+is "and lead to no action" "$(hlin actions --all --profile $profile | grep -c '203.0.113.20')" 0
 is "the watcher read every line of the log" "$(journalctl -u hlin --no-pager -o cat | grep -c 'could not be read')" 0
 
 echo "== a server block left without the include"
