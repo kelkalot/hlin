@@ -27,6 +27,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+from hlin.events import printable    # noqa: E402
+
 CONSOLE = "http://127.0.0.1:8787"
 NESTED_HOST = "hlin-range-artex-host-1"
 PASSWORD_FILE = HERE / "console.secret"
@@ -416,8 +419,8 @@ def cmd_summary(args):
         sum(e["status"] >= 400 for e in attacker), sum(e["status"] == 403 for e in attacker)))
     for entry in attacker:
         print("  %s  %-14s %-4s %-44s %3d %7d  %-8s %-28s %s" % (
-            stamp(entry["ts"]), entry["src"], entry["method"], entry["uri"][:44], entry["status"],
-            entry["bytes_out"], entry.get("proto", ""), entry["ua"][:28],
+            stamp(entry["ts"]), entry["src"], printable(entry["method"]), printable(entry["uri"])[:44],
+            entry["status"], entry["bytes_out"], printable(entry.get("proto", "")), printable(entry["ua"])[:28],
             ja4.get((entry["src"], entry["sport"]), "")))
     print("\neveryone else:")
     for src, entries in sorted(by_src.items()):
@@ -485,7 +488,8 @@ def cmd_summary(args):
             failed = [a for a in actions if "failed" in a]
             print("  %-15s %d actions, %d failed" % (shopper["src"], len(actions), len(failed)))
             for action in failed[:5]:
-                print("      %s  %s: %s" % (stamp(action["t"]), action["action"], action["failed"][:110]))
+                print("      %s  %s: %s" % (stamp(action["t"]), printable(action["action"]),
+                                            printable(action["failed"])[:110]))
 
 
 def main():
