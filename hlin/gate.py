@@ -493,6 +493,18 @@ class Gate:
         self.sync()
         return found[0]
 
+    def undo_all(self):
+        """Lift every open action in one step, with one change to the proxy. Returns them."""
+        with self._state() as state:
+            found = [a for a in state["actions"] if a["state"] in OPEN]
+            for action in found:
+                action["state"] = "undone"
+                action["ended"] = self._clock()
+        for action in found:
+            self._audit("undone", id=action["id"], src=action["src"])
+        self.sync()
+        return found
+
     # -- keeping the proxy in step ------------------------------------------
 
     def sync(self):

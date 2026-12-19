@@ -563,7 +563,21 @@ def cmd_actions(args):
 
 
 def cmd_undo(args):
+    if (args.id is None) != args.all:
+        raise ValueError("give the number of one action, or --all for every open one")
     the_gate = open_gate(args.profile)
+    if args.all:
+        lifted = the_gate.undo_all()
+        for action in lifted:
+            print("action %d undone: %s %s" % (action["id"], action["kind"], action["src"]))
+        if not lifted:
+            print("no open actions")
+        elif the_gate.profile["actions"] == "on":
+            print("Actions are still on, so the next finding starts a new one. "
+                  "'hlin setup --actions shadow' turns them off.")
+        if the_gate.problem:
+            sys.exit("hlin: %s" % the_gate.problem)
+        return
     action = the_gate.undo(args.id)
     if action is None:
         sys.exit("hlin: no open action has the id %d" % args.id)
@@ -664,8 +678,10 @@ def main():
     listing.add_argument("--all", action="store_true", help="also list actions that ended in the last day")
     listing.set_defaults(func=cmd_actions)
 
-    undo = sub.add_parser("undo", help="lift an action")
-    undo.add_argument("id", type=int, help="the action's number, as the watch and actions commands print it")
+    undo = sub.add_parser("undo", help="lift an action, or every open one")
+    undo.add_argument("id", type=int, nargs="?",
+                      help="the action's number, as the watch and actions commands print it")
+    undo.add_argument("--all", action="store_true", help="lift every open action in one step")
     undo.add_argument("--profile", required=True)
     undo.set_defaults(func=cmd_undo)
 

@@ -167,6 +167,19 @@ class Bounds(GateCase):
         self.assertEqual(self.enforced[-1], [])
         self.assertIsNone(g.undo(action["id"]))
 
+    def test_every_open_action_can_be_lifted_in_one_step(self):
+        g = self.gate()
+        g.consider(ATTACKER, finding("canary"))
+        g.consider("203.0.113.9", finding("scanner-user-agent"))
+        g.undo(g.consider("203.0.113.10", finding("canary"))["id"])
+        handed_over = len(self.enforced)
+        lifted = g.undo_all()
+        self.assertEqual([a["src"] for a in lifted], [ATTACKER, "203.0.113.9"])
+        self.assertEqual([a["state"] for a in g.actions()], ["undone"] * 3)
+        self.assertEqual(self.enforced[handed_over:], [[]], "the proxy is handed the empty list once")
+        self.assertEqual([e["id"] for e in self.audit() if e["event"] == "undone"], [3, 1, 2])
+        self.assertEqual(g.undo_all(), [])
+
     def test_shadow_mode_records_and_enforces_nothing(self):
         g = self.gate(actions="shadow")
         action = g.consider(ATTACKER, finding("canary"))

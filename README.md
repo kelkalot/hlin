@@ -185,11 +185,19 @@ A profile is a JSON file:
 
 `"shadow"` is the default. Actions are recorded and not carried out, so you can see who would have been slowed or blocked before anyone is. `"on"` carries them out. `cap_per_hour`, `slow_seconds` and `block_seconds` can be set too.
 
-Every action stays inside four bounds. An address on the protected list is never acted on, so put your monitoring and your own offices there. At most 20 slows and 20 blocks start in an hour. When the protected list or the cap stops an action, `watch` prints `no action:` and the reason under the finding. Each action expires. Each can be undone:
+Every action stays inside four bounds. An address on the protected list is never acted on, so put your monitoring and your own offices there. At most 20 slows and 20 blocks start in an hour. When the protected list or the cap stops an action, `watch` prints `no action:` and the reason under the finding. Each action expires. Each can be undone, one by its number or all that are open at once:
 
 ```bash
 hlin actions --profile profile.json
 hlin undo 3 --profile profile.json
+hlin undo --all --profile profile.json
+```
+
+To stop Hlín acting takes two commands. Shadow mode starts no new action and leaves the ones in force until they expire, so the second command lifts those, with one reload of nginx:
+
+```bash
+hlin setup --actions shadow
+hlin undo --all --profile /var/lib/hlin/profile.json
 ```
 
 The open actions are kept beside the profile in `actions.json`. So is `audit.log`, which has one JSON line for every finding and for everything done or skipped because of it, in a form a SIEM can read. Both are created readable only by the user Hlín runs as. `audit.log` keeps a mode you give it later, so you can open it to a log shipper.
@@ -342,7 +350,7 @@ hlin setup --ssl-log /var/log/hlin-sensor/ssl.log --conn-log /var/log/hlin-senso
 
 The service runs as root, because it reads nginx's log, reloads nginx and loads the firewall's table. The unit lets it write in three places only: `/var/lib/hlin`, `/etc/nginx/hlin` and `/var/log/nginx`, the last because `nginx -t` opens nginx's logs. If the service does not stay up, setup prints the last lines of its journal.
 
-[tests/install/run.sh](tests/install/run.sh) goes through the install, `hlin setup` and this service on a fresh Debian 12, Ubuntu 24.04 and Debian 13. It checks that an address is slowed and then blocked, that a TLS client three blocked addresses share is refused while an address that used it an hour before stays served, that the watcher keeps reading after logrotate has rotated nginx's logs, that the service can load the firewall's table from inside its sandbox, that the firewall then drops what a blocked machine sends to the host and to a container behind it, over IPv4 and IPv6, and that the block is still in force, in nginx and in the firewall, after the host restarts.
+[tests/install/run.sh](tests/install/run.sh) goes through the install, `hlin setup` and this service on a fresh Debian 12, Ubuntu 24.04 and Debian 13. It checks that an address is slowed and then blocked, that a TLS client three blocked addresses share is refused while an address that used it an hour before stays served, that the watcher keeps reading after logrotate has rotated nginx's logs, that the service can load the firewall's table from inside its sandbox, that the firewall then drops what a blocked machine sends to the host and to a container behind it, over IPv4 and IPv6, that the block is still in force, in nginx and in the firewall, after the host restarts, and that `undo --all` then empties nginx's list and the firewall's table.
 
 ## Limits of the actions
 

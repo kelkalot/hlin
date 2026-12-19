@@ -73,6 +73,22 @@ class Commands(unittest.TestCase):
         self.assertRegex(self.command("actions", "--all").stdout, r"1\s+block\s+%s\s+undone" % ATTACKER)
         self.assertNotEqual(self.command("undo", "1").returncode, 0)
 
+    def test_every_open_action_is_lifted_with_one_command(self):
+        self.write_profile(actions="on", nginx={"map_file": self.map_file, "reload": ["true"]})
+        self.watch_once()
+        self.assertIn("%s block;" % ATTACKER, self.map_text())
+
+        undone = self.command("undo", "--all")
+        self.assertEqual(undone.returncode, 0, undone.stderr)
+        self.assertIn("action 1 undone: block %s" % ATTACKER, undone.stdout)
+        self.assertIn("Actions are still on", undone.stdout)
+        self.assertNotIn(ATTACKER, self.map_text())
+        self.assertEqual(self.command("undo", "--all").stdout, "no open actions\n")
+        for words in (["undo"], ["undo", "1", "--all"]):
+            refused = self.command(*words)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("or --all for every open one", refused.stderr)
+
     def test_a_visitor_is_not_blocked_for_what_a_page_made_the_browser_ask(self):
         routes = canary.make("a secret", ["/api/Users/", "/rest/user/login"], count=3)
         line = ('{"ts":%d,"src":"%s","sport":"4000","method":"GET","proto":"HTTP/2.0","host":"shop.lab.test",'

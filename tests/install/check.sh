@@ -35,6 +35,13 @@ if [ "${1:-}" = restarted ]; then
     sleep 1
     is "undone, it is served again" "$(status "http://$me/shop/")" 200
     is "and is out of the firewall's table" "$(nft list set inet hlin blocked4 | grep -c "$me")" 0
+    left=$(hlin actions --profile $profile | grep -c -E '^ *[0-9]+ ')
+    if [ "$left" -ge 2 ]; then ok "$left more actions are open"; else bad "only $left more actions are open"; fi
+    is "one command lifts them all" "$(hlin undo --all --profile $profile | grep -c '^action [0-9]* undone: ')" "$left"
+    sleep 1
+    is "no action is open" "$(hlin actions --profile $profile)" "no open actions"
+    is "nginx's list of actions is empty" "$(grep -c -E ' (slow|block);' /etc/nginx/hlin/actors.map)" 0
+    is "and so is the firewall's table" "$(nft list table inet hlin | grep -c elements)" 0
     systemctl stop hlin
     is "the service stops with status 0" "$(systemctl show hlin -p ExecMainStatus --value)" 0
     finish
