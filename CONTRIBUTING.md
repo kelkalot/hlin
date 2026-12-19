@@ -6,6 +6,8 @@ Read [DESIGN.md](DESIGN.md) first. It says what Hlín is meant to become, what t
 
 For anything larger than a fix, open an issue and say what you saw that made you want the change: a log line, a run in the range, a false alarm on your own site. We can judge a change that starts from something observed. One that starts from an idea usually has to wait until someone has tried it in the range.
 
+A flaw that can be turned against a site running Hlín is reported in private, as [SECURITY.md](SECURITY.md) says, and not in an issue.
+
 ## What every change needs
 
 - **All of it works.** No stubs, no options that do nothing yet, no code for a later step. If a part is not ready, leave it out and say so in DESIGN.md.

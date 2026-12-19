@@ -427,6 +427,6 @@ tests/install/run.sh
 
 ## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) says what a change needs, and what a new detection signal has to show before it ships. [AGENTS.md](AGENTS.md) holds the same rules for coding agents.
+[CONTRIBUTING.md](CONTRIBUTING.md) says what a change needs, and what a new detection signal has to show before it ships. [AGENTS.md](AGENTS.md) holds the same rules for coding agents. [SECURITY.md](SECURITY.md) says how to report a flaw in Hlín itself.
 
 Licensed under Apache-2.0. See [LICENSE](LICENSE).
