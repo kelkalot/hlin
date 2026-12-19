@@ -21,6 +21,8 @@ tests/install/run.sh                          # several minutes, needs Docker
 cd range && ./lab.sh check                    # the lab's isolation test, needs the lab up
 ```
 
+GitHub runs the first two on every push to `main` and every pull request. Nothing there runs the range.
+
 ## Rules
 
 1. Python 3.9, standard library only. Add no dependency.

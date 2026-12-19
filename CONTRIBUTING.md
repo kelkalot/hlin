@@ -25,6 +25,8 @@ A flaw that can be turned against a site running Hlín is reported in private, a
   tests/install/run.sh
   ```
 
+  GitHub runs the unit tests and the install check on every pull request, so a change that breaks either shows there. The range does not run on GitHub.
+
 ## A new detection signal
 
 Rule 5 in DESIGN.md is that nothing ships untested. For a signal that means:

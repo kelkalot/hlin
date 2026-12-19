@@ -508,6 +508,8 @@ python3 -m unittest discover -s tests -t .
 tests/install/run.sh
 ```
 
+GitHub runs both for every push to `main` and every pull request, the unit tests on Python 3.9, 3.11 and 3.13 ([.github/workflows/tests.yml](.github/workflows/tests.yml)).
+
 ## Contributing
 
 [CONTRIBUTING.md](CONTRIBUTING.md) says what a change needs, and what a new detection signal has to show before it ships. [AGENTS.md](AGENTS.md) holds the same rules for coding agents. [SECURITY.md](SECURITY.md) says how to report a flaw in Hlín itself.
