@@ -320,4 +320,8 @@ python3 -m unittest discover -s tests -t .
 tests/install/run.sh
 ```
 
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says what a change needs, and what a new detection signal has to show before it ships. [AGENTS.md](AGENTS.md) holds the same rules for coding agents.
+
 Licensed under Apache-2.0. See [LICENSE](LICENSE).
