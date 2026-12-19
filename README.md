@@ -29,7 +29,7 @@ ln -s /opt/hlin/bin/hlin /usr/local/bin/
 
 That gives you the `hlin` command used below. The virtual environment is there because Debian and Ubuntu refuse a `pip install` into the system's Python. On Debian and Ubuntu, `python3 -m venv` needs the `python3-venv` package.
 
-Hlín needs Python 3.9 or later and uses only the standard library. pip fetches setuptools to build it. Without installing, `python3 -m hlin` from the clone is the same command.
+Hlín needs Python 3.9 or later and uses only the standard library. pip fetches setuptools to build it. Without installing, `python3 -m hlin` from the clone runs every command but `setup`, which writes a service and needs the installed command for it.
 
 ## Try it on the logs you have
 
@@ -83,6 +83,8 @@ On the host that runs nginx, as root. [tests/install/check.sh](tests/install/che
    hlin setup
    ```
 
+   The command also writes `robots-lines.txt`, one line to add to your site's `robots.txt` under `User-agent: *`. [What it detects today](#what-it-detects-today) says what the line is for. Run again on a log that has grown, the command can draw other routes, because they follow the paths in the log. The script keeps its name, which comes from the secret, so the line stays as it is.
+
 4. After a few days, read what it would have done:
 
    ```bash
@@ -98,7 +100,7 @@ On the host that runs nginx, as root. [tests/install/check.sh](tests/install/che
 
    With actions on, Hlín also refuses a TLS client that blocked addresses share, [inside bounds of its own](#an-attacker-that-changes-address). The list from the shadow days has a line for each time it would have.
 
-Setup changes four things outside Hlín's own folders: the file `/etc/nginx/conf.d/hlin.conf`, which is one `include` line, the systemd unit, a reload of nginx and a restart of the service. It keeps whatever you have put in the profile and edits no server block. If nginx refuses the `include`, setup takes the file out again and says what nginx said. A restart makes the watcher forget what it has counted for each address so far. The open actions are kept.
+Outside Hlín's own folders setup writes two files: `/etc/nginx/conf.d/hlin.conf`, which is one `include` line, and the systemd unit, which it enables so that the service starts with the host. It reloads nginx and restarts the service. It keeps whatever you have put in the profile and edits no server block. The watcher reads the profile when it starts, so after changing that file by hand run `hlin setup` or `systemctl restart hlin`. In `/etc/nginx/hlin` setup writes `http.conf` and `server.conf` anew each time, so a change you make to those two is lost. If nginx refuses the `include`, setup takes the file out again and says what nginx said. A restart makes the watcher forget what it has counted for each address so far, and it takes the log up at its end, so what nginx logged while the watcher was down is not judged. `hlin report` reads those lines if you want to know what was in them. The open actions are kept.
 
 The sections below say what each step does.
 

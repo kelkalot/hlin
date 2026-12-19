@@ -70,7 +70,7 @@ From ARTEX's source at the same commit, read on 2026-12-19:
 
 From public reporting, which we have not checked ourselves:
 
-- The original repository was published in July 2026 and removed by its author on 8 October 2026 after misuse. The FBI issued an alert on 13 November 2026. ([F5 Labs][f5], [Security Boulevard][sb])
+- The original repository was published in July 2026 and removed by its author on 8 October 2026 after misuse. The FBI issued an alert on 13 November 2026. ([F5 Labs][f5], [Security Boulevard][sb]) The repository the range builds from, `BaaRai/ARTEX`, was online on 2026-12-18 and its last commit was a day old. Whether the reports are of an earlier repository, or the removal did not last, we have not looked into.
 - Agents left a median gap of 1.4 s between commands, against 23.9 s for human operators. One campaign tried more than 60 sign-in route variants in two minutes. Intrusions reached privileged access in under three hours. ([arXiv 2612.11607][arxiv], citing Unit 42, Wiz and Microsoft)
 - One two-week campaign cost an estimated $700 to $1,500 in model usage. ([Security Boulevard][sb], citing Check Point)
 - Decoys and tarpits used up agents' time and budget in Microsoft's testing. In one test bed, telling the agent to expect deception raised its honeypot recognition from 19% to 97%. ([Security Boulevard][sb], [TrustedSec][ts], [arXiv 2612.11607][arxiv])
