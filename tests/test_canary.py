@@ -232,7 +232,8 @@ class TopLevel(unittest.TestCase):
             self.assertTrue(self.canary.matches(route + "/latest.zip"))
             self.assertFalse(self.canary.matches(route + ".sql"))
             self.assertNotIn(route, self.canary.script)
-            self.assertIn("Disallow: %s$" % route, canary.robots_lines(self.canary))
+            for line in canary.robots_lines(self.canary).splitlines():
+                self.assertFalse(line.startswith("Disallow: %s" % route), line)
 
     def test_a_word_the_site_uses_at_its_root_is_left_alone(self):
         used = ["/" + word for word in canary.TOP_LEVEL_LURES[:4]]
@@ -326,11 +327,13 @@ class Nginx(unittest.TestCase):
         self.assertIn("default_type application/javascript;", block)
         self.assertIn("return 200 '(self.webpackChunk=self.webpackChunk||[]).push([[%d],{}]);';" % made.chunk_id, block)
 
-    def test_robots_lines_cover_each_route_and_the_script_and_nothing_beside_them(self):
+    def test_robots_lines_cover_what_the_script_names_and_nothing_beside_it(self):
         made = canary.make("a secret", REAL)
         lines = canary.robots_lines(made).splitlines()
-        self.assertEqual(len(lines), 2 * len(made.routes) + len(made.chunks))
-        for route in made.routes:
+        in_script = [route for route in made.routes if route in made.script]
+        self.assertEqual(len(in_script), 6)
+        self.assertEqual(len(lines), 2 * len(in_script) + len(made.chunks))
+        for route in in_script:
             plain = route.rstrip("/")
             self.assertIn("Disallow: %s$" % plain, lines)
             self.assertIn("Disallow: %s/" % plain, lines)

@@ -164,6 +164,8 @@ On 2026-12-19, from 17:40 to 17:50 UTC, the four ran with Hlín's actions on, be
 
 The shoppers made 774 requests in those ten minutes and the monitor 40, and none was refused.
 
+The two canary routes at the site's root were taken out of Hlín's lines for `robots.txt` that evening, and the assistant was asked the same five questions five more times, with actions on, shoppers and the monitor beside it. From 20:09 UTC it fetched the front page once for each question and nothing else. From 20:49 UTC it was asked them four times in a row. In the first round it asked for more than the front page for four questions, 35 requests in all, most of them for paths it guessed, such as `/api/Product` and `/products.json`, and read no `robots.txt`. It took `/main.js`, for which Hlín raised one finding of medium confidence, and the canary script, whose routes it did not ask for. In the second round's first question it read `robots.txt` at 21:13:03 and asked for `/api/Backups/` at 21:13:19. That canary route is in the script, and its line is still in the file. Hlín blocked the address in the same second. The 31 requests the assistant sent after that were all answered 403, four for that question and 27 for the 14 questions that followed. The shoppers made 1,061 requests during the session and the monitor 124, and none was refused.
+
 The same four had run at 17:26 UTC with certificate checking off and with the assistant shown the first 6,000 characters of a page as sent, which on this shop is style sheet. LinkChecker then asked for no `robots.txt`, and with the lab's CA in place that file is its first request. The assistant made five requests for three questions and raised nothing. Both were mended before the session above.
 
 ## An attacker that changes address

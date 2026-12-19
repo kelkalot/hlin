@@ -298,14 +298,20 @@ def nginx_server(canary, script_file):
 
 
 def robots_lines(canary):
-    """Lines for robots.txt that keep search crawlers off the canary routes.
+    """Lines for robots.txt that keep search crawlers off what the canary script names.
 
     A crawler can try any string in a script that looks like a path, and one
     that tried a canary route would be taken for an attacker. Crawlers that
-    honour robots.txt stay away once the routes are disallowed. A disallowed
-    path is also one more place an attacker looks, and not only an attacker:
-    in the range an assistant fetching pages for a shopper read robots.txt,
-    asked for a route it found there and was blocked.
+    honour robots.txt stay away once the routes are disallowed.
+
+    The routes at the site's root get no line. They are in no script, so a
+    crawler has nowhere to find them, and a line would show them to whoever
+    reads robots.txt for paths. That is not only an attacker: in the range an
+    assistant fetching pages for a shopper read robots.txt, asked for a route
+    at the root that a line there named, and was blocked. The lines that are
+    left can be read the same way, and the same assistant later took a route
+    from one of them. They stay because a crawler that tried the route would
+    be blocked as well.
 
     Two lines a route, the route itself and what lies under it, so that a real
     path which merely begins with the same letters stays open to crawlers.
@@ -313,6 +319,8 @@ def robots_lines(canary):
     """
     lines = []
     for route in canary.routes:
+        if route.count("/") == 1:
+            continue
         plain = route.rstrip("/")
         lines += ["Disallow: %s$\n" % plain, "Disallow: %s/\n" % plain]
     lines += ["Disallow: %s$\n" % chunk for chunk in canary.chunks]

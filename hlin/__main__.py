@@ -86,6 +86,7 @@ def cmd_canary(args):
     print("learn of one of them, run this again with --leave-out and the path or folder.")
     print('Add the lines in robots-lines.txt to your robots.txt, under "User-agent: *". Search crawlers')
     print("try paths they find in scripts, and one that tried a canary route would be treated as an attacker.")
+    print("The routes at the site's root are in no script and have no line there.")
 
 
 def cmd_nginx_files(args):
