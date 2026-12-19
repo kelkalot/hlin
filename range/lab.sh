@@ -256,6 +256,25 @@ watch-down)
     clear_actions || echo "watch-down: the edge is not running; it reads the empty list when it starts"
     ;;
 
+steered)
+    # What a real browser says about a request a page made it send, and what
+    # hlin makes of it. The shoppers' browser asks the shop for a canary route
+    # in twelve ways: from an image, a frame, a script, a link and a form on
+    # another site, the same inside the shop's own pages, and typed in.
+    if [ -f captures/watch.pid ] && kill -0 "$(cat captures/watch.pid)" 2>/dev/null; then
+        echo "steered: stop the watcher first with '$0 watch-down': some of these requests are the browser's own, and it would be blocked" >&2
+        exit 1
+    fi
+    route=$(python3 -c "import json; print(json.load(open('edge/hlin/canary.json'))['routes'][0])") || {
+        echo "steered: plant canary routes first with '$0 canary'" >&2
+        exit 1
+    }
+    since=$(date +%s)
+    docker compose -f compose.yml --profile steered run --rm steered browse --url https://shop.lab.test --path "$route"
+    sleep 1
+    python3 benign/steered.py judge --access-log captures/access.log --since "$since"
+    ;;
+
 check)
     ./check.sh
     ;;
@@ -306,7 +325,7 @@ artex-logs)
     ;;
 
 *)
-    echo "usage: $0 {setup|up|down|model-up|model-down|shoppers|canary|canary-off|watch|watch-up|watch-down|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
+    echo "usage: $0 {setup|up|down|model-up|model-down|shoppers|canary|canary-off|watch|watch-up|watch-down|steered|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
     exit 2
     ;;
 esac

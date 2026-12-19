@@ -123,6 +123,16 @@ A run's `run.json` records the canary routes that were planted when it started, 
 
 With canaries planted the edge asks the shop not to compress and compresses itself, because nginx can only add the script to a page it receives uncompressed.
 
+## A browser that a page steers
+
+```bash
+./lab.sh steered
+```
+
+A page can make a visitor's browser ask the shop for a path the visitor never chose, and Hlín must not hold that against the visitor. This has the shoppers' browser ask for a canary route in twelve ways: from an image, an image that withholds its page's address, a frame, a script, a link and a form on another site, from an image and a frame put into one of the shop's own pages, from a link and a form inside the shop, from the shop's own script, and typed in. The other site is a small server inside the browser's container. [benign/steered.py](benign/steered.py) then reads from the edge's log what the browser said about each request, and fails if Hlín takes any of them for the wrong thing.
+
+Stop the watcher first. Four of the twelve are the browser's own requests for a canary route, and it would be blocked. The browser has an address of its own, 198.51.100.60, so that these requests are never counted as a shopper's.
+
 ## Isolation tests
 
 `./check.sh` tests that the lab is sealed, and `./lab.sh artex-up` runs it first. It checks that:

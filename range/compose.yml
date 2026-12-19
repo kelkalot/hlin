@@ -116,6 +116,23 @@ services:
     networks:
       - lab
 
+  # The same browser for './lab.sh steered', which asks for canary routes on
+  # purpose. It has an address of its own, so that those requests are never
+  # counted as a shopper's.
+  steered:
+    build: ./benign
+    profiles: ["steered"]
+    init: true
+    shm_size: 1gb
+    entrypoint: ["python3", "/steered.py"]
+    extra_hosts:
+      - "shop.lab.test:198.51.100.20"
+    volumes:
+      - ./benign/steered.py:/steered.py:ro
+    networks:
+      lab:
+        ipv4_address: 198.51.100.60
+
 networks:
   lab:
     internal: true

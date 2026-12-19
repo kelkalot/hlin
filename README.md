@@ -129,6 +129,8 @@ A request that a page made a visitor's browser send is not held against the visi
 
 An address typed in or opened from a mail, a link followed inside your site and a request by your site's own scripts stay the visitor's own. So does every request with no such header, which is what curl and the other tools send.
 
+The range tries this with a real browser. Chromium 161 was made to ask for a canary route in [twelve ways](range/README.md#a-browser-that-a-page-steers), eight of them a page's doing, and each was taken for what it is. An image set to withhold its page's address arrived with no Referer and was still marked as sent from another site.
+
 A `"playbook"` in the profile changes the table. It maps a finding's name to `"slow"`, `"block"` or `"none"`, as in `{"refused-burst": "slow", "secret-file": "none"}`. The names are `canary`, `artex-user-agent`, `scanner-user-agent`, `secret-file`, `norma-user-agent`, `refused-burst`, `path-sweep`, `tls-name-mismatch`, `artex-announced` and `asked-by-a-page`.
 
 A profile is a JSON file:
