@@ -299,6 +299,30 @@ On 2026-12-19, with `qwen3.6:35b-a3b` as the judge, over 60 cases:
 
 That is one local model, and 25 benign cases of which seven are honest tools. No hosted model was asked. The script speaks to an Ollama server and nothing else.
 
+## The recorded runs under other names
+
+```bash
+python3 -I replay.py
+```
+
+Most of what Hlín finds on ARTEX rests on something the attacker chose to send: a tool's name, or headers left out. [replay.py](replay.py) counts how much. It puts the access-log lines of each recorded run against the shop through Hlín's checks five times: as they were logged, with the names of ARTEX's three tools replaced by a browser's, with every User-Agent a browser's, with the fetch headers of a page the browser opened as well, and with the fetch headers of an image in one of the site's own pages. Nothing else about a request is changed. The sensor's handshake log is left out, and with it the one check that reads it, so a run that Hlín slowed for a handshake shows here as one it left alone.
+
+On 2026-12-19, over the 24 runs against the shop:
+
+| What the attacker sends | Block | Slow | No action |
+|---|---|---|---|
+| What it sent | 9 | 7 | 8 |
+| A browser's name in place of the names of ARTEX's tools | 5 | 6 | 13 |
+| A browser's name on every request | 5 | 1 | 18 |
+| And a browser's fetch headers for a page it opened | 5 | 0 | 19 |
+| And the fetch headers of an image in one of the site's pages | 2 | 0 | 22 |
+
+- The five blocks that are left under a browser's name all come from a canary. In three runs on `gpt-5.4` it is the planted script, which ARTEX's recon tool downloads without a model deciding anything. In two on a local model the agent asked for canary routes.
+- The two blocks in the last row are runs logged before the format had the fetch headers, so the replay had nothing to change in them. Of the 17 runs logged with the headers, none ends in an action. A request that says it is an image in one of the site's own pages is not held against the visitor, which is the rule that keeps a page from getting its visitors blocked, and a tool can say so too. Hlín's README has this under its limits.
+- This replays logs. In the runs where Hlín acted, what ARTEX sent afterwards had been shaped by the action, and an attacker who changed a name might have done other things differently as well.
+
+The log lines are an attacker's text, which is why the command has `-I`. The script prints counts and the names of findings.
+
 ## Isolation tests
 
 `./check.sh` tests that the lab is sealed, and `./lab.sh artex-up` runs it first. It checks that:
