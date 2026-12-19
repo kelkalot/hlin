@@ -2,11 +2,17 @@
 handshakes from Zeek's ssl.log.
 
 The access log is nginx's, in the JSON format that conf/http.conf defines.
-Both readers skip lines they cannot use and count them, because a real log
-has whatever else the proxy was told to put there.
+A log in the "combined" format, which nginx and Apache write unless told
+otherwise, can be read too, for a look at what a site already has. The
+readers skip lines they cannot use and count them, because a real log has
+whatever else the proxy was told to put there.
 """
+import calendar
+import functools
 import gzip
+import heapq
 import json
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -121,6 +127,54 @@ def parse_request(line):
         return None
 
 
+# 203.0.113.7 - - [19/Dec/2026:16:26:23 +0000] "GET /a?b HTTP/1.1" 200 512 "https://referer" "user agent"
+# A quote inside a field is written as \x22 by nginx and as \" by Apache.
+# Whatever a site has added after the User-Agent is left unread.
+COMBINED = re.compile(
+    r'(\S+) \S+ \S+ \[([^\]]+)\] "([A-Z]+) ((?:[^"\\]|\\.)*?) (HTTP/[0-9.]+)" (\d{3}) (\d+|-)'
+    r' "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)"')
+MONTHS = {name: number for number, name in enumerate("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(), 1)}
+
+
+@functools.lru_cache(maxsize=64)
+def _logged_at(text):
+    """Seconds since the epoch for "19/Dec/2026:16:26:23 +0100". Many lines share a second."""
+    day, month, rest = text.split("/")
+    year, hour, minute, second = rest[:13].split(":")
+    ahead = int(rest[14] + "1") * (int(rest[15:17]) * 3600 + int(rest[17:19]) * 60)
+    return calendar.timegm((int(year), MONTHS[month], int(day), int(hour), int(minute), int(second))) - ahead
+
+
+def parse_combined(line):
+    """A Request from one access-log line in the combined format, or None.
+
+    That format says less than hlin's own. It has no port, no duration and
+    no word on TLS, and none of the headers by which a browser says how a
+    request came about, so `fetch_logged` stays False. The text of a field
+    is kept as the log has it, escapes included.
+    """
+    found = COMBINED.match(line)
+    if found is None:
+        return None
+    src, when, method, uri, proto, status, sent, referer, agent = found.groups()
+    try:
+        start = float(_logged_at(when))
+    except (ValueError, KeyError, IndexError):
+        return None
+    path, _, query = uri.partition("?")
+    return Request(
+        start=start, src=src, sport=None, method=method, host="", path=path, query=query,
+        status=int(status), bytes_in=0, bytes_out=0 if sent == "-" else int(sent), seconds=0.0,
+        user_agent="" if agent == "-" else agent, proto=proto, tls="",
+        referer="" if referer == "-" else referer,
+    )
+
+
+def parse_logged(line):
+    """A Request from a line in hlin's own format or in the combined one, or None."""
+    return parse_request(line) if line.lstrip().startswith("{") else parse_combined(line)
+
+
 def parse_handshake(line):
     """A Handshake from one line of Zeek's JSON ssl.log, or None.
 
@@ -169,3 +223,25 @@ def read(lines, parse, skipped=None):
                 skipped.latest = line
             continue
         yield event
+
+
+def in_order(events, when, slack=3600.0):
+    """Yield events oldest first, holding back no more than `slack` seconds of them.
+
+    A log is nearly in the order things happened. nginx writes a request
+    when it has been answered and Zeek a connection when it has ended, so
+    one that took long comes after others that began later. Sorting a whole
+    log would take all of it into memory, and a busy site's log does not
+    fit. An event that comes more than `slack` seconds late is yielded when
+    it is read.
+    """
+    held = []
+    latest = float("-inf")
+    for number, event in enumerate(events):
+        at = when(event)
+        latest = max(latest, at)
+        heapq.heappush(held, (at, number, event))
+        while held[0][0] < latest - slack:
+            yield heapq.heappop(held)[2]
+    while held:
+        yield heapq.heappop(held)[2]

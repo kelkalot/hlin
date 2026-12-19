@@ -37,6 +37,32 @@ class TheClientBehindAFinding(unittest.TestCase):
         sessions.feed([first, later], [])
         self.assertEqual(sessions.by_src[ATTACKER].findings["artex-user-agent"].client, "AES128-SHA:AES256-SHA")
 
+
+class WholeLogs(unittest.TestCase):
+    def test_requests_are_taken_in_the_order_they_began_whatever_order_the_log_has(self):
+        # nginx writes a request when it has been answered, so a slow one comes late.
+        sessions = Sessions()
+        sessions.feed([request("/b", start=2000000009.0), request("/a", start=2000000001.0)])
+        session = sessions.by_src[ATTACKER]
+        self.assertEqual((session.first, session.last), (2000000001.0, 2000000009.0))
+
+    def test_a_log_is_read_as_it_is_needed_and_not_all_at_once(self):
+        taken = []
+
+        def log():
+            for n in range(5000):
+                taken.append(n)
+                yield request("/", start=2000000000.0 + n)
+
+        sessions = Sessions()
+        seen = []
+        sessions.request = lambda r: seen.append(len(taken))
+        sessions.feed(log())
+        # An hour of the log is held back to put it in order, and no more.
+        self.assertEqual(len(seen), 5000)
+        self.assertEqual(seen[0], 3602)
+
+
 VISITOR = "203.0.113.40"
 
 

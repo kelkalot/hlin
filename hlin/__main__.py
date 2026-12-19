@@ -1,5 +1,6 @@
 """Command line for hlin. Run `hlin -h`, or `python3 -m hlin -h` from a checkout."""
 import argparse
+import collections
 import dataclasses
 import ipaddress
 import json
@@ -35,7 +36,7 @@ def cmd_canary(args):
     skipped = events.Skipped()
     for path in args.access_log:
         with events.open_log(path) as log:
-            for request in events.read(log, events.parse_request, skipped):
+            for request in events.read(log, events.parse_logged, skipped):
                 answered.add(request)
     real = answered.real()
     if not real:
@@ -119,27 +120,45 @@ def seen(session):
     return ", ".join(counted)
 
 
+def logged(paths, parse, skipped=None):
+    """What the logs at `paths` hold, one after the other, read as it is asked for."""
+    for path in paths or ():
+        with events.open_log(path) as log:
+            yield from events.read(log, parse, skipped)
+
+
+def most_in_an_hour(times):
+    times = sorted(times)
+    most = start = 0
+    for end, at in enumerate(times):
+        while times[start] <= at - 3600:
+            start += 1
+        most = max(most, end - start + 1)
+    return most
+
+
 def cmd_report(args):
     planted = canary.load(Path(args.canary).read_text()) if args.canary else None
     skipped = events.Skipped()
     if not args.access_log and not args.conn_log:
         raise ValueError("give --access-log, --conn-log or both")
-    requests = []
-    for path in args.access_log or ():
-        with events.open_log(path) as log:
-            requests += events.read(log, events.parse_request, skipped)
-    handshakes = []
-    for path in args.ssl_log or ():
-        with events.open_log(path) as log:
-            handshakes += events.read(log, events.parse_handshake)
-    connections = []
     unread = events.Skipped()
-    for path in args.conn_log or ():
-        with events.open_log(path) as log:
-            connections += events.read(log, events.parse_connection, unread)
+    read = collections.Counter()
+
+    # A site's log does not fit in memory, so each line is counted as it goes by.
+    def requests():
+        for request in logged(args.access_log, events.parse_logged, skipped):
+            read["requests"] += 1
+            read["bare"] += not request.fetch_logged
+            yield request
+
+    def connections():
+        for connection in logged(args.conn_log, events.parse_connection, unread):
+            read["connections"] += 1
+            yield connection
 
     sessions = Sessions(planted)
-    sessions.feed(requests, handshakes, connections)
+    sessions.feed(requests(), logged(args.ssl_log, events.parse_handshake), connections())
 
     order = {"high": 0, "medium": 1, "note": 2}
     flagged = [s for s in sessions.by_src.values() if s.findings]
@@ -152,9 +171,33 @@ def cmd_report(args):
             for example in finding.examples:
                 print("           " + example)
         print()
-    counted = ["%d requests" % len(requests)] if args.access_log else []
-    counted += ["%d connections" % len(connections)] if args.conn_log else []
+    counted = ["%d requests" % read["requests"]] if args.access_log else []
+    counted += ["%d connections" % read["connections"]] if args.conn_log else []
     print("%s from %d addresses, %d with findings" % (" and ".join(counted), len(sessions.by_src), len(flagged)))
+    # On a site's own log the list above runs to thousands of addresses, so
+    # the same again in numbers: how many raised what, and what the playbook
+    # hlin ships with would have done about them.
+    raised = collections.Counter(signal for session in flagged for signal in session.findings)
+    for signal, addresses in raised.most_common():
+        print("  %6d  %s" % (addresses, signal))
+    acted = {"slow": [], "block": []}
+    for session in flagged:
+        first = {}
+        for finding in session.findings.values():
+            kind = gate.PLAYBOOK.get(finding.signal)
+            if kind:
+                first[kind] = min(first.get(kind, finding.first), finding.first)
+        for kind, at in first.items():
+            acted[kind].append(at)
+    if acted["slow"] or acted["block"]:
+        print("with actions on, hlin's own playbook would have slowed %d of these addresses and blocked %d, "
+              "at most %d and %d in one hour; it carries out %d slows and %d blocks an hour and no more"
+              % (len(acted["slow"]), len(acted["block"]), most_in_an_hour(acted["slow"]),
+                 most_in_an_hour(acted["block"]), gate.DEFAULTS["cap_per_hour"], gate.DEFAULTS["cap_per_hour"]))
+    if read["bare"]:
+        print("%d requests are from a log without a browser's fetch headers, as the combined format is: the "
+              "check for a tool that reads scripts did not run on them, and a request that a page made a "
+              "browser send counts as the visitor's own" % read["bare"])
     if args.access_log and not args.ssl_log:
         print("no TLS log given: the handshake check did not run")
     if args.access_log and planted is None:
@@ -225,7 +268,7 @@ def cmd_incident(args):
     def everyone():
         for path in args.access_log or ():
             with events.open_log(path) as log:
-                for request in events.read(log, events.parse_request):
+                for request in events.read(log, events.parse_logged):
                     if since <= request.start <= until and theirs(request):
                         requests.append(request)
                     yield request

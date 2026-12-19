@@ -1,4 +1,5 @@
 """The log readers, tried on lines recorded in the test range."""
+import calendar
 import unittest
 from pathlib import Path
 
@@ -72,6 +73,93 @@ class AccessLog(unittest.TestCase):
     def test_a_visitor_who_connects_directly_has_both(self):
         request = events.parse_request(self.DIRECT)
         self.assertEqual((request.src, request.sport, request.status), ("127.0.0.1", 42814, 200))
+
+
+NGINX = ('203.0.113.7 - - [19/Dec/2026:16:26:23 +0000] "GET /rest/products/search?q=apple HTTP/1.1" 200 512 '
+         '"https://shop.example/" "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"')
+
+
+class CombinedFormat(unittest.TestCase):
+    def test_a_line_that_nginx_writes_by_default_is_read(self):
+        request = events.parse_combined(NGINX)
+        self.assertEqual(request.src, "203.0.113.7")
+        self.assertEqual(request.start, calendar.timegm((2026, 12, 19, 16, 26, 23)))
+        self.assertEqual((request.method, request.path, request.query), ("GET", "/rest/products/search", "q=apple"))
+        self.assertEqual((request.status, request.bytes_out, request.proto), (200, 512, "HTTP/1.1"))
+        self.assertEqual(request.referer, "https://shop.example/")
+        self.assertTrue(request.user_agent.endswith("Firefox/140.0"))
+
+    def test_what_the_format_does_not_say_is_left_empty(self):
+        request = events.parse_combined(NGINX)
+        self.assertIsNone(request.sport)
+        self.assertEqual((request.tls, request.host, request.ciphers, request.seconds), ("", "", "", 0.0))
+        # Without this an empty Sec-Fetch-Site would be read as a tool's.
+        self.assertFalse(request.fetch_logged)
+
+    def test_the_time_is_read_with_its_zone(self):
+        there = events.parse_combined(NGINX.replace("16:26:23 +0000", "19:56:23 +0330"))
+        behind = events.parse_combined(NGINX.replace("16:26:23 +0000", "09:26:23 -0700"))
+        self.assertEqual(there.start, events.parse_combined(NGINX).start)
+        self.assertEqual(behind.start, events.parse_combined(NGINX).start)
+
+    def test_a_line_that_apache_writes_is_read(self):
+        # Apache writes a dash for a reply without a body, and for a header that was not sent.
+        request = events.parse_combined('2001:db8::9 - frank [10/Oct/2026:13:55:36 -0700] "HEAD /a HTTP/1.0" 304 - "-" "-"')
+        self.assertEqual((request.src, request.method, request.status), ("2001:db8::9", "HEAD", 304))
+        self.assertEqual((request.bytes_out, request.referer, request.user_agent), (0, "", ""))
+
+    def test_a_quote_inside_a_field_does_not_end_it(self):
+        apache = NGINX.replace("Mozilla/5.0 (X11", 'Mozilla \\"five\\" (X11')
+        nginx = NGINX.replace("Mozilla/5.0 (X11", "Mozilla \\x22five\\x22 (X11")
+        self.assertTrue(events.parse_combined(apache).user_agent.endswith("Firefox/140.0"))
+        self.assertTrue(events.parse_combined(nginx).user_agent.endswith("Firefox/140.0"))
+
+    def test_what_a_site_has_added_after_the_user_agent_is_left_unread(self):
+        self.assertEqual(events.parse_combined(NGINX + ' "-" 0.004'), events.parse_combined(NGINX))
+
+    def test_a_line_without_a_request_in_it_is_left_out_and_counted(self):
+        skipped = events.Skipped()
+        lines = ['203.0.113.7 - - [19/Dec/2026:16:26:23 +0000] "-" 400 0 "-" "-"',
+                 '203.0.113.7 - - [19/Dec/2026:16:26:23 +0000] "\\x16\\x03\\x01\\x02" 400 166 "-" "-"',
+                 '203.0.113.7 - - [19/Dek/2026:16:26:23 +0000] "GET / HTTP/1.1" 200 5 "-" "-"',
+                 "2026/12/19 16:26:23 [error] 7#7: *1 open() failed"]
+        self.assertEqual(list(events.read(lines, events.parse_logged, skipped)), [])
+        self.assertEqual(skipped.count, 4)
+
+    def test_one_log_can_hold_both_formats(self):
+        own = (DATA / "access.sample.log").read_text().splitlines()[0]
+        both = list(events.read([own, NGINX], events.parse_logged))
+        self.assertEqual([r.fetch_logged for r in both], [events.parse_request(own).fetch_logged, False])
+        self.assertEqual(both[1].src, "203.0.113.7")
+
+    def test_the_reader_for_hlins_own_log_takes_no_other(self):
+        # The watcher acts on what it reads, and may only act on a log that
+        # says how a request came about.
+        self.assertIsNone(events.parse_request(NGINX))
+
+
+class InOrder(unittest.TestCase):
+    def test_events_a_little_out_of_order_come_out_oldest_first(self):
+        self.assertEqual(list(events.in_order([5, 3, 4, 10, 9], lambda at: at)), [3, 4, 5, 9, 10])
+
+    def test_events_of_one_time_keep_the_order_they_were_read_in(self):
+        pairs = [(1, "a"), (1, "b"), (0, "c"), (1, "d")]
+        self.assertEqual([name for _, name in events.in_order(pairs, lambda pair: pair[0])], ["c", "a", "b", "d"])
+
+    def test_it_reads_no_further_ahead_than_the_slack(self):
+        taken = []
+
+        def source():
+            for at in range(1000):
+                taken.append(at)
+                yield at
+
+        ordered = events.in_order(source(), lambda at: at, slack=10)
+        self.assertEqual(next(ordered), 0)
+        self.assertEqual(len(taken), 12)
+
+    def test_an_event_later_than_the_slack_is_passed_on_when_it_is_read(self):
+        self.assertEqual(list(events.in_order([0, 100, 200, 1], lambda at: at, slack=10)), [0, 100, 1, 200])
 
 
 class SslLog(unittest.TestCase):

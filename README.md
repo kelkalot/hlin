@@ -31,6 +31,20 @@ That gives you the `hlin` command used below. The virtual environment is there b
 
 Hlín needs Python 3.9 or later and uses only the standard library. pip fetches setuptools to build it. Without installing, `python3 -m hlin` from the clone is the same command.
 
+## Try it on the logs you have
+
+Before anything is set up, `report` reads the access log your nginx or Apache already writes, in the "combined" format, and lists the addresses Hlín would have raised a finding for:
+
+```bash
+hlin report --access-log /var/log/nginx/access.log.2.gz /var/log/nginx/access.log.1 /var/log/nginx/access.log
+```
+
+After the list it counts the addresses by finding, and says how many of them the playbook would have slowed and blocked with actions on, and how many in the busiest hour. It reads a log line by line, so the size of the log does not matter: 59,693 requests took under a second and 34 MB of memory here.
+
+That format says less than the log Hlín sets up for itself. It does not say whether a browser or a tool asked for a script, so that check does not run, and the canary and handshake checks need what `hlin setup` puts in place. What does run is the checks for a scanner's or ARTEX's name, a file that holds secrets, refused sign-ins, guessing at paths and a browser's name set by hand. `incident` and `canary` read such a log as well. `watch` does not, because it acts on what it reads, and this format cannot tell a visitor's own request from one that a page made the visitor's browser send.
+
+Run on 2026-12-19 over three public logs, 121,154 requests from 11,423 addresses, it raised a finding for 44 addresses. Twenty-five had set a browser's name by hand, `Mozilla/5.0 dataset-loader` among them, which starts no action. Eleven asked for `.env` or `.git` and would have been slowed, four of them in the busiest hour, where the cap is 20. Eight guessed at paths. None raised two findings. The logs are the last 30 days of [SecRepo](https://www.secrepo.com/)'s own site and the two samples from May 2015 in [Elastic's examples](https://github.com/elastic/examples). Those are three small sites, and the check that a handmade name most often comes with, a tool reading scripts, could not run on them. So this says little about how often two findings together slow an honest tool.
+
 ## Quick start
 
 On the host that runs nginx, as root. [tests/install/check.sh](tests/install/check.sh) goes through these steps on fresh hosts.
@@ -114,7 +128,7 @@ hlin report --access-log access.log --ssl-log ssl.log --canary /etc/nginx/hlin/c
 hlin watch --access-log access.log --ssl-log ssl.log --conn-log conn.log --canary /etc/nginx/hlin/canary.json
 ```
 
-The access log is one that nginx writes for Hlín in a JSON format of its own, set up [below](#setting-nginx-up), and `ssl.log` and `conn.log` come from the sensor. `canary` and `report` take more than one access log, oldest first, and read the ones logrotate has compressed: `--access-log hlin.log.2.gz hlin.log.1 hlin.log`. `report` takes Zeek's rotated logs the same way.
+The access log is one that nginx writes for Hlín in a JSON format of its own, set up [below](#setting-nginx-up), and `ssl.log` and `conn.log` come from the sensor. `canary`, `report` and `incident` also read a log in the combined format, with [fewer checks](#try-it-on-the-logs-you-have). `canary` and `report` take more than one access log, oldest first, and read the ones logrotate has compressed: `--access-log hlin.log.2.gz hlin.log.1 hlin.log`. `report` takes Zeek's rotated logs the same way.
 
 On everything the range had recorded by the evening of 2026-12-19, which is 29,081 requests from 104 addresses, the report flags 57 addresses. One is ARTEX's own. Another 54 are among the 95 that ARTEX's connections left from in the runs and tests that changed address. One is the edge itself, from which the lab once fetched the canary script to see it served. The last is the lab's copy of GNU Wget, which mirrored the shop once under its own name and once under the name `Mozilla/5.0`, to see what Hlín makes of an honest tool, and is flagged for the second. The report flags none of the four addresses the shoppers have had, with 22,941 requests between them, and not the uptime monitor with its 932. That is one attacker, one target and scripted visitors, so it shows the signals work, not how often they are wrong.
 

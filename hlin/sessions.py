@@ -7,12 +7,13 @@ The signals here are the ones the test range has shown so far. None of them
 depends on how fast the attacker's model is.
 """
 import collections
+import heapq
 import re
 from dataclasses import dataclass, field
 
 from . import artex
 from .canary import plain
-from .events import printable
+from .events import in_order, printable
 
 # Every signal a session can raise. The gate's playbook is checked against this list.
 SIGNALS = ("canary", "artex-user-agent", "scanner-user-agent", "secret-file", "artex-announced",
@@ -321,9 +322,11 @@ class Sessions:
             del self.by_src[src]
 
     def feed(self, requests, handshakes=(), connections=()):
-        """Take whole logs. A handshake is applied before the requests on its connection."""
-        timeline = [(h.ts, 0, i, h) for i, h in enumerate(handshakes)]
-        timeline += [(r.start, 1, i, r) for i, r in enumerate(requests)]
-        timeline += [(c.start, 2, i, c) for i, c in enumerate(connections)]
-        for _, kind, _, event in sorted(timeline, key=lambda item: item[:3]):
+        """Take whole logs, read as they are needed. A handshake is applied before the requests on its connection."""
+        timeline = heapq.merge(
+            ((h.ts, 0, h) for h in in_order(handshakes, lambda h: h.ts)),
+            ((r.start, 1, r) for r in in_order(requests, lambda r: r.start)),
+            ((c.start, 2, c) for c in in_order(connections, lambda c: c.start)),
+            key=lambda item: item[:2])
+        for _, kind, event in timeline:
             (self.handshake, self.request, self.connection)[kind](event)

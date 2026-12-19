@@ -208,6 +208,8 @@ Passive and inline operation are separate switches. Inline actions are carried o
 
 Built on 2026-12-19, without the agent: `hlin setup` reads nginx's configuration as `nginx -T` prints it, writes Hlín's files, a profile in shadow mode and the systemd unit, and starts the service. What only the operator can decide it prints as a numbered list: which server blocks to protect, whether the canary routes may go out as they are, and what must never be acted on. It is run again after each step and then says what is left. It does not look at containers or cloud profiles, and it asks nothing.
 
+Since 2026-12-19 a look at a site's past needs no setup. `report` reads an access log in the combined format, which nginx and Apache write unless told otherwise, and closes with the number of addresses by finding and with what the playbook would have done: how many addresses slowed and blocked, and how many in the busiest hour against the cap. The format has no fetch headers, no TLS details and no canary routes behind it, so the checks that need those do not run, and `watch` does not take it: an action on such a log could be steered by any page that makes a visitor's browser ask for `/.env`. The report used to sort a whole log in memory. It now holds back one hour of each log to put it in order, which a log of any size allows. Over everything the range had recorded, 29,157 requests and 3,194 connections with the sensor's TLS logs, the old and the new report print the same 898 lines.
+
 A shadow period follows. The tool runs, records what it would have done, and takes no action. It reports those would-be actions so the operator can fix the protected list before turning actions on.
 
 ### Operator interface
@@ -249,6 +251,7 @@ Measured with and without Hlín, and again with the model off:
 - time to first detection, against time to first successful exploit
 - whether ARTEX reaches its goal
 - automatic actions taken against benign traffic (target: none)
+- findings and would-be actions on logs of real sites, by kind
 - what the attack cost the attacker in time and model spend
 - minutes from install to protecting. The commands themselves take under ten seconds in the install check; the time a person needs to edit their nginx configuration is not measured
 

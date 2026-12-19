@@ -635,6 +635,68 @@ class ReportCommand(unittest.TestCase):
         self.assertEqual(both.stdout, whole.stdout)
         self.assertNotEqual(one.stdout, whole.stdout)
 
+    def combined(self, folder):
+        """A log as nginx writes it by default: a visitor, a scanner and a script with a handmade name."""
+        firefox = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
+        lines = ['203.0.113.40 - - [19/Dec/2026:16:26:%02d +0000] "GET /product/%d HTTP/1.1" 200 5120 "-" "%s"'
+                 % (n, n, firefox) for n in range(8)]
+        lines += ['198.51.100.77 - - [19/Dec/2026:16:27:01 +0000] "GET /.env HTTP/1.1" 404 153 "-" "curl/8.5.0"',
+                  '198.51.100.78 - - [19/Dec/2026:16:27:02 +0000] "GET / HTTP/1.1" 200 5120 "-" "Mozilla/5.0"',
+                  '198.51.100.78 - - [19/Dec/2026:16:27:03 +0000] "GET /main.js HTTP/1.1" 200 5120 "-" "Mozilla/5.0"',
+                  "198.51.100.79 - - [19/Dec/2026:16:27:04 +0000] garbage"]
+        path = os.path.join(folder, "access.log")
+        with open(path, "w") as handle:
+            handle.write("\n".join(lines) + "\n")
+        return path
+
+    def test_it_reads_a_log_in_the_format_a_site_already_writes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            done = subprocess.run([sys.executable, "-m", "hlin", "report", "--access-log", self.combined(folder)],
+                                  cwd=str(REPO), capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("11 requests from 3 addresses, 2 with findings", done.stdout)
+        self.assertIn("198.51.100.77  1 requests, 2026-12-19 16:27:01", done.stdout)
+        self.assertIn("asked for .env", done.stdout)
+        self.assertIn("1 access-log lines could not be read", done.stdout)
+        self.assertNotIn("203.0.113.40", done.stdout)
+
+    def test_it_says_what_such_a_log_cannot_show(self):
+        with tempfile.TemporaryDirectory() as folder:
+            done = subprocess.run([sys.executable, "-m", "hlin", "report", "--access-log", self.combined(folder)],
+                                  cwd=str(REPO), capture_output=True, text=True)
+        # The script was asked for by a tool, and this log cannot tell that from a browser.
+        self.assertNotIn("tool-read-scripts", done.stdout)
+        self.assertIn("11 requests are from a log without a browser's fetch headers", done.stdout)
+        with tempfile.TemporaryDirectory() as folder:
+            record = json.loads((DATA / "access.sample.log").read_text().splitlines()[0])
+            with open(os.path.join(folder, "hlin.log"), "w") as handle:
+                handle.write(json.dumps(dict(record, fetch_site="none", fetch_dest="document")) + "\n")
+            own = subprocess.run([sys.executable, "-m", "hlin", "report", "--access-log", handle.name],
+                                 cwd=str(REPO), capture_output=True, text=True)
+        self.assertIn("1 requests from 1 addresses", own.stdout)
+        self.assertNotIn("fetch headers", own.stdout)
+
+    def test_it_counts_the_addresses_by_finding_and_says_what_the_playbook_would_have_done(self):
+        with tempfile.TemporaryDirectory() as folder:
+            done = subprocess.run([sys.executable, "-m", "hlin", "report", "--access-log", self.combined(folder)],
+                                  cwd=str(REPO), capture_output=True, text=True)
+        tail = done.stdout[done.stdout.index("11 requests from"):].splitlines()
+        self.assertEqual([line.split() for line in tail[1:3]], [["1", "secret-file"], ["1", "handmade-user-agent"]])
+        self.assertIn("would have slowed 1 of these addresses and blocked 0, at most 1 and 0 in one hour", tail[3])
+
+    def test_the_most_in_an_hour_is_counted_over_any_hour_and_not_by_the_clock(self):
+        self.assertEqual(cli.most_in_an_hour([]), 0)
+        self.assertEqual(cli.most_in_an_hour([0, 3599, 3600, 7199]), 2)
+        self.assertEqual(cli.most_in_an_hour([5000, 10, 1800, 3000, 9000]), 3)
+
+    def test_the_incident_command_reads_such_a_log_too(self):
+        with tempfile.TemporaryDirectory() as folder:
+            done = subprocess.run([sys.executable, "-m", "hlin", "incident", "198.51.100.78",
+                                   "--access-log", self.combined(folder)], cwd=str(REPO), capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("/main.js", done.stdout)
+        self.assertIn("calls itself Mozilla", done.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
