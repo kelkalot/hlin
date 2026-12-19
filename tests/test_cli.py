@@ -295,11 +295,48 @@ class CanaryCommand(unittest.TestCase):
                 for _ in range(times):
                     handle.write(json.dumps(dict(record, uri=path, status=200)) + "\n")
 
-    def canary(self, secret="secret"):
+    def canary(self, *more, secret="secret"):
         return subprocess.run(
             [sys.executable, "-m", "hlin", "canary", "--access-log", self.access,
-             "--secret-file", os.path.join(self.folder.name, secret), "--out", self.out],
+             "--secret-file", os.path.join(self.folder.name, secret), "--out", self.out] + list(more),
             cwd=str(REPO), capture_output=True, text=True)
+
+    def script(self):
+        name = [name for name in os.listdir(self.out) if name.startswith("routes.")][0]
+        with open(os.path.join(self.out, name)) as handle:
+            return handle.read()
+
+    def test_it_prints_the_real_paths_that_the_script_names(self):
+        # The script is public, and a log also holds paths that only staff use.
+        paths = ["/api/products", "/api/users", "/rest/basket", "/staff/payroll"]
+        self.log(paths, times=3)
+        done = self.canary()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("it names these paths of the site's own beside the routes", done.stdout)
+        self.assertIn("--leave-out", done.stdout)
+        named = [path for path in paths if '"%s"' % path in self.script()]
+        self.assertTrue(named)
+        for path in named:
+            self.assertIn("\n  %s\n" % path, done.stdout)
+
+    def test_a_path_left_out_is_neither_named_nor_imitated_nor_taken(self):
+        paths = ["/api/products", "/api/users", "/rest/basket", "/staff/payroll", "/staff/desk/rota"]
+        self.log(paths, times=3)
+        done = self.canary("--count", "12", "--leave-out", "/Staff/")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("/staff", self.script())
+        self.assertNotIn("/staff", done.stdout)
+        with open(os.path.join(self.out, "canary.json")) as handle:
+            routes = json.load(handle)["routes"]
+        self.assertEqual(len(routes), 14)
+        # Without it the folder shows, in a route or in a path the script names.
+        self.assertIn("/staff", self.canary("--count", "12").stdout)
+
+    def test_leaving_out_every_path_says_so(self):
+        self.log(["/api/products", "/api/users"], times=3)
+        done = self.canary("--leave-out", "/api")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("--leave-out covers every path", done.stderr)
 
     def test_it_writes_what_nginx_needs_and_makes_the_folder_for_its_secret(self):
         self.log(["/api/products", "/api/users", "/rest/basket"], times=3)

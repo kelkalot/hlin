@@ -39,6 +39,12 @@ def cmd_canary(args):
         sys.exit("hlin: canary routes are modelled on paths the site has answered three times or more, "
                  "and %s has none yet (%d answered requests). Run this again when it has more traffic."
                  % (" and ".join(args.access_log), sum(answered.times.values())))
+    # A path left out is neither imitated nor named. It stays among the paths
+    # in use, so no route takes it either.
+    real = [path for path in real if not canary.under(path, args.leave_out)]
+    if not real:
+        sys.exit("hlin: --leave-out covers every path the site has answered three times or more, "
+                 "so there is none left to model a route on")
 
     made = canary.make(load_secret(Path(args.secret_file)), real, count=args.count, avoid=answered.in_use())
     out = Path(args.out)
@@ -61,12 +67,19 @@ def cmd_canary(args):
         print("none of the real paths has two words, like /api/users, to model a route on, "
               "so the routes in the script are under %s, where the site has answered nothing" % canary.SPARE_PREFIX)
     print("script: %s" % made.script_path)
+    if made.named:
+        print("it names these paths of the site's own beside the routes, so that it reads as part of the site:")
+        for path in made.named:
+            print("  " + path)
     print("a script it lists and nothing loads, answered under both names:")
     for chunk in made.chunks:
         print("  " + chunk)
     print("written to %s: %s, canary-server.conf, canary-inject.conf, canary.json, robots-lines.txt"
           % (out, script_name))
     print("Check that none of these routes is one your application serves.")
+    print("The script is public. It shows its reader the folders the routes are in%s. If visitors should not"
+          % (" and the paths it names" if made.named else ""))
+    print("learn of one of them, run this again with --leave-out and the path or folder.")
     print('Add the lines in robots-lines.txt to your robots.txt, under "User-agent: *". Search crawlers')
     print("try paths they find in scripts, and one that tried a canary route would be treated as an attacker.")
 
@@ -360,6 +373,9 @@ def main():
     make.add_argument("--served-from", default=nginx.USUAL_FOLDER,
                       help="where the proxy sees that folder (default %s)" % nginx.USUAL_FOLDER)
     make.add_argument("--count", type=int, default=6)
+    make.add_argument("--leave-out", nargs="+", default=[], metavar="PATH",
+                      help="paths or folders of the site that the script must not name and no route may be "
+                           "modelled on, such as /admin; the script is public")
     make.set_defaults(func=cmd_canary)
 
     files = sub.add_parser("nginx-files", help="write the files nginx includes, and print the lines that include them")

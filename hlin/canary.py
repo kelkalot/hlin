@@ -26,6 +26,12 @@ application, and whoever asks for it is taken for an attacker. `make` leaves
 out every path the access log shows in use, and whoever deploys the result
 should still read the list, because a log does not show a path nobody asked
 for while it was written.
+
+The script is public, and it tells its reader two things about the site: the
+folders the routes are in, which are folders of real paths, and the real
+paths it names beside the routes. A log also holds paths that only staff
+use. Whoever deploys the result reads both lists for that reason, and keeps
+a path or a folder out by leaving it out of `real_paths`.
 """
 import collections
 import hashlib
@@ -107,6 +113,7 @@ class Canary:
     routes: tuple
     chunks: tuple = ()      # the addresses of the script that nothing loads
     chunk_id: int = 0
+    named: tuple = ()       # the site's own paths that the script names beside the routes
 
     @cached_property
     def _plain_routes(self):
@@ -175,6 +182,12 @@ def _name(path):
     """A camel-case key for the route table, from the path's last two words."""
     words = [w for segment in path.split("/") for w in segment.split("-") if _is_word(w)][-2:]
     return words[0].lower() + "".join(w.capitalize() for w in words[1:])
+
+
+def under(path, folders):
+    """Whether `path` is one of `folders` or lies in one."""
+    wanted = plain(path)
+    return any(wanted == folder or wanted.startswith(folder + "/") for folder in map(plain, folders))
 
 
 def models(real_paths):
@@ -255,7 +268,8 @@ def make(secret, real_paths, count=6, top_level=2, script_dir="/assets", avoid=(
 
     free = [word for word in TOP_LEVEL_LURES if plain("/" + word) not in taken]
     routes += ["/" + word for word in rng.sample(free, min(top_level, len(free)))]
-    return Canary(script_path=script_path, script=script, routes=tuple(routes), chunks=chunks, chunk_id=chunk_id)
+    return Canary(script_path=script_path, script=script, routes=tuple(routes), chunks=chunks, chunk_id=chunk_id,
+                  named=tuple(sorted(beside)))
 
 
 def nginx_server(canary, script_file):

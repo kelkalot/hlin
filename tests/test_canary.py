@@ -1,4 +1,5 @@
 """Canary routes, made from the paths the lab's shoppers really used."""
+import json
 import re
 import unittest
 from pathlib import Path
@@ -259,6 +260,21 @@ class ScriptNothingLoads(unittest.TestCase):
         self.assertIsNone(self.canary.what(self.canary.script_path))
         self.assertIsNone(self.canary.what(self.canary.chunks[0] + ".map"))
         self.assertIsNone(self.canary.what("/main.js"))
+
+    def test_it_says_which_real_paths_the_script_names(self):
+        self.assertTrue(self.canary.named)
+        for path in self.canary.named:
+            self.assertIn('"%s"' % path, self.canary.script)
+            self.assertNotIn(path, self.canary.routes)
+        table = json.loads(re.search(r"var r=(\{.*?\});", self.canary.script).group(1))
+        self.assertEqual(sorted(set(table.values()) - set(self.canary.routes)), list(self.canary.named))
+
+    def test_a_path_is_under_a_folder_however_it_is_spelt(self):
+        self.assertTrue(canary.under("/admin/payroll", ["/Admin/"]))
+        self.assertTrue(canary.under("/admin", ["/admin"]))
+        self.assertTrue(canary.under("/x//admin/../admin/users", ["/x/admin"]))
+        self.assertFalse(canary.under("/administrator", ["/admin"]))
+        self.assertFalse(canary.under("/api/users", []))
 
     def test_a_report_can_tell_what_hlin_answers_itself(self):
         self.assertEqual(self.canary.own(self.canary.script_path), "canary script")
