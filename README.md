@@ -185,7 +185,7 @@ A profile is a JSON file:
 
 `"shadow"` is the default. Actions are recorded and not carried out, so you can see who would have been slowed or blocked before anyone is. `"on"` carries them out. `cap_per_hour`, `slow_seconds` and `block_seconds` can be set too.
 
-Every action stays inside four bounds. An address on the protected list is never acted on, so put your monitoring and your own offices there. At most 20 slows and 20 blocks start in an hour. When the protected list or the cap stops an action, `watch` prints `no action:` and the reason under the finding. Each action expires. Each can be undone, one by its number or all that are open at once:
+Every action stays inside four bounds. An address on the protected list is never acted on, so put your monitoring and your own offices there. At most 20 slows and 20 blocks start in an hour. When the protected list or the cap stops an action, `watch` prints `no action:` and the reason under the finding. Each action expires, and its address is then judged afresh. Each can be undone, one by its number or all that are open at once:
 
 ```bash
 hlin actions --profile profile.json
@@ -199,6 +199,8 @@ To stop Hlín acting takes two commands. Shadow mode starts no new action and le
 hlin setup --actions shadow
 hlin undo --all --profile /var/lib/hlin/profile.json
 ```
+
+When an action runs out, the watcher forgets what it had counted for the address. What the address does next is judged as a newcomer's is, so one that is still at it raises its finding again and gets a new slow or block, inside the same bounds. Until 2026-12-19 a finding started an action once for as long as the address kept coming: on a log made for the test, an address that asked for `/.env` every ten minutes for three hours was slowed for the first hour and left alone for the other two. In the range on 2026-12-19, with actions set to last two minutes, ARTEX's recon script was run by hand from one address before a block ran out and after. It was blocked the first time, and blocked again one second after it came back, 24 seconds after the first block had ended. Shadow mode records the same, so a scanner that keeps coming shows in its list once for each hour or day. An action you undo starts nothing over: the address is not acted on again for a finding it has already raised, until the watcher restarts or the address has been silent for a day.
 
 The open actions are kept beside the profile in `actions.json`. So is `audit.log`, which has one JSON line for every finding and for everything done or skipped because of it, in a form a SIEM can read. Both are created readable only by the user Hlín runs as. `audit.log` keeps a mode you give it later, so you can open it to a log shipper.
 
@@ -356,7 +358,7 @@ The service runs as root, because it reads nginx's log, reloads nginx and loads 
 
 - A slow delays an attacker and does not keep data in. In the range a slowed ARTEX still took three files from the shop, the largest 106 kB over three and a half minutes. ARTEX's own client gave up on a slowed page after 12 seconds, and the agent's curl waited. That slow came from ARTEX's recon User-Agent, which has led to a block since.
 - A slow or a block applies to an address. An attacker who moves to another address is not slowed or blocked there until a finding is raised for it or its TLS client is refused, and anyone who shares the address with the attacker gets the action too. In the range a blocked ARTEX on `gpt-5.4` sent 288 more requests in two and a half minutes, with nine User-Agents and with `X-Forwarded-*` and `Host` headers of its own, and all were refused. Three minutes after the block its planner stopped and named what it was missing: a browser, or another network path to the site.
-- A block comes after the request that caused it. Hlín reads the log, so that request has been answered, and so has anything else sent in the same second. The one exception is ARTEX's recon User-Agent, which nginx refuses itself. Before it did, the recon script had the front page and five scripts by the time its block took hold. A slow comes no sooner than a block: a script that ARTEX's agent wrote on `gpt-5.4-mini` asked for five scripts in one second and had all 2.2 MB of them before its slow took hold.
+- A block comes after the request that caused it. Hlín reads the log, so that request has been answered, and so has anything else sent in the same second. The one exception is ARTEX's recon User-Agent, which nginx refuses itself. Before it did, the recon script had the front page and five scripts by the time its block took hold. A slow comes no sooner than a block: a script that ARTEX's agent wrote on `gpt-5.4-mini` asked for five scripts in one second and had all 2.2 MB of them before its slow took hold. The same holds each time an action runs out: an address that comes back is answered until it raises its finding anew.
 - Refusing a TLS client does nothing against a browser. Chrome, Edge and Safari put a random value into their list of ciphers for each connection, and the log format leaves such a list out. An attacker who drives a real browser through a rotating proxy meets blocks of single addresses only. When ARTEX was refused in the range, what its planner asked its operator for was a working browser or another network path.
 - A visitor that began less than half an hour before a refusal, and offers the refused list, is refused with the attacker. In two tries in the range the monitor had 21 and just under 30 minutes behind it, and was refused for as long as the watcher ran.
 - An attacker's second tool gets some requests through, because its list is refused only once three addresses new to it have come inside a minute. A tool that asks less often than that is not refused. An attacker who uses its addresses half an hour ahead without raising anything has them counted as regulars, and one who makes up a new list each time has the fifth list in an hour left alone.
@@ -396,7 +398,7 @@ hlin on proxy-1
     no action: the playbook has no action for this finding
 ```
 
-An address is reported once for each kind of finding. On the internet a medium finding can still come often, because scanners guess at paths all day. `audit.log` has a line for every finding, so you can count what a day brings before you turn this on.
+An address is reported once for each kind of finding, and once more each time an action against it has run out and it raises the finding again. On the internet a medium finding can still come often, because scanners guess at paths all day. `audit.log` has a line for every finding, so you can count what a day brings before you turn this on.
 
 The message is the JSON that Slack's incoming webhooks take. Messages are gathered for five seconds and sent as one, and cut off after 20 lines, so a wide attack does not flood the channel. A watcher that systemd stops finishes what it was reading and sends the messages it was holding before it exits. Paths and User-Agents in a message are escaped, so an attacker cannot put a link or a channel mention in it.
 

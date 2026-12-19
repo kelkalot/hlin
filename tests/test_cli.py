@@ -89,6 +89,31 @@ class Commands(unittest.TestCase):
             self.assertNotEqual(refused.returncode, 0)
             self.assertIn("or --all for every open one", refused.stderr)
 
+    def test_an_address_still_at_it_when_its_action_runs_out_is_acted_on_again(self):
+        self.write_profile(actions="on", block_seconds=60, nginx={"map_file": self.map_file, "reload": ["true"]})
+        said = []
+        watcher = watch.Watcher(self.access, from_start=True)
+        self.addCleanup(watcher.close)
+        the_gate = cli.open_gate(self.profile, self.access)
+        now = [time.time()]
+        the_gate._clock = lambda: now[0]
+        recon = (DATA / "access.sample.log").read_text().splitlines(True)[0]
+
+        def comes_again():
+            with open(self.access, "a") as handle:
+                handle.write(recon)
+            del said[:]
+            cli.watch_round(watcher, the_gate, said.append)
+            return "\n".join(said)
+
+        self.assertIn("action 1: block %s until" % ATTACKER, comes_again())
+        self.assertEqual(comes_again(), "", "blocked, and nothing new to say of it")
+        now[0] += 61
+        self.assertEqual(comes_again(), "", "this round finds the block run out")
+        self.assertNotIn(ATTACKER, self.map_text())
+        self.assertIn("action 2: block %s until" % ATTACKER, comes_again())
+        self.assertIn("%s block;" % ATTACKER, self.map_text())
+
     def test_a_visitor_is_not_blocked_for_what_a_page_made_the_browser_ask(self):
         routes = canary.make("a secret", ["/api/Users/", "/rest/user/login"], count=3)
         line = ('{"ts":%d,"src":"%s","sport":"4000","method":"GET","proto":"HTTP/2.0","host":"shop.lab.test",'

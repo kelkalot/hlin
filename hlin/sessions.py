@@ -316,6 +316,15 @@ class Sessions:
         fresh, session.fresh = session.fresh, []
         return [(session, finding) for finding in fresh]
 
+    def start_over(self, src):
+        """Forget what `src` has done, so that what it does next is judged as a newcomer's is.
+
+        A finding is handed on once, when the address first raises it. After
+        an action against the address has run out, that would leave it free
+        to go on as before for as long as it kept coming.
+        """
+        self.by_src.pop(src, None)
+
     def forget(self, before):
         """Drop the sessions that have been silent since `before`."""
         for src in [src for src, session in self.by_src.items() if session.last < before]:

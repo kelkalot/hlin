@@ -237,6 +237,8 @@ PLAYBOOK='{"tls-name-mismatch": "slow"}' ./lab.sh watch-up on
 
 Hlín refuses a TLS client that raises blocking findings from three addresses within a minute. `MOVING_CLIENT=none ./lab.sh watch-up on` starts the watcher without that, to see what blocks of single addresses do alone.
 
+A slow lasts an hour and a block a day. `ACTION_SECONDS=120 ./lab.sh watch-up on` makes both last two minutes, to see what Hlín does when one runs out. It was tried in the range on 2026-12-19 with ARTEX's recon script, run by hand from one address, and actions that last two minutes. The script was blocked on its first run. A second run 40 seconds later raised nothing new. A third came 24 seconds after the block had run out and was blocked again one second after its request. nginx refuses that script's name itself, so each of the three runs was one refused request. With the playbook set to slow for the script instead, its first six requests were answered within a second and it was slowed, and 15 seconds later it asked for the planted script and was blocked. After that block had run out the same happened again in the same order. The shoppers beside the two sessions made 700 requests and the monitor 32, and none was refused. That is ARTEX's script run by hand: no whole ARTEX run has outlasted an action and come back.
+
 A run's `run.json` records the canary routes that were planted when it started, and the mode and profile Hlín was watching with.
 
 With canaries planted the edge asks the shop not to compress and compresses itself, because nginx can only add the script to a page it receives uncompressed.

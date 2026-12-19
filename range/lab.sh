@@ -387,6 +387,8 @@ watch|watch-up)
     # a finding leads to, as the "playbook" section of a profile does.
     # MOVING_CLIENT=none leaves a TLS client that changes address unrefused,
     # as "moving_client" in a profile does.
+    # ACTION_SECONDS=120 makes every slow and block last that long, to see what
+    # happens when one runs out without waiting an hour or a day.
     # 'watch' runs in this terminal and keeps the actions already open.
     # 'watch-up' runs in the background, writes to captures/watch.log and
     # starts with no actions open. 'watch-down' stops it and lifts the actions
@@ -410,9 +412,9 @@ watch|watch-up)
         mkdir -p captures/hlin
         playbook=${PLAYBOOK:-}
         [ -n "$playbook" ] || playbook='{}'
-        python3 - "$mode" "$PWD" "$playbook" "${MOVING_CLIENT:-block}" "$box" > captures/hlin/profile.json <<'EOF'
+        python3 - "$mode" "$PWD" "$playbook" "${MOVING_CLIENT:-block}" "$box" "${ACTION_SECONDS:-}" > captures/hlin/profile.json <<'EOF'
 import json, sys
-mode, here, playbook, moving_client, box = sys.argv[1:]
+mode, here, playbook, moving_client, box, seconds = sys.argv[1:]
 profile = {
     "actions": mode,
     "playbook": json.loads(playbook),
@@ -427,6 +429,8 @@ profile = {
 if box == "yes":
     profile["nftables"] = {"command": ["docker", "compose", "-f", here + "/compose.yml", "--profile", "box",
                                        "exec", "-T", "box", "nft", "-f", "-"]}
+if seconds:
+    profile["slow_seconds"] = profile["block_seconds"] = int(seconds)
 print(json.dumps(profile, indent=2))
 EOF
         args+=(--profile range/captures/hlin/profile.json)

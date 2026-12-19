@@ -160,6 +160,44 @@ class Bounds(GateCase):
         self.assertEqual(g.actions()[0]["state"], "expired")
         self.assertEqual(self.enforced[-1], [])
 
+    def test_an_address_whose_action_ran_out_is_listed_once_for_the_watcher_to_start_over(self):
+        g = self.gate(slow_seconds=60)
+        g.consider(ATTACKER, finding("scanner-user-agent"))
+        g.consider("203.0.113.9", finding("canary"))
+        self.assertEqual(g.lapsed, [])
+        self.now += 61
+        g.sync()
+        self.assertEqual(g.lapsed, [ATTACKER])
+        g.lapsed.clear()
+        g.sync()
+        self.assertEqual(g.lapsed, [], "an expiry is listed once")
+        # Starting over means the address can be slowed again, inside the same bounds.
+        again = g.consider(ATTACKER, finding("scanner-user-agent"))
+        self.assertEqual((again["kind"], again["state"]), ("slow", "active"))
+
+    def test_an_expiry_the_command_line_made_is_listed_for_the_watcher_too(self):
+        watcher = self.gate(slow_seconds=60)
+        watcher.consider(ATTACKER, finding("scanner-user-agent"))
+        self.now += 61
+        self.gate(slow_seconds=60).sync()       # as the actions command does
+        self.assertEqual(watcher.actions()[0]["state"], "expired")
+        watcher.sync()
+        self.assertEqual(watcher.lapsed, [ATTACKER])
+
+    def test_an_action_that_was_undone_starts_no_address_over(self):
+        g = self.gate(slow_seconds=60)
+        g.undo(g.consider(ATTACKER, finding("scanner-user-agent"))["id"])
+        self.now += 61
+        g.sync()
+        self.assertEqual(g.lapsed, [])
+
+    def test_shadow_mode_lists_the_address_as_well_so_that_it_records_what_would_happen_next(self):
+        g = self.gate(actions="shadow", slow_seconds=60)
+        g.consider(ATTACKER, finding("scanner-user-agent"))
+        self.now += 61
+        g.sync()
+        self.assertEqual(g.lapsed, [ATTACKER])
+
     def test_undo_lifts_an_action(self):
         g = self.gate()
         action = g.consider(ATTACKER, finding("canary"))

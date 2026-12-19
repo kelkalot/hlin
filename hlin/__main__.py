@@ -420,6 +420,11 @@ def watch_round(watcher, the_gate, say, alert=None, findings_from=None):
                 alert("%s  %s" % (session.src, said))
     if the_gate:
         the_gate.sync()
+        # An address whose action has run out is judged afresh. A finding is
+        # handed on once, so without this the address would never be acted on
+        # again for what it was found doing, however long it kept at it.
+        while the_gate.lapsed:
+            watcher.sessions.start_over(the_gate.lapsed.pop())
         # While a client is refused, the attacker's next tool shows in the requests themselves.
         for action in the_gate.passing(watcher.judged):
             say(describe(action))

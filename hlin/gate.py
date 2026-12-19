@@ -185,6 +185,10 @@ class Gate:
         self.also = None             # the refusal of a client that the last finding considered led to
         self.client_left_alone = None   # why it led to none, if a client was found to be changing address
         self.refused_as = None       # the refusal of a client that already kept the address out
+        # The addresses whose action has run out, for the watcher to take: it
+        # starts each one over, so that an address still at it is acted on again.
+        self.lapsed = []
+        self._lapsed_to = clock()    # the latest expiry already put on that list
 
     # -- state on disk ------------------------------------------------------
 
@@ -522,6 +526,13 @@ class Gate:
                     action["state"] = "expired"
                     action["ended"] = now
                     expired.append(action)
+            # Read from the state and not from `expired`, because the command
+            # line expires actions too. One that was undone, or that refused a
+            # TLS client, starts no address over.
+            ran_out = [a for a in state["actions"]
+                       if a["state"] == "expired" and "client" not in a and a["ended"] > self._lapsed_to]
+            self.lapsed += [a["src"] for a in ran_out]
+            self._lapsed_to = max([self._lapsed_to] + [a["ended"] for a in ran_out])
             state["actions"] = [a for a in state["actions"]
                                 if a["state"] in OPEN or now - a["ended"] < KEEP_ENDED_SECONDS]
             in_force = [a for a in state["actions"] if a["state"] == IN_FORCE]
