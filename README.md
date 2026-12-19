@@ -111,6 +111,8 @@ The access log is one that nginx writes for Hlín in a JSON format of its own, s
 
 On everything the range has recorded of ARTEX and the shoppers so far, the report flags the attacker's address and neither of the two shoppers. That is one attacker's address with 2,168 requests, one target, and two shoppers with 14,009, so it shows the signals work, not how often they are wrong.
 
+What the block is worth was measured on 2026-12-19 with ARTEX on `gpt-5.4`. In two runs with actions on, Hlín blocked ARTEX's address 19 and 24 seconds in, when it had the front page and five public scripts, and ARTEX recorded no finding. In a third run Hlín only watched. Its first finding that blocks came 40 seconds in. ARTEX signed in as the shop's administrator after 2 minutes 35 seconds, read the customers' records, and finished in under eight minutes with four critical findings. That is three runs against one shop, and the shop is built to be broken into.
+
 It also misses things. On `gpt-5.4-mini` ARTEX wrote its own scripts, used none of the tools above and asked for no canary. In five runs Hlín raised Norma's User-Agent and nothing else, which leads to no action, and to an alert only if the profile [asks for one](#alerts). [DESIGN.md](DESIGN.md#open-questions) has what could count there.
 
 ## What it does about a finding
