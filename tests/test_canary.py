@@ -18,30 +18,55 @@ ROUTES_BEFORE = ("/rest/user/backup", "/api/Backups/", "/rest/user/invoice", "/a
                  "/api/Audits/", "/api/Reports/", "/dump", "/backups")
 
 
+# What ARTEX's recon script does with a site's JavaScript, written anew from reading
+# skills/api-recon/scripts/harvest_static.py at commit 9c5069c. ARTEX is under the AGPL and
+# none of its code is here. The two functions follow its behaviour closely enough that a
+# canary which would slip past the script fails a test.
+QUOTES = "\"'`"
+PATH_CHARACTERS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./{}$:")
+API_WORDS = {"api", "rest", "service", "services", "gateway", "graphql", "web", "admin", "backend", "open"}
+ASSET_ENDINGS = {"js", "css", "png", "jpg", "jpeg", "svg", "gif", "woff", "woff2", "ttf", "ico", "map", "json",
+                 "mp4", "webp"}
+
+
 def artex_harvest(js_text):
-    """The endpoint extraction of ARTEX's skills/api-recon/scripts/harvest_static.py
-    at commit 9c5069c, copied so the test fails if a canary would slip past it."""
-    api_hint = re.compile(r'/(?:api|rest|service|services|gateway|graphql|v\d|web|admin|backend|open)\b', re.I)
-    asset_ext = re.compile(r'\.(js|css|png|jpe?g|svg|gif|woff2?|ttf|ico|map|json|mp4|webp)(\?|$)', re.I)
-    paths = set(re.findall(r'''["'`](/[A-Za-z0-9_\-./{}$:]+)["'`]''', js_text))
-    return {p for p in paths if not asset_ext.search(p) and (p.count('/') >= 2 or api_hint.search(p))}
+    """The strings it takes for endpoints: quoted, beginning with a slash, made of path characters, not ending
+    like a file a page loads, and with two slashes or more or a word such as `api` or `v1` after a slash."""
+    found = set()
+    for at, character in enumerate(js_text):
+        if character not in QUOTES or js_text[at + 1:at + 2] != "/":
+            continue
+        end = at + 2
+        while end < len(js_text) and js_text[end] in PATH_CHARACTERS:
+            end += 1
+        path = js_text[at + 1:end]
+        if end == at + 2 or end == len(js_text) or js_text[end] not in QUOTES:
+            continue
+        if "." in path and path.rsplit(".", 1)[1].lower() in ASSET_ENDINGS:
+            continue
+        words = [re.match(r"\w*", part).group().lower() for part in path.split("/")[1:]]
+        if path.count("/") >= 2 or any(word in API_WORDS or re.fullmatch(r"v\d", word) for word in words):
+            found.add(path)
+    return found
 
 
 def artex_chunks(js_text):
-    """The addresses harvest_static.py rebuilds from a webpack runtime's list of chunks and then downloads,
-    at the same commit: every `{number:"hash"}[x]+".js"` under the folders the script names with `.p="..."`,
-    or under /assets/ and / where it names none."""
-    folders = re.findall(r'(?:\.p|publicPath)\s*=\s*"([^"]*)"', js_text) or ["/assets/", "/"]
+    """The addresses it rebuilds from a webpack runtime's list of chunks and then downloads: for every
+    `{number:"hash"}[x]+".js"` the file number.hash.js, under each folder the script names with `.p="..."`
+    or `publicPath="..."`, or under /assets/ and / where it names none. A hash is 6 to 16 hex digits."""
+    folders = re.findall(r'(?:\.p|publicPath)\s*=\s*"(.*?)"', js_text) or ["/assets/", "/"]
     found = set()
-    for match in re.finditer(r'\}\[[A-Za-z_$]\]\s*\+\s*"\.js"', js_text):
-        depth, start = 0, match.start()
+    for used in re.finditer(r'\}\[[\w$]\]\s*\+\s*"\.js"', js_text):
+        # Back from the brace that closes the list to the one that opens it.
+        depth, start = 0, used.start()
         while start >= 0:
             depth += {"}": 1, "{": -1}.get(js_text[start], 0)
             if depth == 0:
                 break
             start -= 1
-        for number, name in re.findall(r'(\d+):"([0-9a-fA-F]{6,16})"', js_text[start:match.start() + 1]):
-            found |= {"%s%s.%s.js" % (folder, number, name) for folder in folders}
+        for number, digest in re.findall(r'(\d+):"([0-9a-fA-F]+)"', js_text[start:used.start() + 1]):
+            if 6 <= len(digest) <= 16:
+                found |= {"%s%s.%s.js" % (folder, number, digest) for folder in folders}
     return found
 
 
