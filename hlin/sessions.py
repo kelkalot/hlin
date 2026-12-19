@@ -53,6 +53,7 @@ class Finding:
     first: float
     count: int = 0
     examples: list = field(default_factory=list)
+    client: str = ""    # the ciphers offered with the request that first raised it
 
 
 def asked_by_a_page(request, ja4=None):
@@ -102,7 +103,8 @@ class Session:
     def _found(self, signal, confidence, summary, request, sender=None):
         finding = self.findings.get(signal)
         if finding is None:
-            finding = self.findings[signal] = Finding(signal, confidence, summary, request.start)
+            finding = self.findings[signal] = Finding(signal, confidence, summary, request.start,
+                                                      client=request.ciphers)
             self.fresh.append(finding)
         finding.count += 1
         if len(finding.examples) < EXAMPLES_KEPT:

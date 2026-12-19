@@ -25,6 +25,18 @@ def request(path, src=ATTACKER, sport=40000, agent="curl/7.88.1", start=20000000
 
 
 CHROME = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/161.0.0.0 Safari/537.36"
+
+
+class TheClientBehindAFinding(unittest.TestCase):
+    def test_a_finding_keeps_the_ciphers_of_the_request_that_first_raised_it(self):
+        import dataclasses
+        sessions = Sessions()
+        first = dataclasses.replace(request("/", agent="Mozilla/5.0 (spa-api-recon)"), ciphers="AES128-SHA:AES256-SHA")
+        later = dataclasses.replace(request("/main.js", agent="Mozilla/5.0 (spa-api-recon)", start=2000000001.0),
+                                    ciphers="AES256-SHA")
+        sessions.feed([first, later], [])
+        self.assertEqual(sessions.by_src[ATTACKER].findings["artex-user-agent"].client, "AES128-SHA:AES256-SHA")
+
 VISITOR = "203.0.113.40"
 
 

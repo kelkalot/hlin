@@ -1,17 +1,22 @@
 """The gate: what a finding leads to, and the bounds on it."""
+import collections
 import json
 import os
 import tempfile
 import unittest
 
-from hlin import gate, nginx
+from hlin import clients, gate, nginx
 from hlin.sessions import Finding
 
 ATTACKER = "198.51.100.5"
+# What Python and curl offer, and what the tools written in Go offer.
+PYTHON = "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:ECDHE-ECDSA-AES256-GCM-SHA384"
+GO = "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:TLS_AES_128_GCM_SHA256"
+CHROME = "0x1a1a:TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:ECDHE-ECDSA-AES128-GCM-SHA256"
 
 
-def finding(signal, confidence="high"):
-    return Finding(signal, confidence, "a finding for the test", 1000.0)
+def finding(signal, confidence="high", client="", first=1000.0):
+    return Finding(signal, confidence, "a finding for the test", first, client=client)
 
 
 class GateCase(unittest.TestCase):
@@ -160,6 +165,392 @@ class Bounds(GateCase):
         self.assertIsNone(g.consider(ATTACKER, finding("canary")))
 
 
+class MovingClient(GateCase):
+    """An attacker behind a rotating proxy: one TLS client, another address for each connection."""
+
+    def gate(self, regulars=None, **settings):
+        """A gate that is told `regulars`, a dict from a client to its regulars, when it asks who they are."""
+        g = super().gate(**settings)
+        self.asked = []
+
+        def lookup(when, flagged, reading):
+            if isinstance(regulars, Exception):
+                raise regulars
+            reading(when)
+            self.asked.append((when, sorted(flagged)))
+            return {client: set(addresses) - set(flagged) for client, addresses in (regulars or {}).items()}
+        g.regulars = lookup
+        return g
+
+    MANY = ["203.0.%d.%d" % (third, last) for third in (114, 115) for last in range(1, 52)]
+    Arrival = collections.namedtuple("Arrival", "src ciphers start")
+
+    def arrive(self, g, count=3, client=GO, first=60):
+        """Requests that raise nothing, each from another address."""
+        return g.passing([self.Arrival("203.0.113.%d" % last, client, self.now) for last in range(first, first + count)])
+
+    def found(self, signal="canary", client=PYTHON):
+        """A finding raised by a request the log has at this moment."""
+        return finding(signal, client=client, first=self.now)
+
+    def burst(self, g, count=3, client=PYTHON, signal="canary", first=1):
+        return [g.consider("203.0.113.%d" % last, self.found(signal, client))
+                for last in range(first, first + count)]
+
+    def refusals(self, g):
+        return [a for a in g.actions() if "client" in a]
+
+    def test_three_addresses_with_one_client_within_a_minute_get_the_client_refused(self):
+        g = self.gate()
+        g.consider("203.0.113.1", self.found())
+        self.now += 20
+        g.consider("203.0.113.2", self.found("artex-user-agent"))
+        self.assertIsNone(g.also)
+        self.now += 20
+        action = g.consider("203.0.113.3", self.found())
+        self.assertEqual(action["src"], "203.0.113.3")      # the address is blocked as before
+        refusal = g.also
+        self.assertEqual((refusal["src"], refusal["kind"], refusal["state"]),
+                         (clients.label(PYTHON), "block", "active"))
+        self.assertEqual(refusal["client"], PYTHON)
+        self.assertEqual(refusal["seen_from"], ["203.0.113.1", "203.0.113.2", "203.0.113.3"])
+        self.assertEqual(refusal["expires"], self.now + 3600)
+        self.assertIn("203.0.113.1, 203.0.113.2, 203.0.113.3 share one TLS client", refusal["why"])
+        self.assertEqual(self.enforced[-1], sorted([("203.0.113.1", "block"), ("203.0.113.2", "block"),
+                                                    ("203.0.113.3", "block"), (clients.label(PYTHON), "block")]))
+        self.assertEqual(self.audit()[-1]["client"], PYTHON)
+
+    def test_who_came_after_a_refusal_is_no_regular_while_it_is_remembered(self):
+        g = self.gate()
+        self.burst(g)
+        first = self.now
+        self.assertEqual([when for when, _ in self.asked], [first])
+        self.now += 3 * 3600        # the refusal has lapsed, and so have the blocks' places in the cap
+        g.sync()
+        self.assertEqual([a["state"] for a in self.refusals(g)], ["expired"])
+        self.burst(g, first=11)
+        # The regulars asked for are those of the first refusal, three hours back.
+        self.assertEqual(self.asked[1][0], first)
+        self.assertEqual([a["state"] for a in self.refusals(g)], ["expired", "active"])
+
+    def test_a_refusal_older_than_a_day_is_forgotten(self):
+        g = self.gate()
+        self.burst(g)
+        self.now += 3600
+        g.sync()                    # the watcher does this every round, and here the refusal ends
+        self.now += 25 * 3600
+        g.sync()
+        self.assertEqual(self.refusals(g), [])
+        self.burst(g, first=11)
+        self.assertEqual(self.asked[1][0], self.now)
+
+    def test_a_refusal_that_was_undone_does_not_count(self):
+        g = self.gate()
+        self.burst(g)
+        g.undo(self.refusals(g)[0]["id"])
+        self.now += 3 * 3600
+        self.burst(g, first=11)
+        self.assertEqual(self.asked[1][0], self.now)
+
+    def test_a_log_that_starts_after_the_first_refusal_gives_the_regulars_of_half_an_hour_ago(self):
+        g = self.gate()
+        self.burst(g)
+        first = self.now
+        asked = []
+
+        def lookup(when, flagged, reading):
+            asked.append(when)
+            if when == first:
+                raise clients.TooYoung()
+            reading(when)
+            return {PYTHON: {"203.0.113.200"}}
+        g.regulars = lookup
+        self.now += 3 * 3600
+        g.sync()
+        self.burst(g, first=11)
+        self.assertEqual(asked, [first, self.now])
+        self.assertEqual(self.refusals(g)[-1]["except"], ["203.0.113.200"])
+
+    def test_two_addresses_are_not_enough(self):
+        g = self.gate()
+        self.burst(g, 2)
+        self.burst(g, 2)        # the same two again
+        self.assertEqual(self.refusals(g), [])
+        self.assertIsNone(g.client_left_alone)
+
+    def test_three_addresses_spread_over_more_than_a_minute_are_not_one_client_moving(self):
+        g = self.gate()
+        for last in (1, 2, 3, 4):
+            g.consider("203.0.113.%d" % last, self.found())
+            self.now += 31
+        self.assertEqual(self.refusals(g), [])
+
+    def test_the_minute_is_the_logs_and_not_the_time_the_log_was_read(self):
+        # A watcher that reads a day-old log from its start considers it all at once.
+        g = self.gate()
+        for last, seen in ((1, 100.0), (2, 4000.0), (3, 9000.0)):
+            g.consider("203.0.113.%d" % last, finding("canary", client=PYTHON, first=seen))
+        self.assertEqual(self.refusals(g), [])
+
+    def test_each_client_is_counted_by_itself(self):
+        g = self.gate()
+        self.burst(g, 2, client=PYTHON)
+        self.burst(g, 2, client=GO, first=3)
+        self.assertEqual(self.refusals(g), [])
+
+    def test_findings_that_do_not_block_do_not_count(self):
+        g = self.gate()
+        self.burst(g, 5, signal="scanner-user-agent")
+        self.burst(g, 5, signal="norma-user-agent", first=10)
+        self.assertEqual(self.refusals(g), [])
+
+    def test_a_protected_address_does_not_count(self):
+        g = self.gate(protected=["203.0.113.1/32"])
+        self.burst(g, 3)
+        self.assertEqual(self.refusals(g), [])
+
+    def test_a_browser_that_changes_its_list_and_a_request_without_one_cannot_be_refused(self):
+        g = self.gate()
+        self.burst(g, 5, client=CHROME)
+        self.burst(g, 5, client="", first=10)
+        self.assertEqual(self.refusals(g), [])
+        self.assertEqual(self.asked, [])
+
+    def test_a_profile_can_switch_it_off(self):
+        g = self.gate(moving_client="none")
+        self.burst(g, 5)
+        self.assertEqual(self.refusals(g), [])
+        with self.assertRaises(ValueError):
+            path = os.path.join(self.folder.name, "profile.json")
+            with open(path, "w") as handle:
+                json.dump({"moving_client": "slow"}, handle)
+            gate.load_profile(path)
+
+    def test_without_an_access_log_to_learn_the_regulars_from_no_client_is_refused(self):
+        g = self.gate()
+        g.regulars = None
+        self.burst(g, 5)
+        self.assertEqual(self.refusals(g), [])
+
+    def test_the_clients_regulars_stay_served(self):
+        g = self.gate(regulars={PYTHON: ["203.0.113.200", "203.0.113.2"], GO: ["203.0.113.201"]})
+        self.burst(g)
+        self.assertEqual(g.also["except"], ["203.0.113.200"])
+        # 203.0.113.2 raised one of the findings and is no regular, whatever it did before.
+        self.assertEqual(self.asked, [(self.now, ["203.0.113.1", "203.0.113.2", "203.0.113.3"])])
+        # A regular that raises a finding itself is blocked by its address.
+        action = g.consider("203.0.113.200", self.found())
+        self.assertEqual((action["src"], action["kind"]), ("203.0.113.200", "block"))
+        self.assertIsNone(g.refused_as)
+
+    def test_a_client_the_sites_visitors_use_is_not_refused(self):
+        g = self.gate(regulars={PYTHON: self.MANY})
+        self.burst(g)
+        self.assertEqual(self.refusals(g), [])
+        self.assertIn("more than 100 addresses have used this TLS client", g.client_left_alone)
+        skipped = self.audit()[-1]
+        self.assertEqual((skipped["event"], skipped["src"]), ("skipped", clients.label(PYTHON)))
+        self.assertEqual(skipped["seen_from"], ["203.0.113.1", "203.0.113.2", "203.0.113.3"])
+        # And the log is not read for it again within the hour.
+        self.now += 600
+        self.burst(g, first=10)
+        self.assertIsNone(g.client_left_alone)
+        self.assertEqual(len(g._looked_up), 1)
+
+    def test_a_log_that_does_not_go_back_half_an_hour_refuses_no_client(self):
+        g = self.gate(regulars=clients.TooYoung())
+        self.burst(g)
+        self.assertEqual(self.refusals(g), [])
+        self.assertIn("does not go back 30 minutes", g.client_left_alone)
+        self.assertEqual(len(g._looked_up), 0)
+
+    def test_the_rest_of_a_burst_is_not_decided_again(self):
+        g = self.gate(regulars=clients.TooYoung())
+        self.burst(g, 6)
+        self.assertEqual([e["event"] for e in self.audit()].count("skipped"), 1)
+        self.assertIsNone(g.client_left_alone)
+
+    def test_an_address_that_comes_with_a_refused_client_gets_no_action_of_its_own(self):
+        g = self.gate(cap_per_hour=4)
+        self.burst(g)
+        before = len(g.actions())
+        for last in range(10, 20):
+            self.assertIsNone(g.consider("203.0.113.%d" % last, self.found()))
+            self.assertEqual(g.refused_as["src"], clients.label(PYTHON))
+            self.assertIsNone(g.left_alone)
+        self.assertEqual(len(g.actions()), before)
+        # So the cap on blocks is still there for an attacker with another client.
+        self.assertIsNotNone(g.consider("203.0.113.50", self.found(client=GO)))
+
+    def test_refusing_a_client_does_not_use_up_the_blocks(self):
+        g = self.gate(cap_per_hour=4)
+        self.burst(g)
+        self.assertIsNotNone(g.consider("203.0.113.50", self.found(client=GO)))
+        self.assertIsNone(g.consider("203.0.113.51", self.found(client=GO)))
+        self.assertIn("4 blocks in the last hour", g.left_alone)
+
+    def test_at_most_four_clients_are_refused_in_an_hour(self):
+        g = self.gate(cap_per_hour=100)
+        for number in range(5):
+            self.burst(g, client="AES%d-SHA" % number, first=10 * number + 1)
+        self.assertEqual(len(self.refusals(g)), 4)
+        self.assertEqual(g.client_left_alone, "4 clients refused in the last hour, the cap is 4")
+        self.now += 3601
+        self.burst(g, client="AES128-SHA", first=100)
+        self.assertEqual(len([a for a in self.refusals(g) if a["state"] == "active"]), 1)
+
+    def test_the_log_is_read_through_once_for_as_long_as_a_refusal_lasts(self):
+        g = self.gate(cap_per_hour=100)
+        for number in range(3):
+            self.burst(g, client="AES%d-SHA" % number, first=10 * number + 1)
+            self.now += 600
+        self.assertEqual(len(self.refusals(g)), 3)
+        self.assertEqual(len(self.asked), 1)
+        self.now += 3600
+        self.burst(g, client="AES128-SHA", first=100)
+        self.assertEqual(len(self.asked), 2)
+
+    def test_the_log_is_read_through_at_most_four_times_in_an_hour(self):
+        g = self.gate(regulars={"AES%d-SHA" % number: self.MANY for number in range(6)}, cap_per_hour=100,
+                      client_seconds=60)
+        for number in range(6):
+            self.burst(g, client="AES%d-SHA" % number, first=10 * number + 1)
+            self.now += 61
+        self.assertEqual(len(self.asked), 4)
+        self.assertEqual(self.audit()[-1]["why"],
+                         "the access log was read for regulars 4 times in the last hour, the cap is 4")
+
+    def test_a_refusal_ends_after_an_hour(self):
+        g = self.gate()
+        self.burst(g)
+        self.now += 3601
+        g.sync()
+        self.assertEqual(self.refusals(g)[0]["state"], "expired")
+        self.assertNotIn((clients.label(PYTHON), "block"), self.enforced[-1])
+        # The addresses' own blocks last their day.
+        self.assertEqual(len(self.enforced[-1]), 3)
+
+    def test_a_refusal_can_be_undone(self):
+        g = self.gate()
+        self.burst(g)
+        self.assertEqual(g.undo(g.also["id"])["src"], clients.label(PYTHON))
+        self.assertNotIn((clients.label(PYTHON), "block"), self.enforced[-1])
+        # With the refusal gone, the next address is blocked by itself again.
+        self.now += 120
+        self.assertIsNotNone(g.consider("203.0.113.9", self.found()))
+        # The operator's undo stands for the hour, however the attack goes on.
+        self.burst(g, first=10)
+        self.assertEqual(len(self.refusals(g)), 1)
+        self.assertEqual([e["why"] for e in self.audit() if e["event"] == "skipped"],
+                         ["its refusal was undone less than 60 minutes ago"])
+        self.now += 3600
+        self.burst(g, first=20)
+        self.assertEqual([a["state"] for a in self.refusals(g)], ["undone", "active"])
+
+    def test_shadow_mode_records_the_refusal_and_enforces_nothing(self):
+        g = self.gate(actions="shadow")
+        self.burst(g)
+        self.assertEqual((g.also["state"], g.also["shadow"]), ("shadow", True))
+        self.assertEqual(self.enforced, [[]])
+        self.assertIsNone(g.consider("203.0.113.9", self.found()))
+        self.assertEqual(g.refused_as["state"], "shadow")
+        # What shadow mode recorded keeps no address out once actions are on.
+        on = self.gate()
+        self.assertIsNotNone(on.consider("203.0.113.9", self.found()))
+        self.assertIsNone(on.refused_as)
+
+
+    # -- the attacker's next tool ------------------------------------------------
+
+    def test_while_a_client_is_refused_another_that_comes_from_three_new_addresses_is_refused_too(self):
+        g = self.gate(regulars={GO: ["203.0.113.201"]})
+        self.burst(g)
+        self.now += 30
+        made = self.arrive(g)
+        self.assertEqual(len(made), 1)
+        self.assertEqual((made[0]["client"], made[0]["signal"], made[0]["state"]), (GO, "another-client", "active"))
+        self.assertEqual(made[0]["seen_from"], ["203.0.113.60", "203.0.113.61", "203.0.113.62"])
+        self.assertEqual(made[0]["except"], ["203.0.113.201"])
+        self.assertIn("had not used this TLS client before and came with it within 60 seconds, while %s was refused"
+                      % clients.label(PYTHON), made[0]["why"])
+        self.assertIn((clients.label(GO), "block"), self.enforced[-1])
+        # The addresses themselves raised nothing and are not blocked one by one.
+        self.assertEqual(len([a for a in g.actions() if "client" not in a]), 3)
+
+    def test_with_no_client_refused_requests_that_raise_nothing_lead_to_nothing(self):
+        g = self.gate()
+        self.assertEqual(self.arrive(g, 10), [])
+        self.burst(g, 2)
+        self.assertEqual(self.arrive(g, 10, first=80), [])
+        self.assertEqual(self.refusals(g), [])
+        # And what came before the refusal is not counted afterwards.
+        self.burst(g, first=3)
+        self.now += 120
+        self.assertEqual(self.arrive(g, 2, first=90), [])
+
+    def test_a_regular_of_the_other_client_is_not_the_attacker_arriving(self):
+        g = self.gate(regulars={GO: ["203.0.113.60", "203.0.113.61"]})
+        self.burst(g)
+        self.assertEqual(self.arrive(g, 4), [])     # two regulars and two that are new
+        self.assertEqual(len(self.arrive(g, 1, first=70)), 1)
+        self.assertEqual(self.refusals(g)[-1]["seen_from"], ["203.0.113.62", "203.0.113.63", "203.0.113.70"])
+
+    def test_addresses_that_arrive_over_more_than_a_minute_are_not_taken_together(self):
+        g = self.gate()
+        self.burst(g)
+        for last in (60, 61, 62, 63):
+            self.now += 31
+            self.assertEqual(self.arrive(g, 1, first=last), [])
+
+    def test_a_browser_a_protected_address_and_the_refused_client_itself_are_passed_over(self):
+        g = self.gate(protected=["203.0.113.64/30"])
+        self.burst(g)
+        self.assertEqual(self.arrive(g, 5, client=CHROME), [])
+        self.assertEqual(self.arrive(g, 5, client=""), [])
+        self.assertEqual(self.arrive(g, 4, first=64), [])
+        self.assertEqual(self.arrive(g, 5, client=PYTHON, first=80), [])
+        self.assertEqual(len(self.refusals(g)), 1)
+
+    def test_another_client_that_the_sites_visitors_use_is_left_alone(self):
+        g = self.gate(regulars={GO: self.MANY})
+        self.burst(g)
+        self.assertEqual(self.arrive(g, 5), [])
+        self.assertEqual(self.audit()[-1]["src"], clients.label(GO))
+        self.assertIn("more than 100 addresses", self.audit()[-1]["why"])
+        self.now += 600
+        self.assertEqual(self.arrive(g, 5, first=80), [])
+        self.assertEqual([e["event"] for e in self.audit()].count("skipped"), 1)
+
+    def test_the_cap_on_clients_holds_for_the_next_tools_as_well(self):
+        g = self.gate()
+        self.burst(g)
+        for number in range(5):
+            self.arrive(g, client="AES%d-SHA" % number, first=60 + 10 * number)
+        self.assertEqual(len(self.refusals(g)), 4)
+
+    def test_a_watcher_that_starts_while_a_client_is_refused_carries_on(self):
+        self.burst(self.gate())
+        g = self.gate(regulars={GO: ["203.0.113.60"]})
+        g.sync()
+        self.assertEqual(self.arrive(g, 3), [])     # one of the three turns out to be a regular
+        self.assertEqual(len(self.arrive(g, 1, first=70)), 1)
+        self.assertEqual(self.refusals(g)[-1]["seen_from"], ["203.0.113.61", "203.0.113.62", "203.0.113.70"])
+
+    def test_shadow_mode_records_the_next_tool_as_well(self):
+        g = self.gate(actions="shadow")
+        self.burst(g)
+        made = self.arrive(g)
+        self.assertEqual((made[0]["state"], made[0]["shadow"]), ("shadow", True))
+        self.assertEqual(self.enforced, [[]])
+
+    def test_switched_off_no_next_tool_is_looked_for(self):
+        on = self.gate()
+        self.burst(on)
+        off = self.gate(moving_client="none")
+        off.sync()
+        self.assertEqual(self.arrive(off, 5), [])
+
+
 class TurningActionsOn(GateCase):
     """A shadow period, and then the same state file with actions on."""
 
@@ -298,6 +689,42 @@ class NginxMap(unittest.TestCase):
         with self.assertRaises(ValueError):
             nginx.actors_map([{"src": "198.51.100.5 block; } server {", "kind": "slow"}])
 
+    def test_the_refusal_of_a_client_is_not_a_line_in_the_map_of_addresses(self):
+        text = nginx.actors_map([{"src": clients.label(PYTHON), "kind": "block", "client": PYTHON, "except": []},
+                                 {"src": "198.51.100.5", "kind": "slow"}])
+        self.assertEqual(text.splitlines()[1:], ["198.51.100.5 slow;"])
+
+    def test_the_enforcer_writes_the_refused_clients_and_who_stays_served_beside_the_map(self):
+        with tempfile.TemporaryDirectory() as folder:
+            refusal = {"src": clients.label(PYTHON), "kind": "block", "client": PYTHON, "except": ["203.0.113.8"]}
+            enforce = nginx.enforcer({"map_file": os.path.join(folder, "actors.map"),
+                                      "reload": ["sh", "-c", "echo x >> %s/reloads" % folder]}, ["127.0.0.0/8"])
+            enforce([refusal, {"src": "198.51.100.5", "kind": "block"}])
+            with open(os.path.join(folder, "clients.map")) as handle:
+                self.assertIn('"~^%s$" block;' % PYTHON, handle.read())
+            with open(os.path.join(folder, "exempt.map")) as handle:
+                self.assertEqual(handle.read().splitlines()[1:], ["127.0.0.0/8 1;", "203.0.113.8/32 1;"])
+            with open(os.path.join(folder, "actors.map")) as handle:
+                self.assertEqual(handle.read().splitlines()[1:], ["198.51.100.5 block;"])
+            enforce([refusal, {"src": "198.51.100.5", "kind": "block"}])
+            with open(os.path.join(folder, "reloads")) as handle:
+                self.assertEqual(len(handle.readlines()), 1)     # one reload for the three files, none for no change
+            enforce([{"src": "198.51.100.5", "kind": "block"}])
+            with open(os.path.join(folder, "clients.map")) as handle:
+                self.assertNotIn("block;", handle.read())
+            with open(os.path.join(folder, "exempt.map")) as handle:
+                self.assertEqual(handle.read().splitlines()[1:], ["127.0.0.0/8 1;"])
+
+    def test_a_reload_that_fails_takes_the_refused_client_back_out_of_the_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            nginx.write_files(folder)
+            refusal = {"src": clients.label(PYTHON), "kind": "block", "client": PYTHON, "except": ["203.0.113.8"]}
+            with self.assertRaises(OSError):
+                self.counting(folder, then="exit 1")([refusal])
+            for name in ("clients.map", "exempt.map", "actors.map"):
+                with open(os.path.join(folder, name)) as handle:
+                    self.assertEqual(handle.read().splitlines()[1:], [], name)
+
     def test_the_enforcer_writes_the_map_and_runs_the_reload(self):
         with tempfile.TemporaryDirectory() as folder:
             map_file = os.path.join(folder, "actors.map")
@@ -349,11 +776,13 @@ class NginxMap(unittest.TestCase):
             self.counting(folder)([{"src": "198.51.100.5", "kind": "block"}])
             with open(map_file) as handle:
                 self.assertIn("198.51.100.5 block;", handle.read())
-            self.assertEqual(sorted(os.listdir(folder)), ["actors.map", "reloads"])
+            # The two files for refused clients are written with it, and no file is left half made.
+            self.assertEqual(sorted(os.listdir(folder)), ["actors.map", "clients.map", "exempt.map", "reloads"])
 
     def test_the_files_for_nginx_are_written_and_an_existing_map_is_kept(self):
         with tempfile.TemporaryDirectory() as folder:
-            self.assertEqual(nginx.write_files(folder), ["http.conf", "server.conf", "actors.map"])
+            self.assertEqual(nginx.write_files(folder),
+                             ["http.conf", "server.conf", "actors.map", "clients.map", "exempt.map"])
             with open(os.path.join(folder, "actors.map"), "w") as handle:
                 handle.write("198.51.100.5 block;\n")
             self.assertEqual(nginx.write_files(folder), ["http.conf", "server.conf"])

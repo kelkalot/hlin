@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 
 import time
 
-from . import alerts, canary, dashboard, events, gate, incident, nginx
+from . import alerts, canary, clients, dashboard, events, gate, incident, nginx
 from .sessions import Sessions
 from .watch import Watcher
 
@@ -184,7 +184,15 @@ def cmd_incident(args):
                     entry = json.loads(line)
                 except ValueError:
                     continue
-                if entry.get("src") == src and since <= entry.get("ts", 0) <= until:
+                if not since <= entry.get("ts", 0) <= until:
+                    continue
+                if "client" in entry:
+                    # The refusal of a client, which kept this address out if it came with that client.
+                    if src in entry.get("seen_from", ()) or (src not in entry.get("except", ()) and any(
+                            r.ciphers == entry["client"] and entry["ts"] <= r.start < entry.get("expires", 0)
+                            for r in requests)):
+                        audit.append(entry)
+                elif entry.get("src") == src or src in entry.get("seen_from", ()):
                     audit.append(entry)
 
     for line in incident.describe(src, requests, findings, audit, any_path, planted):
@@ -193,18 +201,30 @@ def cmd_incident(args):
         print("\nno canary file given: the canary check did not run")
 
 
-def open_gate(profile_path):
-    """The gate for a profile. Its actions and its audit log are kept beside the profile."""
+def open_gate(profile_path, access_log=None):
+    """The gate for a profile. Its actions and its audit log are kept beside the profile.
+
+    With the access log the watcher follows, the gate can learn from it who
+    a TLS client's regulars are, which it has to know before it refuses one.
+    """
     profile = gate.load_profile(profile_path)
     folder = Path(profile_path).resolve().parent
     # In shadow mode the proxy is still kept in step, so that actions taken
     # before the switch to shadow expire from it.
-    enforce = nginx.enforcer(profile["nginx"]) if "nginx" in profile else None
-    return gate.Gate(profile, str(folder / "actions.json"), str(folder / "audit.log"), enforce)
+    enforce = nginx.enforcer(profile["nginx"], profile["protected"]) if "nginx" in profile else None
+    the_gate = gate.Gate(profile, str(folder / "actions.json"), str(folder / "audit.log"), enforce)
+    if access_log:
+        the_gate.regulars = lambda when, flagged, reading: clients.regulars(
+            clients.logs_behind(access_log), when, flagged, reading)
+    return the_gate
 
 
 def describe(action):
     what = "%s %s until %s UTC" % (action["kind"], action["src"], clock(action["expires"]))
+    if "client" in action:
+        what += ("\n    %s is a TLS client: %s. It is refused from every address but the protected ones"
+                 % (action["src"], action["why"]))
+        what += " and the %d that used it before" % len(action["except"]) if action["except"] else ""
     if action["state"] == "shadow":
         return "action %d, shadow mode, nothing done: would %s" % (action["id"], what)
     return "action %d: %s" % (action["id"], what)
@@ -234,13 +254,33 @@ def watch_round(watcher, the_gate, say, alert=None, findings_from=None):
                 alert("%s  %s  %s\n    %s\n    no action: %s" % (
                     session.src, finding.confidence.upper(), finding.summary, finding.examples[0],
                     the_gate.left_alone))
+        elif the_gate and the_gate.refused_as:
+            say("    no action of its own: it comes with %s, which action %d %s" % (
+                the_gate.refused_as["src"], the_gate.refused_as["id"],
+                "would refuse" if the_gate.refused_as["state"] == "shadow" else "refuses"))
+        # The address may share its TLS client with others that raised the same.
+        if the_gate and the_gate.also:
+            say("    " + describe(the_gate.also))
+            if alert:
+                alert(describe(the_gate.also))
+        elif the_gate and the_gate.client_left_alone:
+            said = ("this address and others that raised the same share a TLS client, and the client is not "
+                    "refused: %s" % the_gate.client_left_alone)
+            say("    " + said)
+            if alert:
+                alert("%s  %s" % (session.src, said))
     if the_gate:
         the_gate.sync()
+        # While a client is refused, the attacker's next tool shows in the requests themselves.
+        for action in the_gate.passing(watcher.judged):
+            say(describe(action))
+            if alert:
+                alert(describe(action))
 
 
 def cmd_watch(args):
     planted = canary.load(Path(args.canary).read_text()) if args.canary else None
-    the_gate = open_gate(args.profile) if args.profile else None
+    the_gate = open_gate(args.profile, args.access_log) if args.profile else None
     watcher = Watcher(args.access_log, args.ssl_log, planted, from_start=args.from_start)
 
     def say(text):
@@ -343,6 +383,9 @@ def cmd_actions(args):
             else "ended %s UTC" % clock(action["ended"])
         print("%4d  %-5s  %-15s  %-8s  %s  %s" % (
             action["id"], action["kind"], action["src"], action["state"], when, action["signal"]))
+        if "client" in action:
+            print("      a TLS client, seen from %s; %d addresses excepted" % (
+                ", ".join(action["seen_from"]), len(action["except"])))
     if not shown:
         print("no actions in the last day" if args.all else "no open actions")
     if the_gate.problem:

@@ -109,9 +109,15 @@ def describe(src, requests, findings=(), audit=(), any_path=None, planted=None):
     if audit:
         lines += ["", "What hlin did"]
         for entry in audit:
-            if entry["event"] == "action":
+            if entry["event"] == "action" and "client" in entry:
+                what = "%s its TLS client from every address, as %s, until %s UTC" % (
+                    "would refuse" if entry.get("state") == "shadow" else "refused", entry["src"],
+                    _day(entry["expires"]))
+            elif entry["event"] == "action":
                 what = "%s%s, until %s UTC" % ("would " if entry.get("state") == "shadow" else "", entry["kind"],
                                                _day(entry["expires"]))
+            elif entry["event"] == "skipped" and "seen_from" in entry:
+                what = "its TLS client is not refused: %s" % entry.get("why", "")
             elif entry["event"] == "skipped":
                 what = "no action: %s" % entry.get("why", "")
             elif entry["event"] in ("undone", "expired"):

@@ -3,7 +3,7 @@
 ARG BASE=debian:12-slim
 FROM ${BASE}
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        systemd systemd-sysv nginx logrotate python3 python3-venv curl ca-certificates \
+        systemd systemd-sysv nginx logrotate python3 python3-venv curl ca-certificates openssl \
     && rm -rf /var/lib/apt/lists/*
 # Docker's images forbid package scripts to signal services, which would stop
 # logrotate from telling nginx to reopen its logs. A real host has no such rule.

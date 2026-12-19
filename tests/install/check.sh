@@ -58,9 +58,14 @@ set_real_ip_from 127.0.0.1;
 real_ip_header X-Forwarded-For;
 include /etc/nginx/hlin/http.conf;
 HTTP
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost \
+    -keyout /etc/nginx/check.key -out /etc/nginx/check.crt 2> /dev/null
 cat > /etc/nginx/sites-available/default <<'SITE'
 server {
     listen 80 default_server;
+    listen 443 ssl default_server;
+    ssl_certificate /etc/nginx/check.crt;
+    ssl_certificate_key /etc/nginx/check.key;
     root /var/www/html;
     include /etc/nginx/hlin/server.conf;
     access_log /var/log/nginx/access.log;
@@ -98,9 +103,13 @@ is "the page carries the canary script" "$(curl -s http://127.0.0.1/ | grep -c '
 is "so does the compressed page" "$(curl -s --compressed http://127.0.0.1/ | grep -c 'routes\.[0-9a-f]*\.js')" 1
 
 echo "== the service"
+# The check plays an attacker with several addresses from 127.0.0.21 on, which
+# are this host's own like all of 127.0.0.0/8. So only 127.0.0.1 is protected
+# here, and not the whole network as it is by default.
 cat > $profile <<'PROFILE'
 {
   "actions": "shadow",
+  "protected": ["127.0.0.1/32", "::1/128"],
   "nginx": {
     "map_file": "/etc/nginx/hlin/actors.map",
     "reload": ["sh", "-c", "nginx -t -q && nginx -s reload"]
@@ -193,6 +202,57 @@ is "fifteen guesses at paths the site does not have are found" \
 is "and lead to no action" "$(hlin actions --all --profile $profile | grep -c '203.0.113.20')" 0
 is "the watcher read every line of the log" "$(journalctl -u hlin --no-pager -o cat | grep -c 'could not be read')" 0
 
+echo "== an attacker that changes address"
+# Over TLS, each from an address of its own, with curl. 127.0.0.40 is a
+# visitor that came with curl an hour ago: the log logrotate put away gets a
+# line for it, which also makes the log old enough to know regulars by.
+from() { src=$1; shift; status -k --interface "$src" "$@"; }
+from 127.0.0.40 https://127.0.0.1/shop/ > /dev/null
+sleep 1
+offered=$(python3 -c "
+import json
+for line in open('/var/log/nginx/hlin.log'):
+    entry = json.loads(line)
+    if entry['src'] == '127.0.0.40':
+        print(entry['ciphers'])" | tail -n 1)
+if [ -n "$offered" ]; then ok "the log has the ciphers curl offered"; else bad "the log has no ciphers for a request over TLS"; fi
+is "and none for a visitor behind the load balancer, whose handshake nginx never saw" \
+    "$(status -k -H 'X-Forwarded-For: 203.0.113.30' https://127.0.0.1/shop/ > /dev/null; sleep 1
+       grep '"src":"203.0.113.30"' /var/log/nginx/hlin.log | tail -n 1 | grep -c '"ciphers":""')" 1
+earlier="{\"ts\":$(( $(date +%s) - 3600 )).000,\"src\":\"127.0.0.40\",\"ciphers\":\"$offered\"}"
+{ echo "$earlier"; cat /var/log/nginx/hlin.log.1; } > /tmp/earlier.log
+cat /tmp/earlier.log > /var/log/nginx/hlin.log.1
+for last in 21 22 23; do
+    from 127.0.0.$last -A 'Mozilla/5.0 (spa-api-recon)' https://127.0.0.1/api/products/ > /dev/null
+done
+sleep 3
+is "each of three addresses with ARTEX's recon User-Agent is blocked" \
+    "$(hlin actions --profile $profile | grep -c 'block *127\.0\.0\.2[123] *active')" 3
+is "and the TLS client they share is refused" "$(hlin actions --profile $profile | grep -c 'block *client-[0-9a-f]* *active')" 1
+is "from an address that has done nothing, that client is refused" "$(from 127.0.0.50 https://127.0.0.1/shop/)" 403
+is "the same address is served when it comes without TLS" "$(from 127.0.0.50 http://127.0.0.1/shop/)" 200
+is "an address that used the client an hour before is served" "$(from 127.0.0.40 https://127.0.0.1/shop/)" 200
+is "and so is a protected address" "$(status -k https://127.0.0.1/shop/)" 200
+status -k --interface 127.0.0.51 -A 'Mozilla/5.0 (spa-api-recon)' https://127.0.0.1/api/products/ > /dev/null
+sleep 3
+is "a fourth address with that client gets no block of its own" "$(hlin actions --profile $profile | grep -c '127\.0\.0\.51')" 0
+is "the journal says which action keeps it out" \
+    "$(journalctl -u hlin --no-pager -o cat | grep -c 'no action of its own: it comes with client-[0-9a-f]*, which action [0-9]* refuses')" 1
+# The attacker's next tool: another list of ciphers, from three more addresses, and nothing else about it.
+other='--ciphers ECDHE-RSA-AES128-GCM-SHA256 --tls13-ciphers TLS_AES_128_GCM_SHA256'
+is "another TLS client is served while it comes from one new address" "$(from 127.0.0.60 $other https://127.0.0.1/shop/)" 200
+for last in 61 62; do from 127.0.0.$last $other https://127.0.0.1/shop/ > /dev/null; done
+sleep 3
+is "from three new addresses within a minute it is refused too" \
+    "$(hlin actions --profile $profile | grep -c 'block *client-[0-9a-f]* *active.*another-client')" 1
+is "and a fourth address with it is refused" "$(from 127.0.0.63 $other https://127.0.0.1/shop/)" 403
+for id in $(hlin actions --profile $profile | awk '$2 == "block" && $3 ~ /^client-/ {print $1}'); do
+    hlin undo "$id" --profile $profile > /dev/null
+done
+sleep 1
+is "undone, the first client is served again" "$(from 127.0.0.50 https://127.0.0.1/shop/)" 200
+is "and so is the second" "$(from 127.0.0.63 $other https://127.0.0.1/shop/)" 200
+
 echo "== a server block left without the include"
 sleep 3     # the watcher gives nginx five seconds after a block before it judges
 is "the watcher has seen nginx carry out every action so far" \
@@ -208,4 +268,5 @@ is "audit.log is private" "$(stat -c %a $state/audit.log)" 600
 is "actions.json is private" "$(stat -c %a $state/actions.json)" 600
 is "the secret is private" "$(stat -c %a $state/secret)" 600
 is "nginx's workers can read the list of actions" "$(stat -c %a /etc/nginx/hlin/actors.map)" 644
+is "and the list of refused clients" "$(stat -c %a /etc/nginx/hlin/clients.map)" 644
 finish

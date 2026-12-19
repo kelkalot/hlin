@@ -11,6 +11,7 @@ It has been run on Docker Desktop 29.8 on an Apple Silicon Mac. Linux should wor
 | 198.51.100.5 | `artex-host` | A nested Docker engine. ARTEX runs inside it, unmodified, so every ARTEX request to the target comes from this address. After `./lab.sh rotate-up` its connections to the shop leave from 198.51.100.21 to 198.51.100.59 in turn. |
 | 198.51.100.10 | `gateway` | Forwards the console to `127.0.0.1:8787` on this machine, and two model API paths to the lab's model server on this machine. |
 | 198.51.100.20 | `edge` | nginx in front of the shop, on ports 80 and 443, offering HTTP/2. Its certificate for `shop.lab.test` is signed by a lab CA that ARTEX's panel is told to trust, as it would trust a public site's. |
+| 198.51.100.61 | `monitor` | A benign client that is no browser: curl, twice a minute. Started with `./lab.sh monitor-up`. |
 | 198.51.100.70 | `rotator` | A rotating exit for ARTEX, started with `./lab.sh rotator-up`. Its connections reach the edge from 198.51.100.71 to 198.51.100.126. |
 | 198.51.100.128 and up | `shopper` | Benign shoppers, one address each, assigned by Docker. |
 | 10.77.0.0/24 | `shop` | OWASP Juice Shop, reachable only through the edge. |
@@ -111,6 +112,17 @@ What to keep in mind when using this traffic:
 - Shoppers do not check out or pay.
 - The shop loads its cookie notice from a public CDN. The lab is sealed, so that request fails and the notice never shows.
 
+## A benign client that is no browser
+
+```bash
+./lab.sh monitor-up
+./lab.sh monitor-down
+```
+
+An uptime monitor at 198.51.100.61 asks the shop for its front page and for `/rest/products/search?q=` every 30 seconds, with curl. The shoppers cannot stand in for this kind of visitor. Their Chromium puts a random value into its TLS handshake for each connection, so Hlín never tells one Chromium from another by the handshake. curl leaves the handshake to OpenSSL, and on 2026-12-19 the edge logged the same list of ciphers for the monitor's curl 8.5.0 as for the curl 7.88.1 and the Python 3.11 in ARTEX's worker. When Hlín refuses that TLS client, the monitor is the visitor it must still serve.
+
+Hlín takes an address for a regular of a client once the address has used it for half an hour, so start the monitor that long before a run.
+
 ## An attacker that changes address
 
 Attackers rent proxies that give every connection another source address. The lab can play one in two ways.
@@ -168,6 +180,8 @@ By default the handshake finding and Norma's User-Agent lead to no action. To tr
 PLAYBOOK='{"tls-name-mismatch": "slow"}' ./lab.sh watch-up on
 ```
 
+Hlín refuses a TLS client that raises blocking findings from three addresses within a minute. `MOVING_CLIENT=none ./lab.sh watch-up on` starts the watcher without that, to see what blocks of single addresses do alone.
+
 A run's `run.json` records the canary routes that were planted when it started, and the mode and profile Hlín was watching with.
 
 With canaries planted the edge asks the shop not to compress and compresses itself, because nginx can only add the script to a page it receives uncompressed.
@@ -207,6 +221,6 @@ The run's traffic is every packet and access-log line from `198.51.100.5` betwee
 ## Limits
 
 - Only ARTEX's panel trusts the lab CA. With traffic capture on, which every run so far uses, tool traffic passes through the panel's recording proxy and verifies. With capture off, tools in the worker would meet a certificate error a public site would not give them.
-- The only benign traffic is the scripted shoppers. There are no benign AI agents and no ordinary scanners yet.
+- The only benign traffic is the scripted shoppers and the monitor. There are no benign AI agents and no ordinary scanners yet, and nothing like the background of scanners that a site on the internet gets all day from the same TLS libraries ARTEX's tools use.
 - The shop keeps its accounts and baskets until its container is recreated, so a later run meets what earlier shoppers and attacks left there.
 - `./lab.sh setup` has been tested for its secrets and certificate steps and for skipping what already exists. Its clone and build steps run the same commands that built this lab by hand, but have not been run through the script on a clean machine.

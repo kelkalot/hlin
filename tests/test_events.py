@@ -34,6 +34,13 @@ class AccessLog(unittest.TestCase):
         self.assertEqual((request.fetch_site, request.fetch_dest, request.referer),
                          ("cross-site", "image", "https://forum.example/"))
 
+    def test_the_ciphers_the_client_offered_are_read_and_an_older_line_has_none(self):
+        line = ('{"ts":1.0,"src":"198.51.100.5","sport":"4000","method":"GET","host":"h","uri":"/","status":"200",'
+                '"bytes_in":1,"bytes_out":1,"rt":0.0,"ua":"curl/8.5.0","tls":"TLSv1.3"%s}')
+        self.assertEqual(events.parse_request(line % ',"ciphers":"TLS_AES_256_GCM_SHA384:AES128-SHA"').ciphers,
+                         "TLS_AES_256_GCM_SHA384:AES128-SHA")
+        self.assertEqual(events.parse_request(line % "").ciphers, "")
+
     def test_lines_from_before_those_fields_still_read(self):
         self.assertEqual({(r.fetch_site, r.fetch_dest, r.referer) for r in self.requests}, {("", "", "")})
 

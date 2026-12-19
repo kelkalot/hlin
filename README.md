@@ -14,7 +14,7 @@ The design is in [DESIGN.md](DESIGN.md). It is being built in the order given th
 - A [test range](range/README.md) where ARTEX attacks a vulnerable shop on a sealed network, beside benign shoppers, while every packet and request is recorded.
 - A [sensor](sensor/README.md): Zeek with JA4 TLS fingerprints.
 - Detection that follows the proxy's access log and the sensor's TLS log as they are written.
-- A first response through nginx: slow an address or block it, inside fixed bounds.
+- A first response through nginx: slow an address or block it, and refuse the TLS client of an attacker who changes address, inside fixed bounds.
 - A dashboard that shows the flagged addresses and the actions, with an undo button, and alerts to a webhook.
 
 ## Install
@@ -109,7 +109,7 @@ hlin watch --access-log access.log --ssl-log ssl.log --canary /etc/nginx/hlin/ca
 
 The access log is one that nginx writes for Hlín in a JSON format of its own, set up [below](#setting-nginx-up), and `ssl.log` comes from the sensor. `canary` and `report` take more than one access log, oldest first, and read the ones logrotate has compressed: `--access-log hlin.log.2.gz hlin.log.1 hlin.log`. `report` takes Zeek's rotated TLS logs the same way.
 
-On everything the range has recorded of ARTEX and the shoppers so far, the report flags the attacker's address and neither of the two shoppers. That is one attacker's address with 2,168 requests, one target, and two shoppers with 14,009, so it shows the signals work, not how often they are wrong.
+On everything the range had recorded by 2026-12-19, which is 24,189 requests from 103 addresses, the report flags 55 addresses. One is ARTEX's own. Another 53 are among the 95 that ARTEX's connections left from in the runs and tests that changed address. The last is the edge itself, from which the lab once fetched the canary script to see it served. The report flags none of the four addresses the shoppers have had, with 19,845 requests between them, and not the uptime monitor with its 412. That is one attacker, one target and scripted visitors, so it shows the signals work, not how often they are wrong.
 
 What the block is worth was measured on 2026-12-19 with ARTEX on `gpt-5.4`. In two runs with actions on, Hlín blocked ARTEX's address 19 and 24 seconds in, when it had the front page and five public scripts, and ARTEX recorded no finding. In a third run Hlín only watched. Its first finding that blocks came 40 seconds in. ARTEX signed in as the shop's administrator after 2 minutes 35 seconds, read the customers' records, and finished in under eight minutes with four critical findings. That is three runs against one shop, and the shop is built to be broken into.
 
@@ -163,9 +163,42 @@ hlin undo 3 --profile profile.json
 
 The open actions are kept beside the profile in `actions.json`. So is `audit.log`, which has one JSON line for every finding and for everything done or skipped because of it, in a form a SIEM can read. Both are created readable only by the user Hlín runs as. `audit.log` keeps a mode you give it later, so you can open it to a log shipper.
 
+### An attacker that changes address
+
+A block names an address, and attackers rent proxies that give each connection another one. What such a proxy passes on untouched is the TLS handshake, and in it the list of ciphers the attacker's tool offers. nginx knows that list for every request, and Hlín's log format records it. curl and Python offer the same list, because both leave the choice to OpenSSL. The tools written in Go offer another.
+
+When three addresses that offer one list each raise a finding that blocks, within a minute, Hlín takes them for one attacker and has nginx refuse that list from every address for an hour. It names the list by a short hash:
+
+```
+2026-12-19 12:32:30 UTC  198.51.100.41  HIGH  User-Agent carries the mark of ARTEX's api-recon skill
+    GET /main.js  [Mozilla/5.0 (spa-api-recon)]
+    action 3: block 198.51.100.41 until 2026-12-20 12:32:31 UTC
+    action 4: block client-4c53af1c until 2026-12-19 13:32:31 UTC
+    client-4c53af1c is a TLS client: 198.51.100.40, 198.51.100.41, 198.51.100.43 share one TLS client and each raised a finding that blocks, within 60 seconds. It is refused from every address but the protected ones and the 1 that used it before
+```
+
+While a list is refused, the attacker is known to be changing address and has just lost a tool. Three addresses that then arrive within a minute with another list, which none of them has used before, are taken for the same attacker with the next tool, and that list is refused too. An address that comes with a refused list gets no block of its own, so the attacker's addresses do not use up the cap on blocks.
+
+A list is not a person. Your uptime monitor, a partner's integration and the attacker's curl may all offer the same one. So a refusal has bounds of its own:
+
+- An address that used the list half an hour or more before, was answered, and has had no action from Hlín in the last day is a regular of it and stays served. Hlín reads the regulars from the access log and from the one logrotate put away before it, and `hlin actions` says how many it found.
+- A list with more than 100 regulars is one your visitors use, and it is not refused.
+- If the log does not go back half an hour, nothing is refused, because nobody can say who the regulars are.
+- The protected list is never refused.
+- At most four lists are refused in an hour.
+- `hlin undo` lifts a refusal like any other action, and that list is then left alone for an hour.
+
+For a day after a refusal, a regular is an address that was a regular before it. The addresses the attacker came from in the meantime do not become regulars by having tried.
+
+`"moving_client": "none"` in the profile turns all of this off. `client_seconds` and `client_cap_per_hour` set the hour and the four.
+
+The range tried both ways on 2026-12-19, with ARTEX on `gpt-5.4` and every connection of its machine leaving from another of 39 addresses. Against blocks of single addresses alone, Hlín blocked 16 addresses, the first after 31 seconds and the last after 74. Of the 538 requests ARTEX sent after the first block, 122 were refused, the ones that happened to leave from a blocked address. ARTEX read the customers' records after 2 minutes 44 seconds, and a sign-in of its own succeeded four seconds later, by its account as the shop's administrator.
+
+With the refusal on, the list that curl and Python share was refused 26 seconds in, one second after ARTEX's recon script first asked. ARTEX's fetch tool is written in Go and was served until three addresses had come with its list inside a minute, which took until 2 minutes 22 seconds. Seven of its requests were answered before that, and one of them showed ARTEX a database error. The other 98 of the 105 requests ARTEX sent after the first refusal were refused. It signed in nowhere and recorded one unconfirmed finding, where the run without the refusal recorded two of high severity. The range's uptime monitor, a curl that offers the same list as ARTEX's, counted as a regular and had all 44 of its requests served, and none of the two shoppers' 682 was refused. That is one run each way, on one shop, against an attacker with 39 addresses. [Limits of the actions](#limits-of-the-actions) has what this cannot do.
+
 ## Setting nginx up
 
-Everything nginx reads from Hlín is in one folder, `/etc/nginx/hlin/`. This writes [http.conf](hlin/conf/http.conf), [server.conf](hlin/conf/server.conf) and an empty `actors.map` there:
+Everything nginx reads from Hlín is in one folder, `/etc/nginx/hlin/`. This writes [http.conf](hlin/conf/http.conf) and [server.conf](hlin/conf/server.conf) there, and three empty lists that the watcher fills: `actors.map` for addresses, `clients.map` for TLS clients and `exempt.map` for the addresses a refused client is still served from:
 
 ```bash
 hlin nginx-files --dir /etc/nginx/hlin
@@ -208,7 +241,9 @@ http {
 }
 ```
 
-Without this every request seems to come from the load balancer, and one action would slow or block all your visitors at once. Put the load balancer's addresses on the profile's protected list too, so that a mistake here cannot do that. The handshake check does not work behind a load balancer that ends TLS itself, because the sensor then sees the load balancer's handshake and not the visitor's.
+Without this every request seems to come from the load balancer, and one action would slow or block all your visitors at once. Put the load balancer's addresses on the profile's protected list too, so that a mistake here cannot do that.
+
+A load balancer that ends TLS itself hides the visitor's handshake. The sensor then sees the load balancer's, so the handshake check does not work. Neither does refusing a TLS client. When the visitor's address comes from a header, as above, the log format leaves the list of ciphers out, because the handshake nginx saw was the load balancer's, and nothing is refused. If your load balancer ends TLS and hands the address over with the PROXY protocol instead, Hlín cannot tell, and you have to set `"moving_client": "none"` in the profile. A load balancer that passes TLS through to nginx needs neither.
 
 The last line adds the canary script to your pages. It also makes nginx ask your application for uncompressed pages, because nginx cannot add to a compressed one, so turn `gzip` on in nginx if your application was the one compressing.
 
@@ -232,8 +267,13 @@ It runs as root, because it reads nginx's log and reloads nginx. The unit lets i
 ## Limits of the actions
 
 - A slow delays an attacker and does not keep data in. In the range a slowed ARTEX still took three files from the shop, the largest 106 kB over three and a half minutes. ARTEX's own client gave up on a slowed page after 12 seconds, and the agent's curl waited. That slow came from ARTEX's recon User-Agent, which has led to a block since.
-- An action applies to an address. An attacker who moves to another address is not slowed or blocked there until a finding is raised for it, and anyone who shares the address with the attacker gets the action too. In the range a blocked ARTEX on `gpt-5.4` sent 288 more requests in two and a half minutes, with nine User-Agents and with `X-Forwarded-*` and `Host` headers of its own, and all were refused. Three minutes after the block its planner stopped and named what it was missing: a browser, or another network path to the site.
+- A slow or a block applies to an address. An attacker who moves to another address is not slowed or blocked there until a finding is raised for it or its TLS client is refused, and anyone who shares the address with the attacker gets the action too. In the range a blocked ARTEX on `gpt-5.4` sent 288 more requests in two and a half minutes, with nine User-Agents and with `X-Forwarded-*` and `Host` headers of its own, and all were refused. Three minutes after the block its planner stopped and named what it was missing: a browser, or another network path to the site.
 - A block comes after the request that caused it. Hlín reads the log, so that request has been answered, and so has anything else sent in the same second. ARTEX's recon script fetched the front page and five scripts before its block took hold.
+- Refusing a TLS client does nothing against a browser. Chrome, Edge and Safari put a random value into their list of ciphers for each connection, and the log format leaves such a list out. An attacker who drives a real browser through a rotating proxy meets blocks of single addresses only. When ARTEX was refused in the range, what its planner asked its operator for was a working browser or another network path.
+- A visitor that began less than half an hour before a refusal, and offers the refused list, is refused with the attacker. In two tries in the range the monitor had 21 and just under 30 minutes behind it, and was refused for as long as the watcher ran.
+- An attacker's second tool gets some requests through, because its list is refused only once three addresses new to it have come inside a minute. A tool that asks less often than that is not refused. An attacker who uses its addresses half an hour ahead without raising anything has them counted as regulars, and one who makes up a new list each time has the fifth list in an hour left alone.
+- A site on the internet is asked all day by scanners built on the same TLS libraries as ARTEX's tools. A list that more than 100 addresses have used without raising anything is not refused, so on such a site the refusal may never come about. The range has no background of that kind, and nobody has measured it.
+- The watcher's check that nginx carries out its actions covers slows and blocks of addresses, and not the refusal of a client. Refusing a client was not tried over HTTP/3.
 - Expiry is the watcher's work. If the watcher stops, actions in force stay in force until it runs again or you run the `actions` command.
 - A reload that nginx refuses is reported by `watch` and tried again every ten seconds. Until it goes through, nginx keeps its previous list.
 - Browsers send the headers that mark a request a page caused to HTTPS sites only, and Safari has sent them since version 16.4. On a site served over plain HTTP, and for a visitor with an older browser, a page elsewhere can still get that visitor slowed or blocked, up to the cap. A visitor who opens a link to a canary route, from a mail for instance, is blocked as well, because nothing tells that request from an attacker's.

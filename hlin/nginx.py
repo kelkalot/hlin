@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from . import clients
 from .events import printable
 
 CONF = Path(__file__).parent / "conf"
@@ -116,7 +117,8 @@ def write_whole(path, text):
 
 
 def write_files(folder, served_from=USUAL_FOLDER):
-    """Put http.conf and server.conf in `folder`, with an empty actors.map if it has none.
+    """Put http.conf and server.conf in `folder`, with an empty actors.map, clients.map and
+    exempt.map where it has none.
 
     `served_from` is the path nginx knows the folder by, which differs from
     `folder` when nginx runs in a container. Returns the names written.
@@ -128,44 +130,58 @@ def write_files(folder, served_from=USUAL_FOLDER):
         text = (CONF / name).read_text().replace(USUAL_FOLDER, served_from.rstrip("/"))
         write_whole(folder / name, text)
         written.append(name)
-    if not (folder / "actors.map").exists():
-        write_whole(folder / "actors.map", actors_map([]))
-        written.append("actors.map")
+    for name, text in (("actors.map", actors_map([])), ("clients.map", clients.clients_map([])),
+                       ("exempt.map", clients.exempt_map([], []))):
+        if not (folder / name).exists():
+            write_whole(folder / name, text)
+            written.append(name)
     return written
 
 
 def actors_map(actions):
-    """The text of actors.map for these actions."""
+    """The text of actors.map for these actions. An action on a TLS client is not one on an address."""
     lines = ["# Written by hlin. Changes made here are overwritten.\n"]
-    for action in sorted(actions, key=lambda a: a["src"]):
+    for action in sorted((a for a in actions if "client" not in a), key=lambda a: a["src"]):
         # The address came from a log line. Only a real address goes into nginx's configuration.
         lines.append("%s %s;\n" % (ipaddress.ip_address(action["src"]), action["kind"]))
     return "".join(lines)
 
 
-def enforcer(settings):
+def enforcer(settings, protected=()):
     """A function that puts a list of actions into force.
 
     `settings` is the profile's "nginx" section: "map_file" is where nginx
-    reads the map from, and "reload" is the command that makes it read again.
+    reads the map of addresses from, and "reload" is the command that makes
+    it read again. The two files for refused clients go beside the map.
+    `protected` is the profile's protected list, which no refusal of a
+    client reaches.
     """
     map_file = settings["map_file"]
+    folder = os.path.dirname(map_file) or "."
+    clients_file = os.path.join(folder, "clients.map")
+    exempt_file = os.path.join(folder, "exempt.map")
     reload_command = settings["reload"]
 
     def enforce(actions):
-        # The map file says what nginx was last given. A command that only
-        # lists the actions, or a watcher that starts again, finds its list
+        # The files say what nginx was last given. A command that only
+        # lists the actions, or a watcher that starts again, finds its lists
         # already there and leaves nginx alone.
-        wanted = actors_map(actions)
-        try:
-            with open(map_file) as handle:
-                had = handle.read()
-        except OSError:
-            had = None
+        refused = [action for action in actions if "client" in action]
+        wanted = {map_file: actors_map(actions), clients_file: clients.clients_map(refused),
+                  exempt_file: clients.exempt_map(protected, refused)}
+        had = {}
+        for path in wanted:
+            try:
+                with open(path) as handle:
+                    had[path] = handle.read()
+            except OSError:
+                had[path] = None
         if had == wanted:
             return
 
-        write_whole(map_file, wanted)
+        for path, text in wanted.items():
+            if had[path] != text:
+                write_whole(path, text)
         try:
             done = subprocess.run(reload_command, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                   text=True)
@@ -173,12 +189,13 @@ def enforcer(settings):
                 said = done.stderr.strip() or "exit status %d" % done.returncode
                 raise OSError("%s: %s" % (" ".join(reload_command), said))
         except BaseException:
-            # nginx still runs on the list it had. With that list back in the
-            # file, the next call sees there is something left to hand over.
-            if had is None:
-                os.unlink(map_file)
-            else:
-                write_whole(map_file, had)
+            # nginx still runs on the lists it had. With those back in the
+            # files, the next call sees there is something left to hand over.
+            for path, text in wanted.items():
+                if had[path] is None:
+                    os.unlink(path)
+                elif had[path] != text:
+                    write_whole(path, had[path])
             raise
 
     return enforce

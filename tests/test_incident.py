@@ -1,5 +1,6 @@
 """The report on one address: what it was sent, what it was refused, and in what order."""
 import gzip
+import json
 import os
 import subprocess
 import sys
@@ -90,6 +91,18 @@ class InOrder(unittest.TestCase):
         self.assertIn("block, until 1970-01-02 00:16:41 UTC", text)
         self.assertIn("action 1 undone", text)
 
+    def test_the_refusal_of_its_tls_client_is_shown_too(self):
+        refusal = {"ts": 1001.0, "event": "action", "src": "client-2268e9ba", "kind": "block", "client": "AES128-SHA",
+                   "seen_from": [ATTACKER], "except": [], "state": "active", "expires": 4601.0}
+        text = "\n".join(incident.describe(ATTACKER, [request("/a")], audit=[refusal]))
+        self.assertIn("refused its TLS client from every address, as client-2268e9ba, until 1970-01-01 01:16:41 UTC", text)
+        text = "\n".join(incident.describe(ATTACKER, [request("/a")], audit=[dict(refusal, state="shadow")]))
+        self.assertIn("would refuse its TLS client from every address, as client-2268e9ba", text)
+        skipped = {"ts": 1001.0, "event": "skipped", "src": "client-2268e9ba", "seen_from": [ATTACKER],
+                   "why": "more than 100 addresses have used this TLS client and raised nothing"}
+        text = "\n".join(incident.describe(ATTACKER, [request("/a")], audit=[skipped]))
+        self.assertIn("its TLS client is not refused: more than 100 addresses", text)
+
 
 class Command(unittest.TestCase):
     def setUp(self):
@@ -124,6 +137,27 @@ class Command(unittest.TestCase):
         done = self.incident(ATTACKER, "--until", "2026-12-18 22:00:00")
         self.assertIn("%s: 1 request," % ATTACKER, done.stdout)
         self.assertNotIn("/api/Users/", done.stdout)
+
+    def test_the_refusal_of_a_tls_client_is_in_the_report_of_each_address_it_kept_out(self):
+        ciphers = "TLS_AES_256_GCM_SHA384:AES128-SHA"
+        with open(self.new, "a") as handle:
+            for src, when in (("203.0.113.1", 1797634900.0), ("203.0.113.7", 1797635000.0),
+                              ("203.0.113.8", 1797635000.0), ("203.0.113.9", 1797640000.0)):
+                handle.write(line("/api/Users/", when=when, status=403, src=src)[:-1] + ',"ciphers":"%s"}\n' % ciphers)
+        profile = os.path.join(self.folder.name, "profile.json")
+        with open(profile, "w") as handle:
+            handle.write("{}")
+        with open(os.path.join(self.folder.name, "audit.log"), "w") as handle:
+            handle.write(json.dumps({"ts": 1797634901.0, "event": "action", "id": 4, "src": "client-0a1b2c3d",
+                                     "kind": "block", "client": ciphers, "seen_from": ["203.0.113.1"],
+                                     "except": ["203.0.113.8"], "state": "active", "expires": 1797638501.0}) + "\n")
+        said = "refused its TLS client from every address, as client-0a1b2c3d"
+        # One of the addresses that set it off, and one that came with the client while it was refused.
+        self.assertIn(said, self.incident("203.0.113.1", "--profile", profile).stdout)
+        self.assertIn(said, self.incident("203.0.113.7", "--profile", profile).stdout)
+        # A regular of the client was served, and so was an address that came after the hour.
+        self.assertNotIn(said, self.incident("203.0.113.8", "--profile", profile).stdout)
+        self.assertNotIn(said, self.incident("203.0.113.9", "--profile", profile).stdout)
 
     def test_an_address_with_no_requests_says_so(self):
         self.assertIn("203.0.113.1: no requests in the log", self.incident("203.0.113.1").stdout)

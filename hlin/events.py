@@ -33,6 +33,10 @@ class Request:
     fetch_site: str = ""
     fetch_dest: str = ""
     referer: str = ""
+    # The ciphers the client offered in its handshake, as nginx names them.
+    # Empty over plain HTTP, from a browser whose list changes with every
+    # connection, and in a log written before this was logged.
+    ciphers: str = ""
 
 
 @dataclass(frozen=True)
@@ -95,6 +99,7 @@ def parse_request(line):
             fetch_site=entry.get("fetch_site", "").strip().lower(),
             fetch_dest=entry.get("fetch_dest", "").strip().lower(),
             referer=entry.get("referer", ""),
+            ciphers=entry.get("ciphers", ""),
         )
     except (ValueError, KeyError, TypeError, AttributeError):
         return None

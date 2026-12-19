@@ -34,7 +34,7 @@ reload_edge() {
 # Forgets every action and empties the edge's list of them. Nothing but a
 # running watcher lets an action expire, so one must not outlive its watcher.
 clear_actions() {
-    rm -f captures/hlin/actions.json edge/hlin/actors.map
+    rm -f captures/hlin/actions.json edge/hlin/actors.map edge/hlin/clients.map edge/hlin/exempt.map
     (cd .. && python3 -m hlin nginx-files --dir range/edge/hlin) > /dev/null
     reload_edge
 }
@@ -227,6 +227,16 @@ canary)
     exit 1
     ;;
 
+monitor-up)
+    # A benign client that is no browser, at 198.51.100.61. See compose.yml.
+    docker compose -f compose.yml --profile monitor up -d monitor
+    ;;
+
+monitor-down)
+    docker compose -f compose.yml --profile monitor rm -sf monitor > /dev/null 2>&1
+    echo "monitor-down: stopped"
+    ;;
+
 rotator-up)
     # A rotating exit to set as ARTEX's global proxy, which 'run.py run --rotate'
     # does. ARTEX's own client then goes through it. Its worker's tools do not.
@@ -315,6 +325,8 @@ watch|watch-up)
     #   on      carry the actions out at the edge
     # PLAYBOOK='{"tls-name-mismatch": "slow"}' in the environment changes what
     # a finding leads to, as the "playbook" section of a profile does.
+    # MOVING_CLIENT=none leaves a TLS client that changes address unrefused,
+    # as "moving_client" in a profile does.
     # 'watch' runs in this terminal and keeps the actions already open.
     # 'watch-up' runs in the background, writes to captures/watch.log and
     # starts with no actions open. 'watch-down' stops it and lifts the actions
@@ -331,12 +343,13 @@ watch|watch-up)
         mkdir -p captures/hlin
         playbook=${PLAYBOOK:-}
         [ -n "$playbook" ] || playbook='{}'
-        python3 - "$mode" "$PWD" "$playbook" > captures/hlin/profile.json <<'EOF'
+        python3 - "$mode" "$PWD" "$playbook" "${MOVING_CLIENT:-block}" > captures/hlin/profile.json <<'EOF'
 import json, sys
-mode, here, playbook = sys.argv[1:]
+mode, here, playbook, moving_client = sys.argv[1:]
 print(json.dumps({
     "actions": mode,
     "playbook": json.loads(playbook),
+    "moving_client": moving_client,
     "protected": ["127.0.0.0/8", "::1/128", "198.51.100.1/32"],
     "nginx": {
         "map_file": here + "/edge/hlin/actors.map",
@@ -454,7 +467,7 @@ artex-logs)
     ;;
 
 *)
-    echo "usage: $0 {setup|up|down|model-up|model-down|meter-up|meter-down|meter|shoppers|canary|canary-off|rotator-up|rotator-down|rotate-up|rotate-down|watch|watch-up|watch-down|steered|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
+    echo "usage: $0 {setup|up|down|model-up|model-down|meter-up|meter-down|meter|shoppers|canary|canary-off|monitor-up|monitor-down|rotator-up|rotator-down|rotate-up|rotate-down|watch|watch-up|watch-down|steered|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
     exit 2
     ;;
 esac

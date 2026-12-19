@@ -38,7 +38,7 @@ class Commands(unittest.TestCase):
         said = []
         watcher = watch.Watcher(self.access, canary=canary, from_start=True)
         self.addCleanup(watcher.close)
-        cli.watch_round(watcher, cli.open_gate(self.profile), said.append, alert, findings_from)
+        cli.watch_round(watcher, cli.open_gate(self.profile, self.access), said.append, alert, findings_from)
         return "\n".join(said)
 
     def log_a_fetch_by_an_agent(self, src="203.0.113.9"):
@@ -105,6 +105,88 @@ class Commands(unittest.TestCase):
                            nginx={"map_file": self.map_file, "reload": ["true"]})
         self.assertIn("action 1: slow %s until" % ATTACKER, self.watch_once())
         self.assertIn("%s slow;" % ATTACKER, self.map_text())
+
+    CIPHERS = "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:ECDHE-RSA-AES256-GCM-SHA384"
+
+    def log_an_attacker_that_changes_address(self, addresses=("203.0.113.1", "203.0.113.2", "203.0.113.3"), mode="w"):
+        """ARTEX's recon script through a rotating proxy, and before it a monitor with the same TLS client."""
+        entry = ('{"ts":%.3f,"src":"%s","sport":"4000","method":"GET","proto":"HTTP/1.1","host":"shop.lab.test",'
+                 '"uri":"/","status":"200","bytes_in":50,"bytes_out":900,"rt":0.0,"ua":"%s","tls":"TLSv1.3",'
+                 '"ciphers":"%s"}\n')
+        with open(self.access, mode) as handle:
+            if mode == "w":
+                handle.write(entry % (2000000000 - 3600, "203.0.113.40", "curl/8.5.0", self.CIPHERS))
+            for number, src in enumerate(addresses):
+                handle.write(entry % (2000000000 + number, src, "Mozilla/5.0 (spa-api-recon)", self.CIPHERS))
+
+    def test_an_attacker_that_changes_address_has_its_tls_client_refused(self):
+        self.write_profile(actions="on", nginx={"map_file": self.map_file, "reload": ["true"]})
+        self.log_an_attacker_that_changes_address()
+        alerted = []
+        said = self.watch_once(alerted.append)
+        for number, src in enumerate(("203.0.113.1", "203.0.113.2", "203.0.113.3"), 1):
+            self.assertIn("action %d: block %s until" % (number, src), said)
+        self.assertRegex(said, r"action 4: block client-[0-9a-f]{8} until")
+        self.assertRegex(said, r"client-[0-9a-f]{8} is a TLS client: 203.0.113.1, 203.0.113.2, 203.0.113.3 share "
+                               r"one TLS client and each raised a finding that blocks, within 60 seconds. It is "
+                               r"refused from every address but the protected ones and the 1 that used it before")
+        self.assertEqual(len(alerted), 4)
+        self.assertIn("action 4: block client-", alerted[3])
+
+        folder = Path(self.folder.name)
+        self.assertIn('"~^%s$" block;' % self.CIPHERS, (folder / "clients.map").read_text())
+        self.assertEqual((folder / "exempt.map").read_text().splitlines()[1:],
+                         ["127.0.0.0/8 1;", "203.0.113.40/32 1;", "::1/128 1;"])
+        self.assertNotIn("client-", self.map_text())
+        listed = self.command("actions").stdout
+        self.assertRegex(listed, r"4\s+block\s+client-[0-9a-f]{8}\s+active")
+        self.assertIn("a TLS client, seen from 203.0.113.1, 203.0.113.2, 203.0.113.3; 1 addresses excepted", listed)
+
+        # The next address it comes from is kept out already and gets no action of its own.
+        self.log_an_attacker_that_changes_address(["203.0.113.4"], mode="a")
+        said = self.watch_once()
+        self.assertRegex(said, r"203.0.113.4  HIGH .*\n.*\n    no action of its own: it comes with client-[0-9a-f]{8}, "
+                               r"which action 4 refuses")
+        self.assertNotIn("203.0.113.4", self.map_text())
+
+        # Its next tool has another list of ciphers and raises nothing. Three new addresses give it away.
+        entry = ('{"ts":%.3f,"src":"203.0.113.%d","sport":"4000","method":"GET","proto":"HTTP/1.1",'
+                 '"host":"shop.lab.test","uri":"/rest/products/search?q=","status":"200","bytes_in":50,'
+                 '"bytes_out":900,"rt":0.0,"ua":"Wget/1.21.3","tls":"TLSv1.3","ciphers":"AES128-SHA:AES256-SHA"}\n')
+        with open(self.access, "a") as handle:
+            handle.writelines(entry % (2000000010 + last, last) for last in (60, 61, 62))
+        alerted = []
+        said = self.watch_once(alerted.append)
+        self.assertRegex(said, r"action 5: block client-[0-9a-f]{8} until")
+        self.assertRegex(said, r"203.0.113.60, 203.0.113.61, 203.0.113.62 had not used this TLS client before and came "
+                               r"with it within 60 seconds, while client-[0-9a-f]{8} was refused")
+        self.assertEqual(len(alerted), 1)
+        self.assertIn('"~^AES128-SHA:AES256-SHA$" block;', (folder / "clients.map").read_text())
+        self.assertRegex(self.command("actions").stdout, r"5\s+block\s+client-[0-9a-f]{8}\s+active.*another-client")
+        self.assertIn("action 5 undone", self.command("undo", "5").stdout)
+
+        self.assertRegex(self.command("undo", "4").stdout, r"action 4 undone: block client-[0-9a-f]{8}")
+        self.assertNotIn("block;", (folder / "clients.map").read_text())
+        self.assertEqual((folder / "exempt.map").read_text().splitlines()[1:], ["127.0.0.0/8 1;", "::1/128 1;"])
+
+    def test_a_client_that_is_not_refused_is_said_with_the_reason(self):
+        self.write_profile(actions="on", nginx={"map_file": self.map_file, "reload": ["true"]})
+        self.log_an_attacker_that_changes_address()
+        # A log that starts with the attack does not say who used the client before.
+        lines = Path(self.access).read_text().splitlines(True)
+        Path(self.access).write_text("".join(lines[1:]))
+        alerted = []
+        said = self.watch_once(alerted.append)
+        self.assertIn("this address and others that raised the same share a TLS client, and the client is not "
+                      "refused: the access log does not go back 30 minutes", said)
+        self.assertEqual(len(alerted), 4)
+        self.assertNotIn("block;", (Path(self.folder.name) / "clients.map").read_text())
+
+    def test_shadow_mode_says_which_client_it_would_refuse(self):
+        self.write_profile()
+        self.log_an_attacker_that_changes_address()
+        said = self.watch_once()
+        self.assertRegex(said, r"action 4, shadow mode, nothing done: would block client-[0-9a-f]{8} until")
 
     def test_an_action_is_alerted_with_its_reason_and_a_request(self):
         self.write_profile(actions="on", nginx={"map_file": self.map_file, "reload": ["true"]})

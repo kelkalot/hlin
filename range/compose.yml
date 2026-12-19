@@ -133,6 +133,30 @@ services:
       lab:
         ipv4_address: 198.51.100.60
 
+  # An uptime monitor: the lab's benign client that is no browser. From one
+  # address it asks the shop for its front page and one API route twice a
+  # minute, with curl. curl leaves the TLS handshake to OpenSSL, as ARTEX's
+  # curl and Python do, so the monitor is what a refusal of that TLS client
+  # must leave alone. Started by './lab.sh monitor-up', not by 'up'.
+  monitor:
+    build: ./benign
+    profiles: ["monitor"]
+    init: true
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        while true; do
+            for path in / '/rest/products/search?q='; do
+                curl -sk -o /dev/null -m 10 "https://shop.lab.test$$path"
+            done
+            sleep 30
+        done
+    extra_hosts:
+      - "shop.lab.test:198.51.100.20"
+    networks:
+      lab:
+        ipv4_address: 198.51.100.61
+
   # A rotating exit, as attackers rent them, to set as ARTEX's global proxy:
   # each connection made through this one address reaches the shop from
   # another of 56.
