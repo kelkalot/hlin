@@ -107,7 +107,7 @@ hlin watch --access-log access.log --ssl-log ssl.log --canary /etc/nginx/hlin/ca
 
 The access log is one that nginx writes for Hlín in a JSON format of its own, set up [below](#setting-nginx-up), and `ssl.log` comes from the sensor. `canary` and `report` take more than one access log, oldest first, and read the ones logrotate has compressed: `--access-log hlin.log.2.gz hlin.log.1 hlin.log`. `report` takes Zeek's rotated TLS logs the same way.
 
-On everything the range has recorded so far the report flags the attacker's address and neither of the two shoppers. That is one attacker with 1,288 requests, one target, and two shoppers with 8,786, so it shows the signals work, not how often they are wrong.
+On everything the range has recorded of ARTEX and the shoppers so far, the report flags the attacker's address and neither of the two shoppers. That is one attacker with 1,380 requests, one target, and two shoppers with 12,457, so it shows the signals work, not how often they are wrong.
 
 ## What it does about a finding
 
@@ -225,6 +225,7 @@ It runs as root, because it reads nginx's log and reloads nginx. The unit lets i
 
 ## Limits of the actions
 
+- A slow delays an attacker and does not keep data in. In the range a slowed ARTEX still took three files from the shop, the largest 106 kB over three and a half minutes. ARTEX's own client gave up on a slowed page after 12 seconds, and the agent's curl waited.
 - An action applies to an address. An attacker who moves to another address is not slowed or blocked there until a finding is raised for it, and anyone who shares the address with the attacker gets the action too.
 - Expiry is the watcher's work. If the watcher stops, actions in force stay in force until it runs again or you run the `actions` command.
 - A reload that nginx refuses is reported by `watch` and tried again every ten seconds. Until it goes through, nginx keeps its previous list.
