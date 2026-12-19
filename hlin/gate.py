@@ -28,7 +28,9 @@ from .sessions import SIGNALS
 # "none" to switch a row off.
 PLAYBOOK = {
     "canary": "block",
-    "artex-user-agent": "slow",
+    # ARTEX's own recon skill and nothing else. In the range a slow for it let
+    # three files out before the hour was over.
+    "artex-user-agent": "block",
     "scanner-user-agent": "slow",
     "secret-file": "slow",
 }

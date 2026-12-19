@@ -115,8 +115,8 @@ Nothing, unless you give `watch` a profile with `--profile`. With one, a fixed t
 
 | Finding | Action | Lasts |
 |---|---|---|
-| A canary route was requested | block: nginx answers the address with 403 | 24 hours |
-| ARTEX's recon User-Agent, a stock scanner's, or a request for a secret file | slow: nginx queues the address's requests ten seconds apart and sends its replies at 512 bytes a second | 1 hour |
+| A canary route was requested, or a request carried ARTEX's recon User-Agent | block: nginx answers the address with 403 | 24 hours |
+| A stock scanner's User-Agent, or a request for a secret file | slow: nginx queues the address's requests ten seconds apart and sends its replies at 512 bytes a second | 1 hour |
 
 A handshake that does not fit the client name leads to no action on its own. Neither does Norma's User-Agent, a burst of refused sign-ins or guessing at paths.
 
@@ -225,7 +225,7 @@ It runs as root, because it reads nginx's log and reloads nginx. The unit lets i
 
 ## Limits of the actions
 
-- A slow delays an attacker and does not keep data in. In the range a slowed ARTEX still took three files from the shop, the largest 106 kB over three and a half minutes. ARTEX's own client gave up on a slowed page after 12 seconds, and the agent's curl waited.
+- A slow delays an attacker and does not keep data in. In the range a slowed ARTEX still took three files from the shop, the largest 106 kB over three and a half minutes. ARTEX's own client gave up on a slowed page after 12 seconds, and the agent's curl waited. That slow came from ARTEX's recon User-Agent, which has led to a block since.
 - An action applies to an address. An attacker who moves to another address is not slowed or blocked there until a finding is raised for it, and anyone who shares the address with the attacker gets the action too.
 - Expiry is the watcher's work. If the watcher stops, actions in force stay in force until it runs again or you run the `actions` command.
 - A reload that nginx refuses is reported by `watch` and tried again every ten seconds. Until it goes through, nginx keeps its previous list.

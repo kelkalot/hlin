@@ -98,17 +98,17 @@ class WhatTheGateRemembers(unittest.TestCase):
             raise OSError("nginx said no")
 
     def test_an_action_handed_over_is_remembered_with_the_time(self):
-        self.gate.consider(ATTACKER, finding("artex-user-agent"))
+        self.gate.consider(ATTACKER, finding("scanner-user-agent"))
         self.assertEqual(self.gate.carried_out, {ATTACKER: ("slow", 5000.0)})
 
     def test_it_keeps_its_time_when_another_address_is_added(self):
-        self.gate.consider(ATTACKER, finding("artex-user-agent"))
+        self.gate.consider(ATTACKER, finding("scanner-user-agent"))
         self.now = 5100.0
         self.gate.consider("203.0.113.9", finding("secret-file"))
         self.assertEqual(self.gate.carried_out, {ATTACKER: ("slow", 5000.0), "203.0.113.9": ("slow", 5100.0)})
 
     def test_a_block_that_replaces_a_slow_has_its_own_time(self):
-        self.gate.consider(ATTACKER, finding("artex-user-agent"))
+        self.gate.consider(ATTACKER, finding("scanner-user-agent"))
         self.now = 5200.0
         self.gate.consider(ATTACKER, finding("canary"))
         self.assertEqual(self.gate.carried_out, {ATTACKER: ("block", 5200.0)})

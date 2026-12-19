@@ -38,9 +38,9 @@ class Playbook(GateCase):
         self.assertEqual((action["kind"], action["state"]), ("block", "active"))
         self.assertEqual(self.enforced[-1], [(ATTACKER, "block")])
 
-    def test_the_recon_scripts_user_agent_slows(self):
+    def test_the_recon_scripts_user_agent_blocks(self):
         action = self.gate().consider(ATTACKER, finding("artex-user-agent"))
-        self.assertEqual((action["kind"], action["state"]), ("slow", "active"))
+        self.assertEqual((action["kind"], action["state"]), ("block", "active"))
 
     def test_a_stock_scanner_slows(self):
         action = self.gate().consider(ATTACKER, finding("scanner-user-agent"))
@@ -52,9 +52,9 @@ class Playbook(GateCase):
 
     def test_a_block_replaces_a_slow_and_not_the_other_way_round(self):
         g = self.gate()
-        g.consider(ATTACKER, finding("artex-user-agent"))
+        g.consider(ATTACKER, finding("scanner-user-agent"))
         g.consider(ATTACKER, finding("canary"))
-        self.assertIsNone(g.consider(ATTACKER, finding("artex-user-agent")))
+        self.assertIsNone(g.consider(ATTACKER, finding("scanner-user-agent")))
         self.assertEqual([(a["kind"], a["state"]) for a in g.actions()], [("slow", "replaced"), ("block", "active")])
         self.assertEqual(self.enforced[-1], [(ATTACKER, "block")])
 
@@ -108,13 +108,13 @@ class Bounds(GateCase):
     def test_slows_cannot_use_up_the_blocks(self):
         g = self.gate(cap_per_hour=2)
         for last in (1, 2, 3):
-            g.consider("203.0.113.%d" % last, finding("artex-user-agent"))
+            g.consider("203.0.113.%d" % last, finding("scanner-user-agent"))
         self.assertEqual([a["kind"] for a in g.actions()], ["slow", "slow"])
         self.assertEqual(g.consider("203.0.113.9", finding("canary"))["kind"], "block")
 
     def test_an_action_expires(self):
         g = self.gate(slow_seconds=60)
-        g.consider(ATTACKER, finding("artex-user-agent"))
+        g.consider(ATTACKER, finding("scanner-user-agent"))
         self.now += 61
         g.sync()
         self.assertEqual(g.actions()[0]["state"], "expired")
@@ -155,7 +155,7 @@ class TurningActionsOn(GateCase):
         self.assertIsNotNone(self.gate(cap_per_hour=2).consider(ATTACKER, finding("canary")))
 
     def test_shadow_mode_takes_nothing_away_from_an_action_in_force(self):
-        self.gate().consider(ATTACKER, finding("artex-user-agent"))
+        self.gate().consider(ATTACKER, finding("scanner-user-agent"))
         shadow = self.gate(actions="shadow")
         recorded = shadow.consider(ATTACKER, finding("canary"))
         self.assertEqual((recorded["kind"], recorded["state"]), ("block", "shadow"))

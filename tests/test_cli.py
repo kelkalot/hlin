@@ -52,18 +52,18 @@ class Commands(unittest.TestCase):
     def test_a_finding_becomes_an_action_that_can_be_listed_and_undone(self):
         self.write_profile(actions="on", nginx={"map_file": self.map_file, "reload": ["true"]})
         said = self.watch_once()
-        self.assertIn("action 1: slow %s until" % ATTACKER, said)
-        self.assertIn("%s slow;" % ATTACKER, self.map_text())
+        self.assertIn("action 1: block %s until" % ATTACKER, said)
+        self.assertIn("%s block;" % ATTACKER, self.map_text())
 
         listed = self.command("actions")
         self.assertEqual(listed.returncode, 0, listed.stderr)
-        self.assertRegex(listed.stdout, r"1\s+slow\s+%s\s+active" % ATTACKER)
+        self.assertRegex(listed.stdout, r"1\s+block\s+%s\s+active" % ATTACKER)
 
         undone = self.command("undo", "1")
-        self.assertIn("action 1 undone: slow %s" % ATTACKER, undone.stdout)
+        self.assertIn("action 1 undone: block %s" % ATTACKER, undone.stdout)
         self.assertNotIn(ATTACKER, self.map_text())
         self.assertIn("no open actions", self.command("actions").stdout)
-        self.assertRegex(self.command("actions", "--all").stdout, r"1\s+slow\s+%s\s+undone" % ATTACKER)
+        self.assertRegex(self.command("actions", "--all").stdout, r"1\s+block\s+%s\s+undone" % ATTACKER)
         self.assertNotEqual(self.command("undo", "1").returncode, 0)
 
     def test_a_visitor_is_not_blocked_for_what_a_page_made_the_browser_ask(self):
@@ -89,9 +89,15 @@ class Commands(unittest.TestCase):
 
     def test_shadow_mode_says_what_it_would_do_and_leaves_the_proxy_alone(self):
         self.write_profile()
-        self.assertIn("action 1, shadow mode, nothing done: would slow %s" % ATTACKER, self.watch_once())
+        self.assertIn("action 1, shadow mode, nothing done: would block %s" % ATTACKER, self.watch_once())
         self.assertFalse(os.path.exists(self.map_file))
-        self.assertRegex(self.command("actions").stdout, r"1\s+slow\s+%s\s+shadow" % ATTACKER)
+        self.assertRegex(self.command("actions").stdout, r"1\s+block\s+%s\s+shadow" % ATTACKER)
+
+    def test_a_profile_can_have_the_same_finding_slow(self):
+        self.write_profile(actions="on", playbook={"artex-user-agent": "slow"},
+                           nginx={"map_file": self.map_file, "reload": ["true"]})
+        self.assertIn("action 1: slow %s until" % ATTACKER, self.watch_once())
+        self.assertIn("%s slow;" % ATTACKER, self.map_text())
 
     def test_an_action_is_alerted_with_its_reason_and_a_request(self):
         self.write_profile(actions="on", nginx={"map_file": self.map_file, "reload": ["true"]})
@@ -99,7 +105,7 @@ class Commands(unittest.TestCase):
         self.watch_once(alerted.append)
         self.assertEqual(len(alerted), 1)
         lines = alerted[0].splitlines()
-        self.assertIn("action 1: slow %s until" % ATTACKER, lines[0])
+        self.assertIn("action 1: block %s until" % ATTACKER, lines[0])
         self.assertIn("api-recon", lines[1])
         self.assertIn("spa-api-recon", lines[2])
 
@@ -119,7 +125,7 @@ class Commands(unittest.TestCase):
         watcher.send_signal(signal.SIGTERM)     # what systemd sends to stop a service
         self.assertEqual(watcher.wait(timeout=10), 0)
         self.assertEqual(len(receiver.got), 1)
-        self.assertIn("would slow %s" % ATTACKER, receiver.got[0][1]["text"])
+        self.assertIn("would block %s" % ATTACKER, receiver.got[0][1]["text"])
 
     def test_listing_the_actions_does_not_reload_nginx(self):
         marks = os.path.join(self.folder.name, "reloads")
@@ -155,8 +161,10 @@ class Commands(unittest.TestCase):
 
     def test_an_action_nginx_does_not_carry_out_is_reported(self):
         # The reload "works" and nginx never reads the list: what a server
-        # block without the include looks like from here.
-        self.write_profile(actions="on", nginx={"map_file": self.map_file, "reload": ["true"]})
+        # block without the include looks like from here. A slow is the action
+        # that only the time a reply took gives away.
+        self.write_profile(actions="on", playbook={"artex-user-agent": "slow"},
+                           nginx={"map_file": self.map_file, "reload": ["true"]})
         watcher = subprocess.Popen(
             [sys.executable, "-m", "hlin", "watch", "--access-log", self.access, "--from-start",
              "--profile", self.profile], cwd=str(REPO), stdout=subprocess.PIPE, text=True)

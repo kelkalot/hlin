@@ -125,19 +125,16 @@ rm -f $state/probe
 echo "== shadow mode"
 curl -s -o /dev/null -A 'Mozilla/5.0 (spa-api-recon)' "http://$me/api/products/"
 sleep 3
-is "ARTEX's recon User-Agent is recorded as a slow" "$(hlin actions --profile $profile | grep -c "slow *$me *shadow")" 1
-began=$(date +%s)
-for request in 1 2 3; do curl -s -o /dev/null "http://$me/shop/"; done
-took=$(( $(date +%s) - began ))
-if [ "$took" -le 1 ]; then ok "and the address is not slowed"; else bad "the address waited $took s in shadow mode"; fi
+is "ARTEX's recon User-Agent is recorded as a block" "$(hlin actions --profile $profile | grep -c "block *$me *shadow")" 1
+is "and the address is still served" "$(status "http://$me/shop/")" 200
 
 echo "== slow, with actions turned on"
 sed -i 's/"shadow"/"on"/' $profile
 systemctl restart hlin
 sleep 2
-curl -s -o /dev/null -A 'Mozilla/5.0 (spa-api-recon)' "http://$me/api/products/"
+curl -s -o /dev/null -A 'Fuzz Faster U Fool v2.3.0' "http://$me/api/products/"
 sleep 3
-is "the same User-Agent now starts a slow" "$(hlin actions --profile $profile | grep -c "slow *$me *active")" 1
+is "a stock scanner's User-Agent starts a slow" "$(hlin actions --profile $profile | grep -c "slow *$me *active")" 1
 is "the journal has the finding" "$(journalctl -u hlin --no-pager -o cat | grep -c "action 2: slow $me")" 1
 began=$(date +%s)
 for request in 1 2 3; do curl -s -o /dev/null "http://$me/shop/"; done
@@ -161,7 +158,7 @@ steered() {
 is "a canary route answers a browser that a page on another site sent there" "$(steered "http://$me$route")" 401
 sleep 3
 is "which is noted, with the page" "$(journalctl -u hlin --no-pager -o cat | grep -A1 "$me  NOTE  a page on another site made this visitor's browser ask for a canary route" | grep -c 'sent by https://forum.example/thread/5')" 1
-is "and starts no block" "$(hlin actions --all --profile $profile | grep -c "block *$me")" 0
+is "and starts no block" "$(hlin actions --profile $profile | grep -c "block *$me *active")" 0
 is "a canary route answers" "$(status "http://$me$route")" 401
 sleep 3
 is "and starts a block" "$(hlin actions --profile $profile | grep -c "block *$me *active")" 1
@@ -175,6 +172,10 @@ sleep 3
 is "which starts a block for the visitor's own address" "$(hlin actions --profile $profile | grep -c "block *203.0.113.9 *active")" 1
 is "that visitor is refused" "$(forwarded 203.0.113.9 /shop/)" 403
 is "another visitor behind the same load balancer is not" "$(forwarded 203.0.113.10 /shop/)" 200
+status -H 'X-Forwarded-For: 203.0.113.11' -A 'Mozilla/5.0 (spa-api-recon)' http://127.0.0.1/api/products/ > /dev/null
+sleep 3
+is "ARTEX's recon User-Agent starts a block" "$(hlin actions --profile $profile | grep -c "block *203.0.113.11 *active")" 1
+is "and that address is refused" "$(forwarded 203.0.113.11 /shop/)" 403
 for word in admin archive config console debug docs health login old phpinfo.php server-status setup status test wp-login.php; do
     forwarded 203.0.113.20 "/$word" > /dev/null
 done
