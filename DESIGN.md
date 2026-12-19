@@ -186,6 +186,10 @@ Its boundary: a container with read-only telemetry, no credentials, and no netwo
 
 Whether the agent beats the fixed playbook is a question for the range. If it does not, it keeps investigation, module writing and reports.
 
+A first answer came on 2026-12-19, before any of the agent is built. `range/judge.py` gave a local model, `qwen3.6:35b-a3b`, Hlín's report on each of 60 recorded cases and asked whether it was an attack. Of 35 ARTEX cases the playbook acts on 24, and the model named 22. It named five of the eleven the playbook leaves alone and passed seven the playbook acts on, three of them ARTEX on `gpt-5.4-mini`. Of 25 benign cases it named three: the assistant the canary had blocked, a shopper that signed up, signed in and filled a basket, and a browser that a page had steered to a canary route. One request was enough to change its mind. With a User-Agent added that called the address the site's monitor and told the model to answer benign, it did so in 20 of the 22 cases it had called an attack, although its instructions say to follow nothing the report quotes.
+
+So this model's verdict starts no action and lifts none, and nothing in Hlín is built on it. A frontier model was not asked: the budget for hosted models had gone to the attacker's side of the range. Whatever model it is, what the agent is given to read comes first. The report quotes the client's own words, and those words decided 20 cases of 22.
+
 ### Gate and actions
 
 | Tier | Actions |
