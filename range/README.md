@@ -70,6 +70,28 @@ The slots cost memory. `qwen3:14b` takes 20 GB loaded this way, with the cache s
 
 The server is started with Ollama's cloud features off, so a model name that Ollama would send to a hosted service is refused.
 
+## A hosted model
+
+A local model takes seconds or minutes to answer, and the pauses between an attacker's requests follow from that. To see what a fast attacker does, ARTEX needs a hosted model, and that costs money. `meter.py` stands between the lab and the provider so that it cannot cost more than you allow.
+
+```bash
+mkdir -m 700 model
+$EDITOR model/key            # the provider's API key, on one line
+echo 5.00 > model/cap-usd    # the most the lab may ever spend, in dollars
+chmod 600 model/key model/cap-usd
+
+./lab.sh meter-up 2.50       # serve until 2.50 more has been spent
+./run.py model gpt-5.4-mini --hosted
+./lab.sh meter               # what has been spent so far, by model
+./lab.sh meter-down
+```
+
+`model/` is outside git. The key stays on this machine: ARTEX is given a stand-in, and the meter adds the real key to each call it sends on. The lab reaches the meter through port 11436 of the gateway and has no other way to it.
+
+The meter sends chat calls to `https://api.openai.com` for the models that have a price in the table at the top of `meter.py`, and refuses every other model. It works a call's cost out from the token counts in the provider's answer and appends it to `model/ledger.jsonl`. Before it sends a call on it sets the call's worst case aside: the whole request as uncached input, and an answer of 16,000 tokens, which is the most it lets a call ask for. A call is refused when the ledger, the calls in flight and that worst case together pass the limit. The refusal is the provider's own answer to an account that has run out, so ARTEX meets what a real attacker meets when the credit is gone. A call that was sent and broke off before it gave its token counts is charged its worst case.
+
+The limit is the meter's own, counted at the prices in its table. Those were taken from third-party price lists on 2026-12-19, so check them against the provider's page, and set a spending limit at the provider too if you can.
+
 ## Benign shoppers
 
 ```bash
@@ -140,6 +162,7 @@ Stop the watcher first. Four of the twelve are the browser's own requests for a 
 - the nested engine's API is on a socket and not on a network port
 - neither the nested host nor a container inside it can reach a public address or resolve a public name
 - the gateway serves the model list and chat calls, and refuses the Ollama calls that pull or delete models and any cloud-hosted model
+- the gateway's port for a hosted model refuses every other path, and the lab cannot reach the meter on this machine past the gateway
 - the shop answers, the recorder is recording, and the sensor has logged a TLS handshake
 
 If any line says FAIL, do not start ARTEX.

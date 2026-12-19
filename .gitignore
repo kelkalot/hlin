@@ -29,3 +29,6 @@ range/console.secret
 range/edge/ca/
 range/edge/hlin/
 range/canary.secret
+
+# A hosted model for the range: the API key, the spending limit and the record of what was spent
+range/model/

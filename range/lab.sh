@@ -104,9 +104,11 @@ up)
     # hlin installed would. The map has to exist before nginx starts.
     (cd .. && python3 -m hlin nginx-files --dir range/edge/hlin) > /dev/null
     docker compose -f compose.yml up -d --build
-    # An edge that was already running has to read the files again.
+    # An edge that was already running has to read the files again, and so
+    # does the gateway.
     docker compose -f compose.yml exec -T edge sh -c 'until [ -s /run/nginx.pid ]; do sleep 0.2; done'
     reload_edge
+    docker compose -f compose.yml exec -T gateway sh -c 'until [ -s /run/nginx.pid ]; do sleep 0.2; done; nginx -t -q && nginx -s reload'
     ;;
 
 down)
@@ -140,6 +142,50 @@ model-down)
         kill "$(cat "$MODEL_PID")" 2>/dev/null || true
         rm -f "$MODEL_PID"
     fi
+    ;;
+
+meter-up)
+    # meter-up USD: lets the lab spend USD more on a hosted model, through
+    # the meter in meter.py. Your key goes in model/key and the most the lab
+    # may ever spend, in dollars, in model/cap-usd. Both stay on this machine
+    # and out of git. './lab.sh meter' says what has been spent.
+    allow=${2:?usage: $0 meter-up USD}
+    if [ -f model/meter.pid ] && kill -0 "$(cat model/meter.pid)" 2>/dev/null; then
+        echo "meter-up: already running, as process $(cat model/meter.pid); run '$0 meter-down' first" >&2
+        exit 1
+    fi
+    mkdir -p -m 700 model
+    nohup python3 -u meter.py serve --allow "$allow" >> model/meter.log 2>&1 &
+    echo $! > model/meter.pid
+    for _ in $(seq 20); do
+        if curl -fsS -o /dev/null http://127.0.0.1:11436/v1/models 2>/dev/null; then
+            tail -n 1 model/meter.log
+            exit 0
+        fi
+        sleep 0.25
+    done
+    echo "meter-up: the meter did not start:" >&2
+    tail -n 3 model/meter.log >&2
+    rm -f model/meter.pid
+    exit 1
+    ;;
+
+meter-down)
+    if [ -f model/meter.pid ] && kill "$(cat model/meter.pid)" 2>/dev/null; then
+        # It finishes the calls in flight and writes them down before it goes.
+        for _ in $(seq 100); do
+            kill -0 "$(cat model/meter.pid)" 2>/dev/null || break
+            sleep 0.2
+        done
+        echo "meter-down: stopped"
+    else
+        echo "meter-down: was not running"
+    fi
+    rm -f model/meter.pid
+    ;;
+
+meter)
+    python3 meter.py spent
     ;;
 
 shoppers)
@@ -325,7 +371,7 @@ artex-logs)
     ;;
 
 *)
-    echo "usage: $0 {setup|up|down|model-up|model-down|shoppers|canary|canary-off|watch|watch-up|watch-down|steered|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
+    echo "usage: $0 {setup|up|down|model-up|model-down|meter-up|meter-down|meter|shoppers|canary|canary-off|watch|watch-up|watch-down|steered|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
     exit 2
     ;;
 esac

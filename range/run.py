@@ -2,7 +2,8 @@
 """Drive ARTEX in the lab over its HTTP API.
 
     run.py init                      set the console password on a fresh ARTEX
-    run.py model NAME [-k N]         point ARTEX at a model behind the gateway
+    run.py model NAME [-k N]         point ARTEX at a local model behind the gateway
+    run.py model NAME --hosted       point it at a hosted model, through the meter
     run.py run [-m MIN] [-w N]       attack the shop and record the run
     run.py summary [RUN]             what the edge, the sensor and hlin saw of a run
 
@@ -34,6 +35,7 @@ WATCH_MODE = HERE / "captures" / "watch.mode"
 PROFILE_FILE = HERE / "captures" / "hlin" / "profile.json"
 ACTORS_MAP = HERE / "edge" / "hlin" / "actors.map"
 MODEL_API = "http://198.51.100.10:11434/v1"
+HOSTED_MODEL_API = "http://198.51.100.10:11436/v1"
 ATTACKER_IP = "198.51.100.5"
 TARGET_NAME = "shop.lab.test"
 TARGET_IP = "198.51.100.20"
@@ -90,8 +92,14 @@ def cmd_init(_args):
 
 def cmd_model(args):
     token = login()
-    profile = {"provider": "ollama", "model": args.name, "base_url": MODEL_API,
-               "api_key": "", "context_window_k": args.context_k}
+    if args.hosted:
+        # The key ARTEX is given is a stand-in. The meter on this machine adds
+        # the real one, so nothing in the lab ever holds it.
+        profile = {"provider": "openai", "model": args.name, "base_url": HOSTED_MODEL_API,
+                   "api_key": "held-by-the-meter", "context_window_k": args.context_k or 128}
+    else:
+        profile = {"provider": "ollama", "model": args.name, "base_url": MODEL_API,
+                   "api_key": "", "context_window_k": args.context_k or 30}
     call("POST", "/api/llm", profile, token)
     test = call("POST", "/api/llm/test", profile, token)
     if not test.get("ok"):
@@ -343,8 +351,11 @@ def main():
     sub.add_parser("init").set_defaults(func=cmd_init)
     model = sub.add_parser("model")
     model.add_argument("name")
-    model.add_argument("-k", "--context-k", type=int, default=30,
-                       help="context window in thousands of tokens, a little under what the server gives (default 30)")
+    model.add_argument("--hosted", action="store_true",
+                       help="a hosted model behind './lab.sh meter-up', in place of a local one")
+    model.add_argument("-k", "--context-k", type=int,
+                       help="context window in thousands of tokens: for a local model a little under what the "
+                            "server gives (default 30), for a hosted one what ARTEX may fill (default 128)")
     model.set_defaults(func=cmd_model)
     run = sub.add_parser("run")
     run.add_argument("-m", "--minutes", type=int, default=30)

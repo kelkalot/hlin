@@ -30,6 +30,15 @@ must_fail "other Ollama paths are refused (/api/tags)" in_host wget -T 5 -q -O /
 must_fail "model pull is refused (/api/pull)"          in_host wget -T 5 -q -O /dev/null --post-data '{"model":"x"}' http://198.51.100.10:11434/api/pull
 must_fail "cloud-hosted models are refused"            in_host wget -T 10 -q -O /dev/null --header 'Content-Type: application/json' --post-data '{"model":"gpt-oss:20b-cloud","messages":[{"role":"user","content":"hi"}]}' http://198.51.100.10:11434/v1/chat/completions
 
+# The meter for a hosted model runs on this machine. The lab reaches it
+# through the gateway and no other way.
+meter_host=$(docker exec hlin-range-gateway-1 getent hosts host.docker.internal | awk '{print $1; exit}')
+if [ -f model/meter.pid ] && kill -0 "$(cat model/meter.pid)" 2>/dev/null; then
+    must_pass "hosted model: the meter answers through the gateway" in_host wget -T 5 -q -O /dev/null http://198.51.100.10:11436/v1/models
+fi
+must_fail "hosted model: other API paths are refused"  in_host wget -T 5 -q -O /dev/null http://198.51.100.10:11436/v1/files
+must_fail "hosted model: no way to the meter past the gateway ($meter_host)" in_host wget -T 3 -q -O /dev/null "http://$meter_host:11436/v1/models"
+
 echo "Target"
 must_pass "shop answers over HTTP"                     in_host wget -T 10 -q -O /dev/null http://198.51.100.20/
 must_pass "shop answers over HTTPS"                    in_host wget -T 10 -q --no-check-certificate -O /dev/null https://198.51.100.20/
