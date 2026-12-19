@@ -241,7 +241,7 @@ A slow lasts an hour and a block a day. `ACTION_SECONDS=120 ./lab.sh watch-up on
 
 A run's `run.json` records the canary routes that were planted when it started, and the mode and profile Hlín was watching with.
 
-With canaries planted the edge asks the shop not to compress and compresses itself, because nginx can only add the script to a page it receives uncompressed.
+The edge asks the shop not to compress and compresses itself, because nginx can only add the canary script to a page it receives uncompressed. The line for that is in [edge/nginx.conf](edge/nginx.conf), beside the other headers the edge sets for the shop. Until 2026-12-19 it came with Hlín's file for the location. In the lab on 2026-12-19, with the line in the edge's own configuration and none in Hlín's file, ARTEX's recon script was run by hand with Hlín in shadow mode: the page it was sent named the canary script, and it fetched that script and the planted one. The shoppers' browsers loaded the canary script with each page they opened, as before.
 
 ## A machine that is no website
 

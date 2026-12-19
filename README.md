@@ -59,7 +59,7 @@ On the host that runs nginx, as root. [tests/install/check.sh](tests/install/che
 
    It writes the files nginx reads to `/etc/nginx/hlin`, has nginx include the first of them, writes a profile in shadow mode to `/var/lib/hlin/profile.json`, and ends with a numbered list of what is left for you. Each step below is on that list, and after each you run `hlin setup` again: it reloads nginx, starts the service again and prints the list anew.
 
-2. Add the lines it prints to each server block Hlín is to protect, and run `hlin setup`. The service starts with this run. If nginx is behind a load balancer or a CDN, [Setting nginx up](#setting-nginx-up) has two more lines you need.
+2. Add the lines it prints to each server block Hlín is to protect, and run `hlin setup`. The service starts with this run. If nginx passes requests on to an application, setup prints one more line, and [Setting nginx up](#setting-nginx-up) says where it goes. If nginx is behind a load balancer or a CDN, that section has two more lines you need.
 
    ```nginx
    server {
@@ -332,7 +332,13 @@ Without this every request seems to come from the load balancer, and one action 
 
 A load balancer that ends TLS itself hides the visitor's handshake. The sensor then sees the load balancer's, so the handshake check does not work. Neither does refusing a TLS client. When the visitor's address comes from a header, as above, the log format leaves the list of ciphers out, because the handshake nginx saw was the load balancer's, and nothing is refused. If your load balancer ends TLS and hands the address over with the PROXY protocol instead, Hlín cannot tell, and you have to set `"moving_client": "none"` in the profile. A load balancer that passes TLS through to nginx needs neither.
 
-The last line adds the canary script to your pages. It also makes nginx ask your application for uncompressed pages, because nginx cannot add to a compressed one, so turn `gzip` on in nginx if your application was the one compressing.
+The last line adds the canary script to your pages. nginx can add it only to a page it has uncompressed. Where nginx serves the pages from files, nothing more is needed. Where it passes requests on to an application, the application has to be asked not to compress:
+
+```nginx
+proxy_set_header Accept-Encoding "";
+```
+
+Put that line where the location's other `proxy_set_header` lines are, or in the location if there are none anywhere. nginx hands `proxy_set_header` lines down from the `server` or `http` block only into a location that has none of its own, so a first one inside a location switches off every one set further out. Until 2026-12-19 Hlín's file for the location carried the line itself. On nginx 1.27.4, with `Host` and `X-Forwarded-For` set in the server block, the application was then sent `Host: 127.0.0.1:8081`, the address nginx reaches it at, and no `X-Forwarded-For`. Setup prints the line when it finds a `proxy_pass` anywhere in nginx's configuration and no such line anywhere, so on a host with several sites check the location yourself. Turn `gzip` on in nginx if your application was the one compressing.
 
 The setup was tested on nginx 1.22, 1.24, 1.26 and 1.27. The test range's [nginx.conf](range/edge/nginx.conf) is a complete example in front of a proxied application.
 
@@ -352,7 +358,7 @@ hlin setup --ssl-log /var/log/hlin-sensor/ssl.log --conn-log /var/log/hlin-senso
 
 The service runs as root, because it reads nginx's log, reloads nginx and loads the firewall's table. The unit lets it write in three places only: `/var/lib/hlin`, `/etc/nginx/hlin` and `/var/log/nginx`, the last because `nginx -t` opens nginx's logs. If the service does not stay up, setup prints the last lines of its journal.
 
-[tests/install/run.sh](tests/install/run.sh) goes through the install, `hlin setup` and this service on a fresh Debian 12, Ubuntu 24.04 and Debian 13. It checks that an address is slowed and then blocked, that a TLS client three blocked addresses share is refused while an address that used it an hour before stays served, that the watcher keeps reading after logrotate has rotated nginx's logs, that the service can load the firewall's table from inside its sandbox, that the firewall then drops what a blocked machine sends to the host, over IPv4 and IPv6, and what it sends on to a container behind the host, that the block is still in force, in nginx and in the firewall, after the host restarts, and that `undo --all` then empties nginx's list and the firewall's table.
+[tests/install/run.sh](tests/install/run.sh) goes through the install, `hlin setup` and this service on a fresh Debian 12, Ubuntu 24.04 and Debian 13. It checks that an address is slowed and then blocked, that a TLS client three blocked addresses share is refused while an address that used it an hour before stays served, that a page from an application behind nginx carries the canary script while the application is still sent the headers its server block sets, that the watcher keeps reading after logrotate has rotated nginx's logs, that the service can load the firewall's table from inside its sandbox, that the firewall then drops what a blocked machine sends to the host, over IPv4 and IPv6, and what it sends on to a container behind the host, that the block is still in force, in nginx and in the firewall, after the host restarts, and that `undo --all` then empties nginx's list and the firewall's table.
 
 ## Limits of the actions
 

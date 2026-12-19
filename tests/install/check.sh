@@ -105,14 +105,41 @@ server {
     root /var/www/html;
     access_log /var/log/nginx/hlin.log hlin;
 }
+# A third site, in front of an application, with its proxy headers set once
+# for the server block and none in the location.
+server {
+    listen 8082;
+    include /etc/nginx/hlin/server.conf;
+    access_log /var/log/nginx/hlin.log hlin;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header Accept-Encoding "";
+    location / {
+        include /etc/nginx/hlin/canary-inject*.conf;
+        proxy_pass http://127.0.0.1:8083;
+    }
+}
+# The application: a page that names two headers it was sent, compressed for
+# whoever asks. nginx passes requests on as HTTP/1.0.
+server {
+    listen 127.0.0.1:8083;
+    gzip on;
+    gzip_http_version 1.0;
+    gzip_min_length 0;
+    gzip_proxied any;
+    default_type text/html;
+    location / {
+        return 200 "<html><head><title>app</title></head><body>host=[$http_host] for=[$http_x_forwarded_for]</body></html>";
+    }
+}
 SITE
 mkdir -p /var/www/html/shop /var/www/html/api/products /var/www/html/account
 for page in index shop/index shop/cart api/products/index account/index; do
     echo "<html><head><title>$page</title></head><body><p>$page</p></body></html>" > /var/www/html/$page.html
 done
 hlin setup > /tmp/setup.out 2>&1 || bad "setup's second run failed: $(tail -n 3 /tmp/setup.out)"
-is "setup's second run finds the lines in one server block of two" \
-    "$(grep -c "1 of 2 server blocks include hlin's server.conf" /tmp/setup.out)" 1
+is "setup's second run finds the lines in two server blocks of four" \
+    "$(grep -c "2 of 4 server blocks include hlin's server.conf" /tmp/setup.out)" 1
 is "and starts the service" "$(systemctl is-active hlin)" active
 is "which the host starts with" "$(systemctl is-enabled hlin)" enabled
 is "its next step is the canary routes" "$(grep -c '^ *hlin canary --access-log /var/log/nginx/hlin.log --secret-file /var/lib/hlin/secret --out /etc/nginx/hlin$' /tmp/setup.out)" 1
@@ -133,6 +160,15 @@ is "all that is left is to end shadow mode" "$(grep '^  [0-9]\. ' /tmp/setup.out
 sleep 1
 is "the page carries the canary script" "$(curl -s http://127.0.0.1/ | grep -c 'routes\.[0-9a-f]*\.js')" 1
 is "so does the compressed page" "$(curl -s --compressed http://127.0.0.1/ | grep -c 'routes\.[0-9a-f]*\.js')" 1
+# hlin's file for the location used to set a proxy header of its own, and nginx
+# then left out the ones set in the server block.
+is "an application behind nginx compresses a page when asked" \
+    "$(curl -s -o /dev/null -D - -H 'Accept-Encoding: gzip' http://127.0.0.1:8083/ | grep -ci '^content-encoding: gzip')" 1
+proxied=$(curl -s --compressed -H 'Host: shop.example' http://127.0.0.1:8082/)
+is "its page carries the canary script too, for a visitor who asks for it compressed" \
+    "$(echo "$proxied" | grep -c 'routes\.[0-9a-f]*\.js')" 1
+is "and it is still sent the headers the server block sets, with the include in the location" \
+    "$(echo "$proxied" | grep -o 'host=\[[^]]*\] for=\[[^]]*\]')" "host=[shop.example] for=[127.0.0.1]"
 
 echo "== the service"
 sleep 1

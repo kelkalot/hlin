@@ -138,6 +138,21 @@ class AWebsite(Machine):
                       % (self.folder / "state", self.nginx), todo[1])
         self.assertEqual(len(todo), 4)
 
+    def test_a_site_that_proxies_is_told_where_the_line_for_uncompressed_pages_goes(self):
+        included = "include %s/canary-inject*.conf;\n            proxy_pass http://127.0.0.1:3000;" % self.nginx
+        self.protected_site(included)
+        todo = self.setup()
+        self.assertIn('add:\n        proxy_set_header Accept-Encoding "";\n', todo[0])
+        self.assertIn("a first such line inside a location switches off the ones set further out", todo[0])
+        self.protected_site(included + '\n            proxy_set_header Accept-Encoding "";')
+        self.assertNotIn("Accept-Encoding", "\n".join(self.setup()))
+
+    def test_a_site_that_proxies_gets_that_line_with_the_others_on_the_first_run(self):
+        self.site(location="proxy_pass http://127.0.0.1:3000;")
+        todo = self.setup()
+        self.assertIn("canary-inject*.conf;\n    and, because nginx passes requests on to an application:\n"
+                      '        proxy_set_header Accept-Encoding "";\n', todo[0])
+
     def test_once_the_canary_routes_are_planted_the_service_reads_them(self):
         self.protected_site("include %s/canary-inject*.conf;" % self.nginx)
         self.setup()
@@ -292,7 +307,17 @@ class ReadingTheConfiguration(unittest.TestCase):
                 }
             }""", "/etc/nginx/hlin/")
         self.assertEqual(found, {"http": False, "server_blocks": 2, "protected": 1,
-                                 "access_logs": ["/var/log/nginx/hlin.log"], "inject": True})
+                                 "access_logs": ["/var/log/nginx/hlin.log"], "inject": True,
+                                 "proxied": False, "uncompressed": False})
+
+    def test_it_sees_whether_nginx_proxies_and_whether_it_asks_for_uncompressed_pages(self):
+        proxied = "server { location / { proxy_pass http://127.0.0.1:3000; %s } }"
+        for line, asked in (("", False), ('proxy_set_header Accept-Encoding "";', True),
+                            ("proxy_set_header  Accept-Encoding  '' ;", True),
+                            ('# proxy_set_header Accept-Encoding "";', False),
+                            ("proxy_set_header Accept-Encoding gzip;", False)):
+            found = setup.read_configuration(proxied % line, "/etc/nginx/hlin")
+            self.assertEqual((found["proxied"], found["uncompressed"]), (True, asked), line)
 
 
 if __name__ == "__main__":

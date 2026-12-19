@@ -107,7 +107,14 @@ def cmd_nginx_files(args):
                 include %(at)s/canary-inject*.conf;
             }
         }
-    }""" % {"at": served_from})
+    }
+
+If nginx passes requests on to an application, also add, where that location's other
+proxy_set_header lines are, or in it if there are none anywhere:
+
+    proxy_set_header Accept-Encoding "";
+
+nginx can add the canary script only to a page the application sends uncompressed.""" % {"at": served_from})
 
 
 def clock(seconds):

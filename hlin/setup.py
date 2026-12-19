@@ -25,6 +25,13 @@ CONF_D = "/etc/nginx/conf.d"
 ACCESS_LOG = "/var/log/nginx/hlin.log"
 RELOAD = ["sh", "-c", "nginx -t -q && nginx -s reload"]
 SETTLE_SECONDS = 1.0    # a watcher that cannot start has given up by then
+# nginx hands proxy_set_header lines down into a location only if the location
+# has none of its own. hlin's file for the location therefore carries none,
+# and the operator puts this one where the others are.
+UNCOMPRESSED = ("        proxy_set_header Accept-Encoding \"\";\n"
+                "    nginx can add the canary script only to a page the application sends uncompressed. Put the\n"
+                "    line where that location's other proxy_set_header lines are, or in the location if there are\n"
+                "    none anywhere: a first such line inside a location switches off the ones set further out.")
 
 UNIT = """# Written by hlin setup, which writes it again on its next run.
 # What hlin finds and does is in the journal: journalctl -u hlin
@@ -82,6 +89,9 @@ def read_configuration(text, folder):
         "protected": len(re.findall(r"include\s+%s/server\.conf\s*;" % folder, text)),
         "access_logs": sorted(set(re.findall(r"access_log\s+(\S+)\s+hlin\s*;", text))),
         "inject": re.search(r"include\s+%s/canary-inject\*?[^;]*;" % folder, text) is not None,
+        # Whether nginx proxies to an application, and whether it asks one for uncompressed pages.
+        "proxied": re.search(r"\bproxy_pass\s", text) is not None,
+        "uncompressed": re.search(r"proxy_set_header\s+Accept-Encoding\s+(\"\"|'')\s*;", text) is not None,
     }
 
 
@@ -179,6 +189,8 @@ def run(args, say=print):
             todo.append("In the http block of nginx's configuration, add:\n"
                         "        include %s/http.conf;" % nginx_folder)
         inject = "        include %s/canary-inject*.conf;" % nginx_folder
+        if configuration["proxied"] and not configuration["uncompressed"]:
+            inject += "\n    and, because nginx passes requests on to an application:\n" + UNCOMPRESSED
         if not configuration["protected"] or not configuration["access_logs"]:
             todo.append("In each server block hlin is to protect, add:\n"
                         "        include %s/server.conf;\n"
@@ -186,6 +198,9 @@ def run(args, say=print):
                         "    and in the location that serves its pages:\n%s" % (nginx_folder, ACCESS_LOG, inject))
         elif not configuration["inject"]:
             todo.append("In the location that serves your pages, add:\n%s" % inject)
+        elif configuration["proxied"] and not configuration["uncompressed"]:
+            todo.append("nginx passes requests on to an application. For the location that serves your pages, "
+                        "add:\n" + UNCOMPRESSED)
 
     if wanted != given:
         # The profile may come to hold a webhook's secret address.

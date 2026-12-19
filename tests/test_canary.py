@@ -352,6 +352,13 @@ class Nginx(unittest.TestCase):
         self.assertIn("default_type application/javascript;", block)
         self.assertIn("return 200 '(self.webpackChunk=self.webpackChunk||[]).push([[%d],{}]);';" % made.chunk_id, block)
 
+    def test_the_file_for_the_location_sets_no_header_of_its_own(self):
+        # nginx hands proxy_set_header lines down only into a location that has none.
+        made = canary.make("a secret", REAL)
+        text = canary.nginx_inject(made)
+        self.assertNotIn("proxy_set_header", text)
+        self.assertIn("sub_filter '</head>' '<script src=\"%s\" defer></script></head>';" % made.script_path, text)
+
     def test_robots_txt_gets_one_line_for_the_script_and_names_no_route(self):
         made = canary.make("a secret", REAL)
         text = canary.robots_lines(made)
