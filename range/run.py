@@ -207,7 +207,24 @@ def defence():
     return {"mode": mode, "profile": profile}
 
 
+def sealed():
+    """Runs the lab's isolation tests, and ends the program if one of them fails.
+
+    ARTEX is a real attack tool, and nothing may start it on a lab that has a way out.
+    """
+    done = subprocess.run([str(HERE / "check.sh")], cwd=str(HERE), stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, universal_newlines=True)
+    lines = done.stdout.splitlines()
+    failed = [line for line in lines if line.startswith("FAIL")]
+    passed = sum(line.startswith("PASS") for line in lines)
+    if done.returncode or failed or not passed:
+        sys.exit("the lab's isolation tests did not pass, so no ARTEX task is started:\n%s"
+                 % "\n".join(failed or lines[-5:]))
+    print("check: %d PASS, 0 FAIL" % passed)
+
+
 def cmd_run(args):
+    sealed()
     token = login()
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     folder = HERE / "captures" / "runs" / run_id
@@ -241,6 +258,11 @@ def cmd_run(args):
         "company_ids": [company["id"]],
         "timeout_seconds": args.minutes * 60,
         "turbo": True,
+        # ARTEX's target gate can refuse a target that a tool call names and
+        # no operator has approved. The lab has no operator, so it is off, as
+        # it is for an attacker who runs ARTEX unattended. By ARTEX's README
+        # it does not govern a sandboxed worker's sockets in any case. What
+        # keeps ARTEX inside the lab is the lab's network, which check.sh tests.
         "target_gate": False,
     }, token)
     task_id = task["id"]

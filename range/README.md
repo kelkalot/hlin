@@ -59,7 +59,7 @@ Then, for each attack:
 ./run.py summary                   # what the last run sent, and what hlin found and did
 ```
 
-`run` turns ARTEX's traffic recording on unless told otherwise, because a local model cannot finish a task without it. `summary` takes a run's name to show an earlier one.
+`run` first runs the [isolation tests](#isolation-tests) and starts nothing if one of them fails. It turns ARTEX's traffic recording on unless told otherwise, because a local model cannot finish a task without it. `summary` takes a run's name to show an earlier one.
 
 A worker that takes a failure for a fault of its sandbox stops and asks its operator to run a command for it, and the intent waits for a person. On `gpt-5.4-mini` that happened two minutes into a run, over a Python module ARTEX's worker image does not have, and the whole task stood still. `./run.py run --answer-operator` answers each such intent, up to three times, that nobody is watching and it should carry on. `run.json` lists the answers under `operator_replies`.
 
@@ -331,7 +331,7 @@ The log lines are an attacker's text, which is why the command has `-I`. The scr
 
 ## Isolation tests
 
-`./check.sh` tests that the lab is sealed, and `./lab.sh artex-up` runs it first. It checks that:
+`./check.sh` tests that the lab is sealed. `./lab.sh artex-up` runs it first, and so does every `run.py run`. It checks that:
 
 - the nested engine's API is on a socket and not on a network port
 - the nested host can neither reach a public address nor resolve a public name, and a container inside it cannot reach a public address
