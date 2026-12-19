@@ -733,6 +733,35 @@ class NginxMap(unittest.TestCase):
             with open(os.path.join(folder, "exempt.map")) as handle:
                 self.assertEqual(handle.read().splitlines()[1:], ["127.0.0.0/8 1;"])
 
+    def test_the_enforcer_writes_the_marks_nginx_is_to_refuse_by_itself(self):
+        with tempfile.TemporaryDirectory() as folder:
+            settings = {"map_file": os.path.join(folder, "actors.map"), "reload": ["sh", "-c", "echo x >> %s/reloads" % folder]}
+            nginx.enforcer(settings, [], ["spa-api-recon"])([])
+            with open(os.path.join(folder, "marks.map")) as handle:
+                self.assertEqual(handle.read().splitlines()[1:], ['"~spa\\-api\\-recon" block;'])
+            nginx.enforcer(settings, [], ["spa-api-recon"])([])
+            with open(os.path.join(folder, "reloads")) as handle:
+                self.assertEqual(len(handle.readlines()), 1)
+            # A profile that no longer has nginx refuse the mark takes it out again.
+            nginx.enforcer(settings, [], [])([])
+            with open(os.path.join(folder, "marks.map")) as handle:
+                self.assertEqual(handle.read().splitlines()[1:], [])
+            with open(os.path.join(folder, "reloads")) as handle:
+                self.assertEqual(len(handle.readlines()), 2)
+
+    def test_a_mark_is_matched_as_text_and_cannot_end_its_line(self):
+        self.assertEqual(nginx.marks_map(['a.b"; } server {']).splitlines()[1:],
+                         ['"~a\\.b\\";\\ \\}\\ server\\ \\{" block;'])
+
+    def test_the_marks_are_refused_only_where_the_gate_would_block_for_them(self):
+        def profile(**settings):
+            return dict(gate.DEFAULTS, **settings)
+
+        self.assertEqual(gate.refused_marks(profile(actions="on")), ("spa-api-recon",))
+        self.assertEqual(gate.refused_marks(profile(actions="shadow")), ())
+        self.assertEqual(gate.refused_marks(profile(actions="on", playbook={"artex-user-agent": "slow"})), ())
+        self.assertEqual(gate.refused_marks(profile(actions="on", playbook={"artex-user-agent": "none"})), ())
+
     def test_a_reload_that_fails_takes_the_refused_client_back_out_of_the_files(self):
         with tempfile.TemporaryDirectory() as folder:
             nginx.write_files(folder)
@@ -794,13 +823,14 @@ class NginxMap(unittest.TestCase):
             self.counting(folder)([{"src": "198.51.100.5", "kind": "block"}])
             with open(map_file) as handle:
                 self.assertIn("198.51.100.5 block;", handle.read())
-            # The two files for refused clients are written with it, and no file is left half made.
-            self.assertEqual(sorted(os.listdir(folder)), ["actors.map", "clients.map", "exempt.map", "reloads"])
+            # The files for refused clients and marks are written with it, and no file is left half made.
+            self.assertEqual(sorted(os.listdir(folder)),
+                             ["actors.map", "clients.map", "exempt.map", "marks.map", "reloads"])
 
     def test_the_files_for_nginx_are_written_and_an_existing_map_is_kept(self):
         with tempfile.TemporaryDirectory() as folder:
             self.assertEqual(nginx.write_files(folder),
-                             ["http.conf", "server.conf", "actors.map", "clients.map", "exempt.map"])
+                             ["http.conf", "server.conf", "actors.map", "clients.map", "exempt.map", "marks.map"])
             with open(os.path.join(folder, "actors.map"), "w") as handle:
                 handle.write("198.51.100.5 block;\n")
             self.assertEqual(nginx.write_files(folder), ["http.conf", "server.conf"])

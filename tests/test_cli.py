@@ -169,6 +169,15 @@ class Commands(unittest.TestCase):
         self.assertNotIn("block;", (folder / "clients.map").read_text())
         self.assertEqual((folder / "exempt.map").read_text().splitlines()[1:], ["127.0.0.0/8 1;", "::1/128 1;"])
 
+    def test_nginx_refuses_artexs_mark_itself_while_actions_are_on_and_not_in_shadow_mode(self):
+        marks = Path(self.folder.name) / "marks.map"
+        self.write_profile(actions="on", nginx={"map_file": self.map_file, "reload": ["true"]})
+        self.watch_once()
+        self.assertEqual(marks.read_text().splitlines()[1:], ['"~spa\\-api\\-recon" block;'])
+        self.write_profile(actions="shadow", nginx={"map_file": self.map_file, "reload": ["true"]})
+        self.watch_once()
+        self.assertEqual(marks.read_text().splitlines()[1:], [])
+
     def test_a_client_that_is_not_refused_is_said_with_the_reason(self):
         self.write_profile(actions="on", nginx={"map_file": self.map_file, "reload": ["true"]})
         self.log_an_attacker_that_changes_address()

@@ -38,7 +38,7 @@ box_running() { [ -n "$(docker compose -f compose.yml --profile box ps -q box 2>
 # firewall table if the box is up. Nothing but a running watcher lets an
 # action expire, so one must not outlive its watcher.
 clear_actions() {
-    rm -f captures/hlin/actions.json edge/hlin/actors.map edge/hlin/clients.map edge/hlin/exempt.map
+    rm -f captures/hlin/actions.json edge/hlin/actors.map edge/hlin/clients.map edge/hlin/exempt.map edge/hlin/marks.map
     (cd .. && python3 -m hlin nginx-files --dir range/edge/hlin) > /dev/null
     reload_edge
     if box_running; then

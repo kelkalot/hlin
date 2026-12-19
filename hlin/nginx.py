@@ -7,6 +7,7 @@ connections.
 """
 import ipaddress
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -117,8 +118,8 @@ def write_whole(path, text):
 
 
 def write_files(folder, served_from=USUAL_FOLDER):
-    """Put http.conf and server.conf in `folder`, with an empty actors.map, clients.map and
-    exempt.map where it has none.
+    """Put http.conf and server.conf in `folder`, with an empty actors.map, clients.map,
+    exempt.map and marks.map where it has none.
 
     `served_from` is the path nginx knows the folder by, which differs from
     `folder` when nginx runs in a container. Returns the names written.
@@ -131,7 +132,7 @@ def write_files(folder, served_from=USUAL_FOLDER):
         write_whole(folder / name, text)
         written.append(name)
     for name, text in (("actors.map", actors_map([])), ("clients.map", clients.clients_map([])),
-                       ("exempt.map", clients.exempt_map([], []))):
+                       ("exempt.map", clients.exempt_map([], [])), ("marks.map", marks_map([]))):
         if not (folder / name).exists():
             write_whole(folder / name, text)
             written.append(name)
@@ -147,19 +148,29 @@ def actors_map(actions):
     return "".join(lines)
 
 
-def enforcer(settings, protected=()):
+def marks_map(marks):
+    """The text of marks.map: the User-Agent marks nginx refuses a request for, by itself."""
+    lines = ["# Written by hlin. Changes made here are overwritten.\n"]
+    # nginx matches a mark anywhere in the User-Agent, as the finding does.
+    lines += ['"~%s" block;\n' % re.escape(mark).replace('"', '\\"') for mark in sorted(marks)]
+    return "".join(lines)
+
+
+def enforcer(settings, protected=(), marks=()):
     """A function that puts a list of actions into force.
 
     `settings` is the profile's "nginx" section: "map_file" is where nginx
     reads the map of addresses from, and "reload" is the command that makes
-    it read again. The two files for refused clients go beside the map.
-    `protected` is the profile's protected list, which no refusal of a
-    client reaches.
+    it read again. The two files for refused clients and the one for
+    refused marks go beside the map. `protected` is the profile's protected
+    list, which no refusal of a client or of a mark reaches. `marks` are
+    the User-Agent marks nginx is to refuse by itself.
     """
     map_file = settings["map_file"]
     folder = os.path.dirname(map_file) or "."
     clients_file = os.path.join(folder, "clients.map")
     exempt_file = os.path.join(folder, "exempt.map")
+    marks_file = os.path.join(folder, "marks.map")
     reload_command = settings["reload"]
 
     def enforce(actions):
@@ -168,7 +179,7 @@ def enforcer(settings, protected=()):
         # already there and leaves nginx alone.
         refused = [action for action in actions if "client" in action]
         wanted = {map_file: actors_map(actions), clients_file: clients.clients_map(refused),
-                  exempt_file: clients.exempt_map(protected, refused)}
+                  exempt_file: clients.exempt_map(protected, refused), marks_file: marks_map(marks)}
         had = {}
         for path in wanted:
             try:

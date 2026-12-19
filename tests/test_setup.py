@@ -107,7 +107,7 @@ class AWebsite(Machine):
         self.site()
         todo = self.setup()
         self.assertEqual(sorted(os.listdir(self.nginx)),
-                         ["actors.map", "clients.map", "exempt.map", "http.conf", "server.conf"])
+                         ["actors.map", "clients.map", "exempt.map", "http.conf", "marks.map", "server.conf"])
         self.assertEqual((self.folder / "conf.d" / "hlin.conf").read_text(), "include %s/http.conf;\n" % self.nginx)
         self.assertEqual(self.profile(), {"actions": "shadow", "nginx": {
             "map_file": self.nginx + "/actors.map", "reload": ["sh", "-c", "nginx -t -q && nginx -s reload"]}})

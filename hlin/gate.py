@@ -18,7 +18,7 @@ import subprocess
 import time
 from contextlib import contextmanager
 
-from . import clients
+from . import artex, clients
 from .alerts import check as check_webhook
 from .sessions import SIGNALS
 
@@ -43,6 +43,9 @@ PLAYBOOK = {
     "port-sweep": "block",
 }
 STRENGTH = {"slow": 1, "block": 2}
+# The one finding a User-Agent settles by itself: a mark that ARTEX's own
+# tools carry and nothing else does.
+MARKED = "artex-user-agent"
 
 DEFAULTS = {
     # "shadow" records what would be done and does nothing. "on" does it.
@@ -71,6 +74,21 @@ DEFAULTS = {
 MOVING_ADDRESSES = 3
 MOVING_SECONDS = 60.0
 CLIENTS_WATCHED = 64
+
+
+def refused_marks(profile):
+    """The User-Agent marks the proxy refuses by itself under this profile.
+
+    A block of an address comes after the request that raised the finding,
+    and ARTEX's recon script has made all its requests by then. The proxy
+    can refuse such a request when it arrives. It does so only where the
+    gate would block for the mark anyway: with actions on, and with a
+    playbook that still blocks for it.
+    """
+    if profile["actions"] != "on" or dict(PLAYBOOK, **profile["playbook"]).get(MARKED) != "block":
+        return ()
+    return tuple(artex.USER_AGENT_MARKS)
+
 
 # An action is in force when its state is "active". The other states:
 #   shadow   recorded in shadow mode, never enforced

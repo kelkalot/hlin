@@ -140,7 +140,8 @@ fi
 rm -f $state/probe
 
 echo "== shadow mode"
-curl -s -o /dev/null -A 'Mozilla/5.0 (spa-api-recon)' "http://$me/api/products/"
+is "in shadow mode a request with ARTEX's recon User-Agent is answered like any other" \
+    "$(status -A 'Mozilla/5.0 (spa-api-recon)' "http://$me/api/products/")" "$(status "http://$me/api/products/")"
 sleep 3
 is "ARTEX's recon User-Agent is recorded as a block" "$(hlin actions --profile $profile | grep -c "block *$me *shadow")" 1
 is "and the address is still served" "$(status "http://$me/shop/")" 200
@@ -189,7 +190,10 @@ sleep 3
 is "which starts a block for the visitor's own address" "$(hlin actions --profile $profile | grep -c "block *203.0.113.9 *active")" 1
 is "that visitor is refused" "$(forwarded 203.0.113.9 /shop/)" 403
 is "another visitor behind the same load balancer is not" "$(forwarded 203.0.113.10 /shop/)" 200
-status -H 'X-Forwarded-For: 203.0.113.11' -A 'Mozilla/5.0 (spa-api-recon)' http://127.0.0.1/api/products/ > /dev/null
+is "with actions on nginx refuses ARTEX's recon User-Agent itself, on the first request" \
+    "$(status -H 'X-Forwarded-For: 203.0.113.11' -A 'Mozilla/5.0 (spa-api-recon)' http://127.0.0.1/api/products/)" 403
+is "a protected address is served with that User-Agent all the same" \
+    "$(status -A 'Mozilla/5.0 (spa-api-recon)' http://127.0.0.1/shop/)" 200
 sleep 3
 is "ARTEX's recon User-Agent starts a block" "$(hlin actions --profile $profile | grep -c "block *203.0.113.11 *active")" 1
 is "and that address is refused" "$(forwarded 203.0.113.11 /shop/)" 403

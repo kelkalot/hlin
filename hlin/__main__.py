@@ -342,7 +342,7 @@ def open_gate(profile_path, access_log=None):
     # before the switch to shadow expire from it.
     enforcers = []
     if "nginx" in profile:
-        enforcers.append(nginx.enforcer(profile["nginx"], profile["protected"]))
+        enforcers.append(nginx.enforcer(profile["nginx"], profile["protected"], gate.refused_marks(profile)))
     if "nftables" in profile:
         enforcers.append(nftables.enforcer(profile["nftables"]))
 
