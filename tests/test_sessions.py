@@ -619,7 +619,7 @@ class PortSweep(unittest.TestCase):
                          {ATTACKER: {}})
 
     def test_connections_that_reach_the_log_out_of_order_still_count(self):
-        # Zeek writes a refused connection down at once and an unanswered one seconds later.
+        # Zeek writes a connection down when it is over, so the log is not in the order they began.
         late = [connection(port, state="S0", start=2000000000.0) for port in range(1, 8)]
         early = [connection(port, start=2000000004.0) for port in range(8, 16)]
         sessions = Sessions()

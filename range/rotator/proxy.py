@@ -3,8 +3,9 @@
 Attackers rent this. A proxy service gives them one address to send their
 traffic to, and each connection leaves from another address of the service's
 pool, so the target never sees the same client twice in a row. ARTEX takes
-such a service as its global proxy, and every tool of its agent then goes
-through it. This is the lab's stand-in: it holds a few dozen addresses on
+such a service as its global proxy. In the lab that setting moved ARTEX's
+own client and not the tools of its sandboxed worker, as the range's README
+says. This is the lab's stand-in: it holds a few dozen addresses on
 the lab network and uses the next one for each connection it opens. A rented
 pool has thousands of addresses or more, so an address comes round again far
 sooner here than it would for a real attacker.

@@ -1,8 +1,8 @@
 # Test range
 
-A lab where ARTEX attacks a deliberately vulnerable shop while a recorder keeps what the attack looks like from the defender's side. Benign shoppers can use the shop at the same time. Nothing in it can reach the internet.
+A lab where ARTEX attacks a deliberately vulnerable shop while a recorder keeps what the attack looks like from the defender's side. Benign shoppers can use the shop at the same time. The lab's network has no route to the internet. Its one opening outward is a gateway that passes model calls to a model server on this machine, or to a meter here that sends them on to a hosted model. [Isolation tests](#isolation-tests) says what is checked, and names the one step that takes the nested engine online.
 
-It has been run on Docker Desktop 29.8 on an Apple Silicon Mac. Linux should work but is untested.
+It has been run on Docker Desktop 29.8 on an Apple Silicon Mac and nowhere else. On Linux with Docker Engine the gateway's `host.docker.internal` does not resolve as it stands, and [Why ARTEX runs in a nested engine](#why-artex-runs-in-a-nested-engine) has a second reason to be careful there.
 
 ## What runs where
 
@@ -32,6 +32,8 @@ The lab network is `internal`, so Docker gives it no route out. `198.51.100.0/24
 ## Why ARTEX runs in a nested engine
 
 ARTEX's task proxy refuses any address on its own Docker network, so the target cannot be a neighbour container. And its runner needs a Docker socket, which should not be the one that owns the rest of this machine's containers.
+
+The nested engine is a privileged container, as an engine inside a container has to be. On Docker Desktop that makes ARTEX's runner root in Docker's own virtual machine and not on your computer. On a Linux host with Docker Engine a privileged container can do what root on the host can, so run the range there only inside a virtual machine you can throw away.
 
 ## Running it
 
@@ -328,9 +330,9 @@ The log lines are an attacker's text, which is why the command has `-I`. The scr
 `./check.sh` tests that the lab is sealed, and `./lab.sh artex-up` runs it first. It checks that:
 
 - the nested engine's API is on a socket and not on a network port
-- neither the nested host nor a container inside it can reach a public address or resolve a public name
-- the gateway serves the model list and chat calls, and refuses the Ollama calls that pull or delete models and any cloud-hosted model
-- the gateway's port for a hosted model refuses every other path, and the lab cannot reach the meter on this machine past the gateway
+- the nested host can neither reach a public address nor resolve a public name, and a container inside it cannot reach a public address
+- the gateway serves the model list, and refuses Ollama's own list of models, a model pull and a chat call for a cloud-hosted model
+- the gateway's port for a hosted model refuses a path that is neither the model list nor a chat call, and the lab cannot reach the meter on this machine past the gateway
 - with the rotator up: the shop answers through it, two requests leave from two addresses, and it refuses the console, the model gateway and a public address
 - after `rotate-up`: three requests from the nested host reach the shop from more than one address, and the nested host still has no route to a public address
 - the shop answers, the recorder is recording, and the sensor has logged a TLS handshake

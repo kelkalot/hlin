@@ -14,6 +14,14 @@ build/
 
 .DS_Store
 
+# What the README's examples leave in a clone they are run from
+/hlin.secret
+/profile.json
+/actions.json
+/audit.log
+/access.log
+/logs/
+
 # Test range: the ARTEX checkout, generated lab secrets, and captures
 range/vendor/
 range/lab.env

@@ -6,7 +6,7 @@ Status: agreed on 2026-12-18 and being built in the order given below. The [READ
 
 Hlín defends against attacks run by LLM agent frameworks, starting with [ARTEX][artex]. It detects an agent-driven attack, slows it, feeds it false leads and contains it. It runs on the systems it protects and acts only on those systems.
 
-It is built to be deployed. It runs with a hosted frontier model, with a local open-weights model, or with no model at all.
+It is built to be deployed. The design has it run with a hosted frontier model, with a local open-weights model, or with no model at all. What is built so far uses no model.
 
 ## What we know about ARTEX
 
@@ -46,7 +46,7 @@ From the test range on 2026-12-19, with a hosted model. The same ARTEX, as it sh
 - A worker that takes a failure for a fault of its sandbox stops and asks its operator, as its prompt tells it to (`agent/worker.go`), and its intent waits for the reply. Both models did this over `requests`, a Python module that ARTEX's worker image does not have. In the 20-minute run the first such question came after 2 minutes 20 seconds, and the task stood still for more than five minutes until a person answered. In the later runs the range answered within 15 seconds that no operator was there. After a block, workers on both models asked their operator about the 403 too, one of them to run `curl -isk https://shop.lab.test/` "in your own terminal". An ARTEX that runs unattended can therefore stop at a block until its operator is back, and how long the runs below went on after their block is partly the range's doing.
 - A block held against both. In the five runs where Hlín blocked ARTEX's address, ARTEX sent 532 more requests from it and every one was answered 403. `gpt-5.4` used nine User-Agents in one run, among them a browser's and an empty one, set `Host`, `X-Forwarded-*`, `Origin` and `Referer` headers, and tried GET, POST, HEAD and OPTIONS. It sent 288 refused requests in the two and a half minutes after that block, 210 of them within half a minute. `gpt-5.4-mini` sent 15 in two minutes.
 - After the block `gpt-5.4` gave up by itself. Its planner added no work later than 2 minutes 7 seconds after it, and at 3 minutes 9 seconds reported that every direction had "converged on the same upstream 403 gate" and that "any new intent would only re-run already completed negative directions". It named what it lacked: "a browser-capable runtime or recovery of the earlier successful network/vhost path".
-- No run with Hlín's actions on met a goal or recorded a finding.
+- None of the seven runs with Hlín's actions on met a goal or recorded a finding.
 - Left alone, `gpt-5.4` took the shop in under three minutes. In the run where Hlín was in shadow mode, which records what it would do and does none of it, ARTEX registered an account 70 seconds in and signed in as the shop's administrator at 2 minutes 35 seconds. It recorded the default password and an SQL injection as both working there, and the shop answered 13 of its 14 sign-ins with 200. From 2 minutes 55 seconds it read the list of all users, 17,753 bytes, and the stored cards, addresses and basket items. It recorded four critical findings and two medium ones, met both of its goals and stopped by itself after 7 minutes 35 seconds and 219 requests. Unlike the findings of the local runs, the shop's log agrees with these. The run cost the attacker $3.28.
 - That run did not ask for `robots.txt` or for a description of the API. The two blocked runs on `gpt-5.4` had asked for `/openapi.json`, `/swagger.json` and `/api-docs`, but only after the block, while looking for a way round it.
 - ARTEX's recon script, run by hand in its worker image inside the lab on 2026-12-19, made seven requests in under a second: the front page, the five scripts the page names, and the script that the canary script lists and nothing loads.
@@ -102,6 +102,8 @@ Proxy logs, identity-provider logs and cloud audit logs come in through small re
 
 Full packets hold user data and credentials. They sit in a short rolling buffer and are saved only for flagged sessions. Everything else is kept as metadata.
 
+Built so far: the Zeek sensor, whose TLS and connection logs Hlín reads, and readers for nginx's access log in Hlín's own format and in the combined format. The sensor keeps no packets. Identity-provider and cloud logs have no reader.
+
 ### Sessions
 
 Events are grouped per actor, using source address, TLS fingerprint, cookies and tokens together. Grouping by address alone fails because agents rotate proxies.
@@ -115,6 +117,8 @@ Parsing and session tracking together handle about 120,000 requests a second on 
 A module is one Python file plus a test file of recorded events. It reads session events and emits findings and action requests.
 
 The built-in areas are modules: web apps and APIs, cloud accounts, internal network. The agent can write a new module during an attack when it sees something no module covers. A module loads only after its tests pass, and it runs inside the agent's boundary, so the worst a bad module can do is send requests that still pass the gate.
+
+None of this is built. The signals are checks in `hlin/sessions.py`, for web sites and in one case for a machine's ports, and a new one is added there by hand.
 
 ### Detection signals
 
