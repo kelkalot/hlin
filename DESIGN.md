@@ -197,7 +197,7 @@ A shadow period follows. The tool runs, records what it would have done, and tak
 
 A command line, plus a small dashboard served from the same process with no build step: live sessions with scores, actions with an undo button, the approval queue, and the modules. Alerts go to Slack, email and a SIEM.
 
-Built so far: the command line, the dashboard with flagged addresses and actions with undo, alerts to a Slack-format webhook, and the audit log as JSON lines for a SIEM to collect. `incident` prints everything one address did, with what it was sent and what Hlín did about it. `report`, `incident` and `canary` read the logs that logrotate and Zeek have put away as well as the current ones. A systemd unit runs the watcher. `tests/install/run.sh` installs all of it on a fresh Debian 12, Ubuntu 24.04 and Debian 13 and takes an address from a finding to a block, through a log rotation and a restart of the host.
+Built so far: the command line, the dashboard with flagged addresses and actions with undo, alerts to a Slack-format webhook, and the audit log as JSON lines for a SIEM to collect. `incident` prints everything one address did, with what it was sent and what Hlín did about it, and does the same for a refused TLS client across all the addresses it came from. `report`, `incident` and `canary` read the logs that logrotate and Zeek have put away as well as the current ones. A systemd unit runs the watcher. `tests/install/run.sh` installs all of it on a fresh Debian 12, Ubuntu 24.04 and Debian 13 and takes an address from a finding to a block, through a log rotation and a restart of the host.
 
 ## Where the line is
 

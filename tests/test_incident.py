@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from hlin import canary, events, incident
+from hlin import canary, clients, events, incident
 from hlin.sessions import Sessions
 
 DATA = Path(__file__).parent / "data"
@@ -104,6 +104,48 @@ class InOrder(unittest.TestCase):
         self.assertIn("its TLS client is not refused: more than 100 addresses", text)
 
 
+class OneClient(unittest.TestCase):
+    """The report on a TLS client that hlin refused: every address it came from, as one."""
+    NAME = "client-2268e9ba"
+
+    def requests(self):
+        return [request("/main.js", 1000.0, src="203.0.113.1"), request("/vendor.js", 1000.1, src="203.0.113.2"),
+                request("/a", 1000.2, src="203.0.113.3"), request("/b", 1000.3, src="203.0.113.3"),
+                request("/rest/user/login", 1060.0, status=403, method="POST", src="203.0.113.4")]
+
+    def test_it_counts_the_addresses_and_says_where_each_request_came_from(self):
+        text = "\n".join(incident.describe(self.NAME, self.requests()))
+        self.assertIn("%s: 5 requests from 4 addresses, 1970-01-01 00:16:40 to" % self.NAME, text)
+        self.assertIn("4 requests in 0.3 s  [curl/7.88.1]", text)
+        self.assertIn("            from 3 addresses", text)
+        self.assertIn("POST /rest/user/login  403  100 bytes  [curl/7.88.1]  from 203.0.113.4", text)
+
+    def test_a_burst_from_one_address_names_it(self):
+        burst = [request("/p%d" % n, 1000.0 + n / 10, src="203.0.113.3") for n in range(5)]
+        text = "\n".join(incident.describe(self.NAME, burst))
+        self.assertIn("%s: 5 requests from 1 address," % self.NAME, text)
+        self.assertIn("            from 203.0.113.3", text)
+
+    def test_what_hlin_did_names_the_address_it_blocked_and_how_many_stayed_served(self):
+        audit = [{"ts": 1001.0, "event": "action", "src": "203.0.113.1", "kind": "block", "state": "active",
+                  "expires": 87401.0},
+                 {"ts": 1001.5, "event": "action", "src": self.NAME, "kind": "block", "client": "AES128-SHA",
+                  "seen_from": ["203.0.113.1"], "except": ["203.0.113.9"], "state": "active", "expires": 4601.0},
+                 {"ts": 5000.0, "event": "skipped", "src": self.NAME, "seen_from": ["203.0.113.4"],
+                  "why": "its refusal was undone less than 60 minutes ago"}]
+        text = "\n".join(incident.describe(self.NAME, self.requests(), audit=audit))
+        self.assertIn("block of 203.0.113.1, until 1970-01-02 00:16:41 UTC", text)
+        self.assertIn("refused it from every address but the 1 that used it before, until 1970-01-01 01:16:41 UTC", text)
+        self.assertIn("not refused: its refusal was undone", text)
+        shadow = [dict(audit[1], state="shadow", **{"except": []})]
+        text = "\n".join(incident.describe(self.NAME, self.requests(), audit=shadow))
+        self.assertIn("would refuse it from every address, until", text)
+
+    def test_the_report_on_one_address_does_not_say_where_from(self):
+        text = "\n".join(incident.describe(ATTACKER, [request("/a"), request("/b", 1100.0)]))
+        self.assertNotIn("from", text.split("In order")[1])
+
+
 class Command(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -158,6 +200,56 @@ class Command(unittest.TestCase):
         # A regular of the client was served, and so was an address that came after the hour.
         self.assertNotIn(said, self.incident("203.0.113.8", "--profile", profile).stdout)
         self.assertNotIn(said, self.incident("203.0.113.9", "--profile", profile).stdout)
+
+    def with_a_refused_client(self):
+        """A log where four addresses come with one client, and an audit log in which it was refused."""
+        ciphers = "TLS_AES_256_GCM_SHA384:AES128-SHA"
+        name = clients.label(ciphers)
+        with open(self.new, "a") as handle:
+            for src, when, status in (("203.0.113.1", 1797634900.0, 200), ("203.0.113.7", 1797634900.5, 200),
+                                      ("203.0.113.8", 1797634950.0, 200), ("192.0.2.4", 1797634960.0, 200),
+                                      ("203.0.113.9", 1797635000.0, 403)):
+                handle.write(line("/.env", when=when, status=status, src=src)[:-1] + ',"ciphers":"%s"}\n' % ciphers)
+            handle.write(line("/shop", when=1797635000.0, src="203.0.113.50")[:-1] + ',"ciphers":"AES256-SHA"}\n')
+        profile = os.path.join(self.folder.name, "profile.json")
+        with open(profile, "w") as handle:
+            handle.write('{"protected": ["192.0.2.0/24"]}')
+        with open(os.path.join(self.folder.name, "audit.log"), "w") as handle:
+            handle.write(json.dumps({"ts": 1797634901.0, "event": "action", "id": 3, "src": "203.0.113.1",
+                                     "kind": "block", "state": "active", "expires": 1797721301.0}) + "\n")
+            handle.write(json.dumps({"ts": 1797634901.0, "event": "action", "id": 4, "src": name,
+                                     "kind": "block", "client": ciphers, "seen_from": ["203.0.113.1"],
+                                     "except": ["203.0.113.8"], "state": "active", "expires": 1797638501.0}) + "\n")
+            handle.write(json.dumps({"ts": 1797634902.0, "event": "action", "id": 5, "src": "203.0.113.50",
+                                     "kind": "slow", "state": "active", "expires": 1797638501.0}) + "\n")
+        return name, profile
+
+    def test_a_refused_client_is_reported_as_one_whatever_address_it_came_from(self):
+        name, profile = self.with_a_refused_client()
+        done = self.incident(name, "--profile", profile)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("%s: 3 requests from 3 addresses, 2026-12-18 23:01:40 to 2026-12-18 23:03:20 UTC" % name, done.stdout)
+        # One finding for the three addresses, and what was done about the client and about one of them.
+        self.assertIn("which holds secrets where it exists and which no page links to, from 3 addresses (3 times)",
+                      done.stdout)
+        self.assertIn("block of 203.0.113.1, until", done.stdout)
+        self.assertIn("refused it from every address but the 1 that used it before", done.stdout)
+        self.assertIn("403  GET  /.env  (once)", done.stdout)
+        self.assertIn("from 203.0.113.9", done.stdout)
+        # Its regular and the protected address were served, and another client's address is not its business.
+        self.assertIn("left out: 2 addresses that this client stayed served from", done.stdout)
+        for other in ("203.0.113.8", "192.0.2.4", "203.0.113.50", "slow"):
+            self.assertNotIn(other, done.stdout)
+
+    def test_without_a_profile_the_report_is_of_every_address_that_came_with_the_client(self):
+        name, _ = self.with_a_refused_client()
+        done = self.incident(name)
+        self.assertIn("%s: 5 requests from 5 addresses" % name, done.stdout)
+        self.assertIn("no profile given: this is every address that came with the client, its regulars among them",
+                      done.stdout)
+
+    def test_a_client_nobody_came_with_says_so(self):
+        self.assertIn("client-00000000: no requests in the log", self.incident("client-00000000").stdout)
 
     def test_an_address_with_no_requests_says_so(self):
         self.assertIn("203.0.113.1: no requests in the log", self.incident("203.0.113.1").stdout)

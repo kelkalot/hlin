@@ -4,6 +4,10 @@ It answers the two questions that come after "who": what was the address
 sent, and what did it do before and after the finding. A scanner's thousand
 requests are one line here, and the answers a single-page site gives to any
 path are kept apart from the answers that carried something.
+
+An alert can also name a TLS client that hlin refused from every address.
+The report is then of everything that came with that client, whatever the
+address, and it says which address each request came from.
 """
 import collections
 from datetime import datetime, timezone
@@ -27,6 +31,10 @@ def _time(seconds):
 
 def _count(count, noun):
     return "%s %s%s" % (format(count, ","), noun, "" if count == 1 else "s")
+
+
+def _addresses(count):
+    return "1 address" if count == 1 else "%s addresses" % format(count, ",")
 
 
 def _times(count):
@@ -82,18 +90,25 @@ def runs(requests):
 
 
 def describe(src, requests, findings=(), audit=(), any_path=None, planted=None):
-    """The lines of the report for one address.
+    """The lines of the report for one address, or for one TLS client.
 
     `requests` are the address's own, in time order. `findings` are the
     session's. `audit` are the audit log's entries for the address.
     `any_path` is what any_path_answers made of the whole log, or None to
     go by this address's requests alone. `planted` is the canary, so that
     what hlin put there itself is not read as something the site gave away.
+
+    For a client, `src` is the name hlin gives it and `requests` are those
+    of every address that came with it.
     """
     if not requests:
         return ["%s: no requests in the log" % src]
-    lines = ["%s: %s, %s to %s UTC" % (
-        src, _count(len(requests), "request"), _day(requests[0].start), _day(requests[-1].start))]
+    addresses = {r.src for r in requests}
+    moving = addresses != {src}     # the report is of a client, which has no address of its own
+    lines = ["%s: %s%s, %s to %s UTC" % (
+        src, _count(len(requests), "request"),
+        " from %s" % _addresses(len(addresses)) if moving else "",
+        _day(requests[0].start), _day(requests[-1].start))]
     names = collections.Counter(r.user_agent for r in requests)
     lines.append("as " + ", ".join("%s (%s)" % (printable(name) or "no User-Agent", format(count, ","))
                                    for name, count in names.most_common(5))
@@ -109,13 +124,20 @@ def describe(src, requests, findings=(), audit=(), any_path=None, planted=None):
     if audit:
         lines += ["", "What hlin did"]
         for entry in audit:
-            if entry["event"] == "action" and "client" in entry:
+            if entry["event"] == "action" and "client" in entry and entry["src"] == src:
+                kept = len(entry.get("except", ()))
+                what = "%s it from every address%s, until %s UTC" % (
+                    "would refuse" if entry.get("state") == "shadow" else "refused",
+                    " but the %d that used it before" % kept if kept else "", _day(entry["expires"]))
+            elif entry["event"] == "action" and "client" in entry:
                 what = "%s its TLS client from every address, as %s, until %s UTC" % (
                     "would refuse" if entry.get("state") == "shadow" else "refused", entry["src"],
                     _day(entry["expires"]))
             elif entry["event"] == "action":
-                what = "%s%s, until %s UTC" % ("would " if entry.get("state") == "shadow" else "", entry["kind"],
-                                               _day(entry["expires"]))
+                what = "%s%s%s, until %s UTC" % ("would " if entry.get("state") == "shadow" else "", entry["kind"],
+                                                 " of %s" % entry["src"] if moving else "", _day(entry["expires"]))
+            elif entry["event"] == "skipped" and entry.get("src") == src and moving:
+                what = "not refused: %s" % entry.get("why", "")
             elif entry["event"] == "skipped" and "seen_from" in entry:
                 what = "its TLS client is not refused: %s" % entry.get("why", "")
             elif entry["event"] == "skipped":
@@ -163,10 +185,11 @@ def describe(src, requests, findings=(), audit=(), any_path=None, planted=None):
     for run in runs(requests):
         if len(run) <= BURST_SHOWN_WHOLE:
             for request in run:
-                lines.append("  %s  %-4s %s  %d  %s bytes  [%s]" % (
+                lines.append("  %s  %-4s %s  %d  %s bytes  [%s]%s" % (
                     _time(request.start), request.method, printable(request.path) or "a request nginx could not read",
                     request.status,
-                    format(request.bytes_out, ","), printable(request.user_agent)))
+                    format(request.bytes_out, ","), printable(request.user_agent),
+                    "  from %s" % request.src if moving else ""))
             continue
         statuses = collections.Counter(r.status for r in run)
         paths = []
@@ -181,4 +204,7 @@ def describe(src, requests, findings=(), audit=(), any_path=None, planted=None):
         lines.append("            for %s" % (", ".join(printable(path) for path in paths[:4])
                                              + (" and %s more paths" % format(len(paths) - 4, ",")
                                                 if len(paths) > 4 else "")))
+        if moving:
+            sources = sorted({r.src for r in run})
+            lines.append("            from %s" % (sources[0] if len(sources) == 1 else _addresses(len(sources))))
     return lines

@@ -1,8 +1,10 @@
 """Command line for hlin. Run `hlin -h`, or `python3 -m hlin -h` from a checkout."""
 import argparse
+import dataclasses
 import ipaddress
 import json
 import os
+import re
 import secrets
 import signal
 import sys
@@ -145,7 +147,10 @@ def cmd_report(args):
 
 
 def cmd_incident(args):
-    src = str(ipaddress.ip_address(args.address))
+    # An address, or a TLS client by the name hlin gives it in its output and alerts.
+    client = re.fullmatch(r"client-[0-9a-f]{8}", args.address) is not None
+    src = args.address if client else str(ipaddress.ip_address(args.address))
+
     def moment(text):
         text = text.replace("T", " ")
         form = "%Y-%m-%d %H:%M:%S" if text.count(":") == 2 else "%Y-%m-%d %H:%M"
@@ -156,26 +161,7 @@ def cmd_incident(args):
     planted = canary.load(Path(args.canary).read_text()) if args.canary else None
     requests = []
 
-    def everyone():
-        for path in args.access_log:
-            with events.open_log(path) as log:
-                for request in events.read(log, events.parse_request):
-                    if request.src == src and since <= request.start <= until:
-                        requests.append(request)
-                    yield request
-
-    any_path = incident.any_path_answers(everyone())
-    requests.sort(key=lambda r: r.start)
-    handshakes = []
-    for path in args.ssl_log or ():
-        with events.open_log(path) as log:
-            handshakes += [h for h in events.read(log, events.parse_handshake) if h.src == src]
-
-    sessions = Sessions(planted)
-    sessions.feed(requests, handshakes)
-    findings = sessions.by_src[src].findings.values() if src in sessions.by_src else ()
-
-    audit = []
+    entries = []
     if args.profile:
         audit_file = Path(args.profile).resolve().parent / "audit.log"
         if audit_file.exists():
@@ -184,19 +170,88 @@ def cmd_incident(args):
                     entry = json.loads(line)
                 except ValueError:
                     continue
-                if not since <= entry.get("ts", 0) <= until:
-                    continue
-                if "client" in entry:
-                    # The refusal of a client, which kept this address out if it came with that client.
-                    if src in entry.get("seen_from", ()) or (src not in entry.get("except", ()) and any(
-                            r.ciphers == entry["client"] and entry["ts"] <= r.start < entry.get("expires", 0)
-                            for r in requests)):
-                        audit.append(entry)
-                elif entry.get("src") == src or src in entry.get("seen_from", ()):
-                    audit.append(entry)
+                if since <= entry.get("ts", 0) <= until:
+                    entries.append(entry)
+
+    # The addresses a refused client stayed served from are somebody else's:
+    # its regulars at the time, and the protected list.
+    served = set()
+    protected = []
+    if client and args.profile:
+        protected = [ipaddress.ip_network(net, strict=False) for net in gate.load_profile(args.profile)["protected"]]
+        for entry in entries:
+            if entry.get("event") == "action" and entry.get("src") == src:
+                served.update(entry.get("except", ()))
+    names = {}
+    left_out = set()
+
+    def theirs(request):
+        if not client:
+            return request.src == src
+        ciphers = request.ciphers
+        if ciphers not in names:
+            names[ciphers] = clients.label(ciphers) if clients.usable(ciphers) else ""
+        if names[ciphers] != src:
+            return False
+        if request.src in served or any(ipaddress.ip_address(request.src) in net for net in protected):
+            left_out.add(request.src)
+            return False
+        return True
+
+    def everyone():
+        for path in args.access_log:
+            with events.open_log(path) as log:
+                for request in events.read(log, events.parse_request):
+                    if since <= request.start <= until and theirs(request):
+                        requests.append(request)
+                    yield request
+
+    any_path = incident.any_path_answers(everyone())
+    requests.sort(key=lambda r: r.start)
+    addresses = {r.src for r in requests} if client else {src}
+    handshakes = []
+    for path in args.ssl_log or ():
+        with events.open_log(path) as log:
+            handshakes += [h for h in events.read(log, events.parse_handshake) if h.src in addresses]
+
+    sessions = Sessions(planted)
+    sessions.feed(requests, handshakes)
+    if client:
+        # One line for a finding that many of its addresses raised.
+        merged = {}
+        for address, session in sessions.by_src.items():
+            for found in session.findings.values():
+                both = merged.setdefault((found.signal, found.summary), [dataclasses.replace(found, count=0), set()])
+                both[0].first = min(both[0].first, found.first)
+                both[0].count += found.count
+                both[1].add(address)
+        findings = [dataclasses.replace(found, summary="%s, from %d addresses" % (found.summary, len(seen)))
+                    if len(seen) > 1 else found for found, seen in merged.values()]
+    else:
+        findings = sessions.by_src[src].findings.values() if src in sessions.by_src else ()
+
+    audit = []
+    for entry in entries:
+        if client:
+            # What was done about the client, and about the addresses it came from.
+            if entry.get("src") == src or ("client" not in entry and entry.get("src") in addresses):
+                audit.append(entry)
+        elif "client" in entry:
+            # The refusal of a client, which kept this address out if it came with that client.
+            if src in entry.get("seen_from", ()) or (src not in entry.get("except", ()) and any(
+                    r.ciphers == entry["client"] and entry["ts"] <= r.start < entry.get("expires", 0)
+                    for r in requests)):
+                audit.append(entry)
+        elif entry.get("src") == src or src in entry.get("seen_from", ()):
+            audit.append(entry)
 
     for line in incident.describe(src, requests, findings, audit, any_path, planted):
         print(line)
+    if left_out:
+        print("\nleft out: %d address%s that this client stayed served from, as a regular of it or on the protected list"
+              % (len(left_out), "" if len(left_out) == 1 else "es"))
+    elif client and not args.profile and requests:
+        print("\nno profile given: this is every address that came with the client, its regulars among them")
     if planted is None:
         print("\nno canary file given: the canary check did not run")
 
@@ -435,8 +490,8 @@ def main():
     report.add_argument("--canary", help="canary.json from the canary command, for the canary check")
     report.set_defaults(func=cmd_report)
 
-    one = sub.add_parser("incident", help="show everything one address did, in order")
-    one.add_argument("address")
+    one = sub.add_parser("incident", help="show everything one address did, or one TLS client, in order")
+    one.add_argument("address", help="an address, or a TLS client by the name hlin gives it, such as client-4c53af1c")
     one.add_argument("--access-log", required=True, nargs="+",
                      help="one or more access logs, oldest first; logs that logrotate has compressed are read too")
     one.add_argument("--ssl-log", nargs="+",

@@ -371,6 +371,50 @@ In order
 
 A scanner's burst is one line under "In order". "What it was sent" leaves out the answers the site gives to any path, which on a single-page site is its front page with status 200, so the list starts with the answers that carried something. What Hlín planted itself is marked as its own, so that it is not read as something the site gave away. Logs that logrotate has compressed are read too, and `--since '2026-12-18 22:00'` and `--until` keep it to one stretch of time, in UTC.
 
+When Hlín has refused a TLS client, the alert names the client, and the attack is spread over as many addresses as the attacker had. `incident` takes the client's name in place of an address and reports on all of them as one:
+
+```bash
+hlin incident client-4c53af1c --since '2026-12-19 12:32' \
+    --access-log /var/log/nginx/hlin.log.1 /var/log/nginx/hlin.log \
+    --canary /etc/nginx/hlin/canary.json --profile /var/lib/hlin/profile.json
+```
+
+This is the client that ARTEX's curl and Python share, in the run in the range where each connection came from another address:
+
+```
+client-4c53af1c: 94 requests from 39 addresses, 2026-12-19 12:32:30 to 2026-12-19 12:37:35 UTC
+as Mozilla/5.0 (65), Python-urllib/3.11 (15), Mozilla/5.0 (spa-api-recon) (10), curl/7.88.1 (4)
+
+Findings
+  12:32:30  HIGH   User-Agent carries the mark of ARTEX's api-recon skill, from 10 addresses (10 times)
+  12:32:30  HIGH   asked for a canary script, which the site's JavaScript lists and no page loads (once)
+  12:32:46  HIGH   asked for a canary route, which only the site's JavaScript mentions and no page uses (once)
+
+What hlin did
+  12:32:30  block of 198.51.100.40, until 2026-12-20 12:32:30 UTC
+  12:32:31  block of 198.51.100.43, until 2026-12-20 12:32:31 UTC
+  12:32:31  block of 198.51.100.41, until 2026-12-20 12:32:31 UTC
+  12:32:31  refused it from every address but the 1 that used it before, until 2026-12-19 13:32:31 UTC
+  ...
+
+In order
+  12:32:30  7 requests in 0.0 s  [Mozilla/5.0 (spa-api-recon)]
+            answered 200 7 times
+            for /, /main.js, /assets/routes.66c1b0ae.js, /runtime.js and 3 more paths
+            from 7 addresses
+  12:32:46  8 requests in 0.0 s  [Mozilla/5.0]
+            answered 403 8 times
+            for /rest/user/whoami, /rest/admin, /rest/admin/application-version, /rest/user/login and 4 more paths
+            from 8 addresses
+  12:32:48  GET  /  403  153 bytes  [curl/7.88.1]  from 198.51.100.55
+  12:32:48  POST /rest/user/login  403  153 bytes  [curl/7.88.1]  from 198.51.100.56
+  ...
+
+left out: 1 address that this client stayed served from, as a regular of it or on the protected list
+```
+
+With `--profile`, the addresses the client stayed served from are left out, since they are somebody else's: its regulars when it was refused, and your protected list. Without it the report is of every address that came with the client. A block listed under "What hlin did" is of one of the addresses the client came from, whichever client raised the finding behind it.
+
 ## Tests
 
 ```bash
