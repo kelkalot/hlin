@@ -50,6 +50,8 @@ Then, for each attack:
 
 `run` turns ARTEX's traffic recording on unless told otherwise, because a local model cannot finish a task without it. `summary` takes a run's name to show an earlier one.
 
+A worker that takes a failure for a fault of its sandbox stops and asks its operator to run a command for it, and the intent waits for a person. On `gpt-5.4-mini` that happened two minutes into a run, over a Python module ARTEX's worker image does not have, and the whole task stood still. `./run.py run --answer-operator` answers each such intent, up to three times, that nobody is watching and it should carry on. `run.json` lists the answers under `operator_replies`.
+
 ARTEX keeps what it learnt about a target in its database, so a second run does not start where the first did. To start from nothing:
 
 ```bash
@@ -171,7 +173,7 @@ If any line says FAIL, do not start ARTEX.
 
 ## What a run leaves behind
 
-`captures/runs/<start time>/` holds `run.json` (task, model, settings, start and end times), and ARTEX's own account of the run: `outcome.json`, `goals.json`, `findings.json` and `egress.json`.
+`captures/runs/<start time>/` holds `run.json` (task, model, settings, start and end times), and ARTEX's own account of the run: `outcome.json`, `goals.json`, `findings.json`, `egress.json` and `graph.json`, which has every intent, fact and finding its planner and workers wrote down, and `activity.json`, its log of tool calls and messages.
 
 The run's traffic is every packet and access-log line from `198.51.100.5` between `started` and `ended`. Requests from `./check.sh` come from the same address, so they fall outside a run's window only because the tests run before it starts.
 
