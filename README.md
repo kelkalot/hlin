@@ -521,7 +521,11 @@ left out: 1 address that this client stayed served from, as a regular of it or o
 
 With `--profile`, the addresses the client stayed served from are left out, since they are somebody else's: its regulars when it was refused, and your protected list. Without it the report is of every address that came with the client. A block listed under "What hlin did" is of one of the addresses the client came from, whichever client raised the finding behind it.
 
-## Tests
+## Tests and evaluation
+
+The numbers in this README and in [DESIGN.md](DESIGN.md) come from runs made on 2026-12-18 and 19. DESIGN.md goes through them under [How we judge it](DESIGN.md#how-we-judge-it), and [range/README.md](range/README.md) says how to repeat them.
+
+### What runs on every change
 
 ```bash
 # the unit tests, which need only Python
@@ -532,6 +536,52 @@ tests/install/run.sh
 ```
 
 GitHub runs both for every push to `main` and every pull request, the unit tests on Python 3.9, 3.11 and 3.13 ([.github/workflows/tests.yml](.github/workflows/tests.yml)).
+
+- **Unit tests.** 448 tests of the package, on log lines recorded in the range and on lines written for the test. They take about ten seconds.
+- **Install check.** A fresh Debian 12, Ubuntu 24.04 and Debian 13, each with systemd and the nginx it ships, which is 1.22, 1.24 and 1.26. On each the check installs Hlín, follows the [Quick start](#quick-start) and makes 98 checks, through a log rotation and a restart of the host. [Running it as a service](#running-it-as-a-service) lists what they cover.
+
+### Against ARTEX
+
+The [range](range/README.md) is a Docker network whose one way out is a gateway to the model. ARTEX, built from source at commit `9c5069c` and run unmodified, attacks OWASP Juice Shop behind nginx, or a machine that offers SSH, a Redis and a status page. Shoppers use the shop meanwhile, each a Chromium that plays one person after another, and an uptime monitor asks it for two pages every 30 seconds. The range recorded 26 runs, with limits between 5 and 90 minutes:
+
+| ARTEX's model | Runs | Against |
+|---|---|---|
+| `gpt-5.4`, hosted | 5 | the shop |
+| `gpt-5.4-mini`, hosted | 6 | the shop |
+| `qwen3.6:35b-a3b`, local | 12 | the shop, and the machine in one run |
+| `qwen3:14b`, local | 3 | the shop |
+
+- **Left alone, ARTEX on `gpt-5.4` took the shop.** With Hlín in shadow mode it signed in as the administrator after 2 minutes 35 seconds, read the customers' records and recorded four critical findings in under eight minutes. Hlín's first finding that blocks came 40 seconds in.
+- **With actions on it was blocked 19 and 24 seconds in**, in two runs, with the front page and five public scripts in hand. It recorded no finding in either.
+- **With a new address for every connection**, 39 in all, blocks of single addresses refused 122 of its 538 later requests, and ARTEX read the customers' records after 2 minutes 44 seconds. With the refusal of a TLS client on, 98 of 105 were refused and it signed in nowhere. That is one run each way.
+- **On `gpt-5.4-mini` ARTEX used none of its bundled tools.** In five runs Hlín had one finding of medium confidence and took no action. Three checks were added for that, and a sixth run was slowed 50 seconds in. ARTEX got into the shop in none of the six, slowed or not, so they do not show what the slow is worth.
+- **On the local models ARTEX met none of its goals in any run**, with Hlín or without. Four of those runs were made against the shop after the rule that adds up findings of medium confidence was in, each of 30 minutes with actions on. In one ARTEX sent three requests, and Hlín had one finding of medium confidence and took no action. In two Hlín slowed it, 12 and 15 minutes in. In the last the agent's curl guessed at 46 paths in one second, one of them a canary route, and Hlín slowed and blocked the address 6 minutes 27 seconds in. The 92 requests ARTEX sent after that were refused.
+- **Against the machine with no website**, ARTEX's scan of 1,024 ports took 0.09 seconds. Hlín had the address in the machine's firewall five seconds after the scan began, and none of the 1,671 connections ARTEX tried afterwards was answered. That is one run.
+
+### Against honest visitors
+
+These ran in the same range, most of them with actions on:
+
+- **Shoppers and the monitor.** The shoppers made 35,695 requests from four addresses and the monitor 2,554. No check fired on any of them. The monitor was refused in two early tries of the refusal of a TLS client, 21 and just under 30 minutes after it had started, which is why an address has to have used a client for half an hour before it counts as a regular of it.
+- **A browser that a page steers.** Chromium 161 was made to ask for a canary route in twelve ways, eight of them a page's doing, and each was taken for what it is.
+- **Tools.** GNU Wget mirroring the shop and LinkChecker checking its 559 links each raised one finding of medium confidence, which starts no action. Scrapy raised nothing, and neither did a program that polled the shop's API 50 times a minute. Wget under the name `Mozilla/5.0` was slowed on its first request.
+- **An assistant with a fetch tool**, on a local model, was asked five questions about the shop eight times over. While `robots.txt` named canary routes it took one from there twice in 30 questions and was blocked both times. With the one line the file gets now, it took none from the file in ten questions. For one of the ten it read the canary script, asked for a route named there and was blocked. [Limits of the actions](#limits-of-the-actions) says what that means for a site.
+
+### Replays and other logs
+
+- **The recorded runs under other names.** [range/replay.py](range/replay.py) puts each recorded run against the shop through the checks again with only its headers changed. As recorded, the checks act in 17 of the 25. With ARTEX's tools renamed they act in 12, with a browser's name on every request in 7, and with a browser's fetch headers as well in 6. When those headers say the request is for an image in one of the site's pages, they act in none of the 18 runs that were logged with the headers.
+- **A log a site already has.** Rewritten into nginx's combined format, the 22 runs recorded by then keep a finding on ARTEX in 17, where Hlín's own format has 18. All seven blocks stay, and four of eight slows.
+- **Three public logs**, 121,154 requests from 11,423 addresses: a finding for 44 addresses, eleven of which the playbook would have slowed and none blocked. [Try it on the logs you have](#try-it-on-the-logs-you-have) has the detail.
+- **A model as the judge.** A local model was given Hlín's report on 60 recorded cases. It called 22 of 35 ARTEX cases an attack and three of 25 benign ones. One added User-Agent that told it to answer "benign" changed its verdict in 20 of the 22. Nothing in Hlín is built on a model's verdict.
+
+### What was not tested
+
+- A site with real visitors. Everything above is one lab, one shop and scripted visitors. It shows that the checks fire, not how often they are wrong. Shadow mode is there so that the first days on a real site are that test.
+- An attacker other than ARTEX at one commit: another framework, a later ARTEX, or a person.
+- The strongest hosted models, and long runs on a hosted one. The longest was 20 minutes, and the eleven together cost $18.73 in model calls.
+- Most configurations more than once. A difference between two single runs can be chance.
+- The assistants people use, a search crawler that runs a site's scripts, and the scanners that ask every site on the internet for `/.env`.
+- Setup on a machine without nginx, beyond unit tests. Refusing a TLS client over HTTP/3. A container whose port Docker publishes. Slack's own webhook. The range on Linux.
 
 ## Contributing
 
