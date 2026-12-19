@@ -353,7 +353,7 @@ The run's traffic is every packet and access-log line from `198.51.100.5` betwee
 
 ## Limits
 
-- Only ARTEX's panel trusts the lab CA. With traffic capture on, which every run so far uses, tool traffic passes through the panel's recording proxy and verifies. With capture off, tools in the worker would meet a certificate error a public site would not give them.
+- Only ARTEX's panel trusts the lab CA. With traffic capture on, tool traffic passes through the panel's recording proxy and verifies. With capture off, which is how ARTEX ships and how 17 of the 26 runs were made, a tool in the worker that checks certificates meets an error a public site would not give it. ARTEX's recon script never checks. The lab kept ARTEX's own records of 19 of the runs: curl has `-k` in 13 of them, Python has the check switched off in 11, and a certificate error is named in one.
 - The box is a container, and Hlín's table sits in the container's own network namespace, put there by `nft` through `docker compose exec`. A real machine has one firewall for itself and for the containers it forwards to, and the chain for forwarded packets has not carried a packet here.
 - The benign traffic is the scripted shoppers, the monitor, the mirror, the four visitors above and the box's caretaker. The assistant is 85 lines around a local model, with one tool. The assistants people use have fetchers of their own, and none was run here. There are no ordinary scanners yet, and nothing like the background of scanners that a site on the internet gets all day from the same TLS libraries ARTEX's tools use.
 - Scrapy and LinkChecker do not read the inside of a script, and no crawler that does, or that runs the scripts as a search engine's does, has been run.
