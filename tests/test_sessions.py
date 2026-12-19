@@ -82,6 +82,26 @@ class Signals(unittest.TestCase):
             self.assertEqual(finding.confidence, "high")
             self.assertIn("a canary script, which the site's JavaScript lists and no page loads", finding.summary)
 
+    def test_one_canary_finding_names_each_kind_that_was_asked_for(self):
+        # In the range ARTEX asked for the script once and for routes 14 times, and the report said
+        # "asked for a canary script" 15 times.
+        script, route = self.canary.chunks[0], self.canary.routes[0]
+        sessions = Sessions(self.canary)
+        first = sessions.request(request(script, status=200))
+        self.assertEqual([finding.summary for _, finding in first],
+                         ["asked for a canary script, which the site's JavaScript lists and no page loads"])
+        self.assertEqual(sessions.request(request(route)), [])
+        sessions.request(request(route))
+        finding = sessions.by_src[ATTACKER].findings["canary"]
+        self.assertEqual(finding.count, 3)
+        self.assertEqual(finding.summary,
+                         "asked for a canary script, which the site's JavaScript lists and no page loads, "
+                         "and for a canary route, which only the site's JavaScript mentions and no page uses")
+        only = Sessions(self.canary)
+        only.feed([request(route), request(route)])
+        self.assertEqual(only.by_src[ATTACKER].findings["canary"].summary,
+                         "asked for a canary route, which only the site's JavaScript mentions and no page uses")
+
     def test_a_page_that_loads_the_script_is_not_held_against_its_visitor(self):
         sessions = Sessions(self.canary)
         sessions.feed([visit(self.canary.chunks[0], "cross-site", "script", "https://forum.example/thread/5", status=200)])

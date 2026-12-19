@@ -38,6 +38,11 @@ SWEEP_KEPT = 64
 # lists, which a page asks for by the dozen.
 SWEEP_PAGE_BYTES = 512
 HANDSHAKES_KEPT = 200000
+# What a canary finding says of each kind of canary an address asked for.
+CANARY_ASKED = {
+    "route": "a canary route, which only the site's JavaScript mentions and no page uses",
+    "script": "a canary script, which the site's JavaScript lists and no page loads",
+}
 
 
 @dataclass
@@ -92,6 +97,7 @@ class Session:
         self.fresh = []     # findings not yet handed to whoever is watching
         self._refused = collections.OrderedDict()   # path -> when its latest refused POSTs came
         self._answers = collections.deque(maxlen=SWEEP_KEPT)    # (when, answer, path) of the latest GETs
+        self._canaries = []     # the kinds of canary it asked for, in the order it first did
 
     def _found(self, signal, confidence, summary, request, sender=None):
         finding = self.findings.get(signal)
@@ -119,20 +125,15 @@ class Session:
         own = not asked_by_a_page(request, ja4)
 
         planted = canary.what(request.path) if canary is not None else None
-        if planted == "route":
-            if own:
-                self._found("canary", "high",
-                            "asked for a canary route, which only the site's JavaScript mentions and no page uses",
-                            request)
-            else:
-                self._a_page_asked("a canary route", request)
-        elif planted == "script":
-            if own:
-                self._found("canary", "high",
-                            "asked for a canary script, which the site's JavaScript lists and no page loads",
-                            request)
-            else:
-                self._a_page_asked("a canary script", request)
+        if planted and own:
+            if planted not in self._canaries:
+                self._canaries.append(planted)
+            self._found("canary", "high", "", request)
+            # One finding covers both kinds, so it names each kind the address has asked for.
+            self.findings["canary"].summary = "asked for " + ", and for ".join(
+                CANARY_ASKED[kind] for kind in self._canaries)
+        elif planted:
+            self._a_page_asked("a canary " + planted, request)
 
         if "/." in request.path or "%" in request.path:
             for name in plain(request.path).split("/"):
