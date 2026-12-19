@@ -134,11 +134,11 @@ class Signals(unittest.TestCase):
         self.assertEqual(finding.count, 3)
         self.assertEqual(finding.summary,
                          "asked for a canary script, which the site's JavaScript lists and no page loads, "
-                         "and for a canary route, which only the site's JavaScript mentions and no page uses")
+                         "and for a canary route, which no page of the site uses")
         only = Sessions(self.canary)
         only.feed([request(route), request(route)])
         self.assertEqual(only.by_src[ATTACKER].findings["canary"].summary,
-                         "asked for a canary route, which only the site's JavaScript mentions and no page uses")
+                         "asked for a canary route, which no page of the site uses")
 
     def test_a_page_that_loads_the_script_is_not_held_against_its_visitor(self):
         sessions = Sessions(self.canary)

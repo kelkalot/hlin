@@ -58,7 +58,7 @@ SEVERAL_SIGNS = 2
 SIGNS_SECONDS = 3600.0
 # What a canary finding says of each kind of canary an address asked for.
 CANARY_ASKED = {
-    "route": "a canary route, which only the site's JavaScript mentions and no page uses",
+    "route": "a canary route, which no page of the site uses",
     "script": "a canary script, which the site's JavaScript lists and no page loads",
 }
 

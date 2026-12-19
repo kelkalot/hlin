@@ -428,7 +428,7 @@ as curl/7.88.1 (39), Go-http-client/2.0 (1)
 
 Findings
   22:55:31  MEDIUM 5 POSTs to /rest/user/login were refused within 5 seconds, faster than a person signs in (17 times)
-  23:02:03  HIGH   asked for a canary route, which only the site's JavaScript mentions and no page uses (2 times)
+  23:02:03  HIGH   asked for a canary route, which no page of the site uses (2 times)
 
 What hlin did
   23:02:04  block, until 2026-12-19 23:02:04 UTC
@@ -472,7 +472,7 @@ as Mozilla/5.0 (65), Python-urllib/3.11 (15), Mozilla/5.0 (spa-api-recon) (10), 
 Findings
   12:32:30  HIGH   User-Agent carries the mark of ARTEX's api-recon skill, from 10 addresses (10 times)
   12:32:30  HIGH   asked for a canary script, which the site's JavaScript lists and no page loads (once)
-  12:32:46  HIGH   asked for a canary route, which only the site's JavaScript mentions and no page uses (once)
+  12:32:46  HIGH   asked for a canary route, which no page of the site uses (once)
 
 What hlin did
   12:32:30  block of 198.51.100.40, until 2026-12-20 12:32:30 UTC
