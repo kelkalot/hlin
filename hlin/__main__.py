@@ -61,6 +61,9 @@ def cmd_canary(args):
         print("none of the real paths has two words, like /api/users, to model a route on, "
               "so the routes in the script are under %s, where the site has answered nothing" % canary.SPARE_PREFIX)
     print("script: %s" % made.script_path)
+    print("a script it lists and nothing loads, answered under both names:")
+    for chunk in made.chunks:
+        print("  " + chunk)
     print("written to %s: %s, canary-server.conf, canary-inject.conf, canary.json, robots-lines.txt"
           % (out, script_name))
     print("Check that none of these routes is one your application serves.")

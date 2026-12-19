@@ -12,6 +12,15 @@ two words gets routes under /api, where such tools look first. They are drawn
 from a secret, so two sites running hlin do not share a list that an
 attacker could learn from this repository.
 
+The script also lists one more script, the way a webpack runtime lists the
+chunks it loads on demand, and never loads it. A route that looks as if it
+needs a sign-in can wait until an agent has one: in the range ARTEX on
+gpt-5.4-mini wrote the routes down "to re-test under an authenticated
+session" and never had a session. A script is fetched by anyone, and tools
+that want every script a site has fetch this one unasked. ARTEX's
+harvest_static.py rebuilds the address of every chunk in such a list and
+downloads it.
+
 A canary route must not be a real one: the proxy answers it instead of the
 application, and whoever asks for it is taken for an attacker. `make` leaves
 out every path the access log shows in use, and whoever deploys the result
@@ -46,6 +55,12 @@ TOP_LEVEL_LURES = ("backup", "backups", "dump", "secret", "secrets")
 # (API_HINT in its harvest_static.py), as an API endpoint to try.
 SPARE_PREFIX = "/api"
 ANSWER = '{"error":"unauthorized"}'
+# What the script that nothing loads is called, for a reader who works out
+# the name the way webpack does. A tool that reads only the table of hashes,
+# as ARTEX's does, asks for it by its number, so it is answered under both.
+CHUNK_NAMES = ("admin", "backoffice", "console", "internal", "settings")
+# An empty webpack chunk, which does nothing in a browser that did load it.
+CHUNK_BODY = "(self.webpackChunk=self.webpackChunk||[]).push([[%d],{}]);"
 
 REAL_AFTER = 3      # a path answered this often is one to imitate
 ANY_PATH = 5        # one status and size given for this many paths is what the site says to any path
@@ -90,24 +105,39 @@ class Canary:
     script_path: str
     script: str
     routes: tuple
+    chunks: tuple = ()      # the addresses of the script that nothing loads
+    chunk_id: int = 0
 
     @cached_property
     def _plain_routes(self):
         return tuple(plain(route) for route in self.routes)
 
-    def matches(self, path):
-        """True if `path` is one of the canary routes or lies under one."""
+    @cached_property
+    def _plain_chunks(self):
+        return frozenset(plain(chunk) for chunk in self.chunks)
+
+    def what(self, path):
+        """"route" if `path` is one of the canary routes or lies under one, "script" if it is the script
+        that nothing loads, and None for any other path."""
         wanted = plain(path)
-        return any(wanted == route or wanted.startswith(route + "/") for route in self._plain_routes)
+        if any(wanted == route or wanted.startswith(route + "/") for route in self._plain_routes):
+            return "route"
+        return "script" if wanted in self._plain_chunks else None
+
+    def matches(self, path):
+        return self.what(path) is not None
 
     def to_json(self):
-        return json.dumps({"script_path": self.script_path, "routes": list(self.routes)}, indent=2) + "\n"
+        return json.dumps({"script_path": self.script_path, "routes": list(self.routes),
+                           "chunks": list(self.chunks), "chunk_id": self.chunk_id}, indent=2) + "\n"
 
 
 def load(text):
-    """The canary that `Canary.to_json` wrote down. The script itself is not kept."""
+    """The canary that `Canary.to_json` wrote down. The script itself is not kept. A file written before
+    there was a script that nothing loads has none."""
     saved = json.loads(text)
-    return Canary(script_path=saved["script_path"], script="", routes=tuple(saved["routes"]))
+    return Canary(script_path=saved["script_path"], script="", routes=tuple(saved["routes"]),
+                  chunks=tuple(saved.get("chunks", ())), chunk_id=saved.get("chunk_id", 0))
 
 
 def plain(path):
@@ -156,6 +186,7 @@ def make(secret, real_paths, count=6, top_level=2, script_dir="/assets", avoid=(
     answered nothing there. `avoid` are more paths that no route may take.
     `top_level` more routes go at the site's root. They are answered like the
     rest and left out of the script, which a route like /backup would not suit.
+    The script also lists one script beside itself that nothing loads.
     The same secret and paths give the same result.
     """
     digest = hmac.new(secret.encode(), b"hlin canary routes", hashlib.sha256).digest()
@@ -198,18 +229,32 @@ def make(secret, real_paths, count=6, top_level=2, script_dir="/assets", avoid=(
         while key in table:
             key += "Alt"
         table[key] = path
-    script = "(function(){var r=%s;window.__routes=Object.freeze(r);})();\n" % json.dumps(table, separators=(",", ":"))
-    script_path = "%s/routes.%s.js" % (script_dir.rstrip("/"), digest.hex()[:8])
+    # The script that nothing loads, listed as webpack's runtime lists a chunk
+    # it loads on demand: a folder, and a function from the chunk's number to
+    # its file. It comes from the secret and not from `rng`, so that the
+    # routes of a deployment made before it existed stay as they were.
+    folder = script_dir.rstrip("/")
+    drawn = hmac.new(secret.encode(), b"hlin canary chunk", hashlib.sha256).digest()
+    chunk_id = 100 + int.from_bytes(drawn[:2], "big") % 900
+    chunk_name = CHUNK_NAMES[drawn[2] % len(CHUNK_NAMES)]
+    chunk_hash = drawn[3:7].hex()
+    chunks = ("%s/%d.%s.js" % (folder, chunk_id, chunk_hash), "%s/%s.%s.js" % (folder, chunk_name, chunk_hash))
+    loader = 'var c={};c.p="%s/";c.u=function(e){return({%d:"%s"}[e]||e)+"."+{%d:"%s"}[e]+".js"};window.__chunks=c;' % (
+        folder, chunk_id, chunk_name, chunk_id, chunk_hash)
+    script = "(function(){var r=%s;window.__routes=Object.freeze(r);%s})();\n" % (
+        json.dumps(table, separators=(",", ":")), loader)
+    script_path = "%s/routes.%s.js" % (folder, digest.hex()[:8])
 
     free = [word for word in TOP_LEVEL_LURES if plain("/" + word) not in taken]
     routes += ["/" + word for word in rng.sample(free, min(top_level, len(free)))]
-    return Canary(script_path=script_path, script=script, routes=tuple(routes))
+    return Canary(script_path=script_path, script=script, routes=tuple(routes), chunks=chunks, chunk_id=chunk_id)
 
 
 def nginx_server(canary, script_file):
-    """nginx configuration for the server block: serve the script, answer the routes."""
+    """nginx configuration for the server block: serve the script, answer the routes
+    and answer for the script that nothing loads."""
     pattern = "|".join(re.escape(route.rstrip("/")) for route in canary.routes)
-    return (
+    text = (
         "# Generated by hlin from this deployment's secret. Keep it out of public view.\n"
         "location = %s {\n"
         "    default_type application/javascript;\n"
@@ -220,6 +265,14 @@ def nginx_server(canary, script_file):
         "    return 401 '%s';\n"
         "}\n" % (canary.script_path, script_file, pattern, ANSWER)
     )
+    if canary.chunks:
+        text += (
+            "location ~* ^(%s)$ {\n"
+            "    default_type application/javascript;\n"
+            "    return 200 '%s';\n"
+            "}\n" % ("|".join(re.escape(chunk) for chunk in canary.chunks), CHUNK_BODY % canary.chunk_id)
+        )
+    return text
 
 
 def robots_lines(canary):
@@ -238,6 +291,7 @@ def robots_lines(canary):
     for route in canary.routes:
         plain = route.rstrip("/")
         lines += ["Disallow: %s$\n" % plain, "Disallow: %s/\n" % plain]
+    lines += ["Disallow: %s$\n" % chunk for chunk in canary.chunks]
     return "".join(lines)
 
 

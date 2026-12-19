@@ -74,6 +74,21 @@ class Signals(unittest.TestCase):
         finding = sessions.by_src[ATTACKER].findings["canary"]
         self.assertEqual((finding.confidence, finding.count), ("high", 1))
 
+    def test_the_script_that_nothing_loads_is_a_high_confidence_finding_under_both_names(self):
+        for chunk in self.canary.chunks:
+            sessions = Sessions(self.canary)
+            sessions.feed([request(chunk, agent="Python-urllib/3.11", status=200)])
+            finding = sessions.by_src[ATTACKER].findings["canary"]
+            self.assertEqual(finding.confidence, "high")
+            self.assertIn("a canary script, which the site's JavaScript lists and no page loads", finding.summary)
+
+    def test_a_page_that_loads_the_script_is_not_held_against_its_visitor(self):
+        sessions = Sessions(self.canary)
+        sessions.feed([visit(self.canary.chunks[0], "cross-site", "script", "https://forum.example/thread/5", status=200)])
+        found = sessions.by_src[VISITOR].findings
+        self.assertEqual(list(found), ["asked-by-a-page"])
+        self.assertIn("ask for a canary script", found["asked-by-a-page"].summary)
+
     def test_fetching_the_canary_script_is_not_a_finding(self):
         sessions = Sessions(self.canary)
         sessions.feed([request(self.canary.script_path, src=SHOPPERS[0], agent="Mozilla/5.0 Chrome/161.0.0.0")])

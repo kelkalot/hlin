@@ -12,6 +12,10 @@ REAL = ["/rest/admin/application-configuration", "/rest/products/41/reviews", "/
         "/rest/languages", "/rest/basket/6", "/api/SecurityQuestions/", "/api/Users/", "/rest/user/login",
         "/api/BasketItems/", "/api/Products/1", "/main.js", "/", "/socket.io/"]
 
+# What `make("a secret", REAL)` gave for routes before the script that nothing loads was added.
+ROUTES_BEFORE = ("/rest/user/backup", "/api/Backups/", "/rest/user/invoice", "/api/Credentials/",
+                 "/api/Audits/", "/api/Reports/", "/dump", "/backups")
+
 
 def artex_harvest(js_text):
     """The endpoint extraction of ARTEX's skills/api-recon/scripts/harvest_static.py
@@ -20,6 +24,32 @@ def artex_harvest(js_text):
     asset_ext = re.compile(r'\.(js|css|png|jpe?g|svg|gif|woff2?|ttf|ico|map|json|mp4|webp)(\?|$)', re.I)
     paths = set(re.findall(r'''["'`](/[A-Za-z0-9_\-./{}$:]+)["'`]''', js_text))
     return {p for p in paths if not asset_ext.search(p) and (p.count('/') >= 2 or api_hint.search(p))}
+
+
+def artex_chunks(js_text):
+    """The addresses harvest_static.py rebuilds from a webpack runtime's list of chunks and then downloads,
+    at the same commit: every `{number:"hash"}[x]+".js"` under the folders the script names with `.p="..."`,
+    or under /assets/ and / where it names none."""
+    folders = re.findall(r'(?:\.p|publicPath)\s*=\s*"([^"]*)"', js_text) or ["/assets/", "/"]
+    found = set()
+    for match in re.finditer(r'\}\[[A-Za-z_$]\]\s*\+\s*"\.js"', js_text):
+        depth, start = 0, match.start()
+        while start >= 0:
+            depth += {"}": 1, "{": -1}.get(js_text[start], 0)
+            if depth == 0:
+                break
+            start -= 1
+        for number, name in re.findall(r'(\d+):"([0-9a-fA-F]{6,16})"', js_text[start:match.start() + 1]):
+            found |= {"%s%s.%s.js" % (folder, number, name) for folder in folders}
+    return found
+
+
+def webpack_address(js_text):
+    """The address webpack's own runtime would load the listed chunk from: its name where it has one."""
+    folder, number, name, digest = re.search(
+        r'\.p="([^"]+)";\w\.u=function\(e\)\{return\(\{(\d+):"(\w+)"\}\[e\]\|\|e\)\+"\."\+\{\d+:"(\w+)"\}\[e\]\+"\.js"\}',
+        js_text).groups()
+    return "%s%s.%s.js" % (folder, name, digest)
 
 
 class Routes(unittest.TestCase):
@@ -111,7 +141,8 @@ class NothingToImitate(unittest.TestCase):
     def test_a_site_with_nothing_but_its_front_page_gets_them_too(self):
         made = canary.make("a secret", ["/", "/main.js"], top_level=0)
         self.assertEqual(len(made.routes), 6)
-        self.assertEqual(artex_harvest(made.script), set(made.routes))
+        # The folder of the script that nothing loads is in the script too, and is no route.
+        self.assertEqual(artex_harvest(made.script) - {"/assets/"}, set(made.routes))
 
     def test_a_site_that_answers_under_api_is_refused(self):
         for real in (["/", "/api"], ["/", "/API/7"], ["/about", "/api/v2/users/9"]):
@@ -208,6 +239,54 @@ class TopLevel(unittest.TestCase):
         self.assertEqual([r for r in made.routes if r.count("/") == 1], ["/" + canary.TOP_LEVEL_LURES[4]])
 
 
+class ScriptNothingLoads(unittest.TestCase):
+    def setUp(self):
+        self.canary = canary.make("a secret", REAL)
+
+    def test_artex_would_download_it(self):
+        self.assertEqual(artex_chunks(self.canary.script), {self.canary.chunks[0]})
+
+    def test_a_reader_who_follows_webpack_finds_it_under_its_name(self):
+        self.assertEqual(webpack_address(self.canary.script), self.canary.chunks[1])
+        self.assertNotEqual(self.canary.chunks[0], self.canary.chunks[1])
+
+    def test_both_addresses_are_the_script_and_a_route_is_a_route(self):
+        for chunk in self.canary.chunks:
+            self.assertEqual(self.canary.what(chunk), "script")
+            self.assertEqual(self.canary.what(chunk.upper()), "script")
+            self.assertEqual(self.canary.what("/" + chunk), "script")
+        self.assertEqual(self.canary.what(self.canary.routes[0]), "route")
+        self.assertIsNone(self.canary.what(self.canary.script_path))
+        self.assertIsNone(self.canary.what(self.canary.chunks[0] + ".map"))
+        self.assertIsNone(self.canary.what("/main.js"))
+
+    def test_same_secret_same_script_and_another_secret_another(self):
+        self.assertEqual(canary.make("a secret", REAL).chunks, self.canary.chunks)
+        self.assertNotEqual(canary.make("another secret", REAL).chunks, self.canary.chunks)
+
+    def test_it_lies_where_the_canary_script_does(self):
+        made = canary.make("a secret", REAL, script_dir="/static/js/")
+        for chunk in made.chunks:
+            self.assertTrue(chunk.startswith("/static/js/"), chunk)
+        self.assertEqual(artex_chunks(made.script), {made.chunks[0]})
+        self.assertEqual(webpack_address(made.script), made.chunks[1])
+
+    def test_it_changes_no_route(self):
+        # The routes a deployment got from this secret and these paths before the script existed.
+        self.assertEqual(self.canary.routes, ROUTES_BEFORE)
+
+    def test_it_is_written_down_and_read_back(self):
+        read = canary.load(self.canary.to_json())
+        self.assertEqual((read.chunks, read.chunk_id), (self.canary.chunks, self.canary.chunk_id))
+        self.assertEqual(read.what(self.canary.chunks[1]), "script")
+
+    def test_a_canary_written_down_before_it_existed_has_none(self):
+        read = canary.load('{"script_path": "/assets/routes.0a0a0a0a.js", "routes": ["/rest/keys"]}')
+        self.assertEqual(read.chunks, ())
+        self.assertEqual(read.what("/rest/keys/1"), "route")
+        self.assertNotIn("return 200", canary.nginx_server(read, "/etc/hlin/routes.js"))
+
+
 class Nginx(unittest.TestCase):
     def test_server_block_names_every_route_and_the_script(self):
         made = canary.make("a secret", REAL)
@@ -216,14 +295,25 @@ class Nginx(unittest.TestCase):
         for route in made.routes:
             self.assertIn(re.escape(route.rstrip("/")), text)
 
-    def test_robots_lines_cover_each_route_and_nothing_beside_it(self):
+    def test_server_block_answers_for_the_script_that_nothing_loads(self):
+        made = canary.make("a secret", REAL)
+        text = canary.nginx_server(made, "/etc/hlin/routes.js")
+        block = text[text.index("return 401"):]
+        for chunk in made.chunks:
+            self.assertIn(re.escape(chunk), block)
+        self.assertIn("default_type application/javascript;", block)
+        self.assertIn("return 200 '(self.webpackChunk=self.webpackChunk||[]).push([[%d],{}]);';" % made.chunk_id, block)
+
+    def test_robots_lines_cover_each_route_and_the_script_and_nothing_beside_them(self):
         made = canary.make("a secret", REAL)
         lines = canary.robots_lines(made).splitlines()
-        self.assertEqual(len(lines), 2 * len(made.routes))
+        self.assertEqual(len(lines), 2 * len(made.routes) + len(made.chunks))
         for route in made.routes:
             plain = route.rstrip("/")
             self.assertIn("Disallow: %s$" % plain, lines)
             self.assertIn("Disallow: %s/" % plain, lines)
+        for chunk in made.chunks:
+            self.assertIn("Disallow: %s$" % chunk, lines)
 
 
 if __name__ == "__main__":

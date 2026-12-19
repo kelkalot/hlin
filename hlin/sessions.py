@@ -118,13 +118,21 @@ class Session:
         self.requests += 1
         own = not asked_by_a_page(request, ja4)
 
-        if canary is not None and canary.matches(request.path):
+        planted = canary.what(request.path) if canary is not None else None
+        if planted == "route":
             if own:
                 self._found("canary", "high",
                             "asked for a canary route, which only the site's JavaScript mentions and no page uses",
                             request)
             else:
                 self._a_page_asked("a canary route", request)
+        elif planted == "script":
+            if own:
+                self._found("canary", "high",
+                            "asked for a canary script, which the site's JavaScript lists and no page loads",
+                            request)
+            else:
+                self._a_page_asked("a canary script", request)
 
         if "/." in request.path or "%" in request.path:
             for name in plain(request.path).split("/"):

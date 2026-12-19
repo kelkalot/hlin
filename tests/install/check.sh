@@ -176,6 +176,14 @@ status -H 'X-Forwarded-For: 203.0.113.11' -A 'Mozilla/5.0 (spa-api-recon)' http:
 sleep 3
 is "ARTEX's recon User-Agent starts a block" "$(hlin actions --profile $profile | grep -c "block *203.0.113.11 *active")" 1
 is "and that address is refused" "$(forwarded 203.0.113.11 /shop/)" 403
+# The script the canary script lists and no page loads, which needs no sign-in to fetch.
+chunk=$(python3 -c "import json; print(json.load(open('/etc/nginx/hlin/canary.json'))['chunks'][0])")
+is "the canary script lists a script that nothing loads" \
+    "$(curl -s "http://127.0.0.1$(python3 -c "import json; print(json.load(open('/etc/nginx/hlin/canary.json'))['script_path'])")" | grep -c "$(basename "$chunk" .js | cut -d. -f2)")" 1
+is "nginx answers for it, as a script" \
+    "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' -H 'X-Forwarded-For: 203.0.113.12' "http://127.0.0.1$chunk")" "200 application/javascript"
+sleep 3
+is "and asking for it starts a block" "$(hlin actions --profile $profile | grep -c "block *203.0.113.12 *active")" 1
 for word in admin archive config console debug docs health login old phpinfo.php server-status setup status test wp-login.php; do
     forwarded 203.0.113.20 "/$word" > /dev/null
 done
