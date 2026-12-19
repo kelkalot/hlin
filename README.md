@@ -109,7 +109,7 @@ The access log is one that nginx writes for Hlín in a JSON format of its own, s
 
 On everything the range has recorded of ARTEX and the shoppers so far, the report flags the attacker's address and neither of the two shoppers. That is one attacker's address with 2,168 requests, one target, and two shoppers with 14,009, so it shows the signals work, not how often they are wrong.
 
-It also misses things. On `gpt-5.4-mini` ARTEX wrote its own scripts, used none of the tools above and asked for no canary route. In four runs Hlín raised Norma's User-Agent and nothing else, which leads to no action and no alert. [DESIGN.md](DESIGN.md#open-questions) has what could count there.
+It also misses things. On `gpt-5.4-mini` ARTEX wrote its own scripts, used none of the tools above and asked for no canary route. In four runs Hlín raised Norma's User-Agent and nothing else, which leads to no action, and to an alert only if the profile [asks for one](#alerts). [DESIGN.md](DESIGN.md#open-questions) has what could count there.
 
 ## What it does about a finding
 
@@ -150,7 +150,7 @@ A profile is a JSON file:
 
 `"shadow"` is the default. Actions are recorded and not carried out, so you can see who would have been slowed or blocked before anyone is. `"on"` carries them out. `cap_per_hour`, `slow_seconds` and `block_seconds` can be set too.
 
-Every action stays inside four bounds. An address on the protected list is never acted on, so put your monitoring and your own offices there. At most 20 slows and 20 blocks start in an hour. Each action expires. Each can be undone:
+Every action stays inside four bounds. An address on the protected list is never acted on, so put your monitoring and your own offices there. At most 20 slows and 20 blocks start in an hour. When the protected list or the cap stops an action, `watch` prints `no action:` and the reason under the finding. Each action expires. Each can be undone:
 
 ```bash
 hlin actions --profile profile.json
@@ -242,6 +242,23 @@ Add a webhook to the profile, and `watch` posts a message there for each action 
 ```json
 "alerts": {"webhook": "https://hooks.slack.com/services/..."}
 ```
+
+A finding that starts no action is not sent unless you ask for it. Most findings at medium confidence are of that kind. On `gpt-5.4-mini` in the range they were all Hlín had: ARTEX read the shop for 20 minutes and raised nothing but the User-Agent of Norma's fetch tool. To be told of those too:
+
+```json
+"alerts": {"webhook": "https://hooks.slack.com/services/...", "findings": "medium"}
+```
+
+`"findings"` takes `"high"`, `"medium"` or `"note"`, and means findings of that confidence and above. A high finding is left with no action when its address is on the protected list, when the hour's cap is used up, or when your playbook maps it to `"none"`. The message says which:
+
+```
+hlin on proxy-1
+203.0.113.9  MEDIUM  User-Agent is that of the fetch tool in Norma, the agent library ARTEX is built on
+    GET /  [norma/0.4]
+    no action: the playbook has no action for this finding
+```
+
+An address is reported once for each kind of finding. On the internet a medium finding can still come often, because scanners guess at paths all day. `audit.log` has a line for every finding, so you can count what a day brings before you turn this on.
 
 The message is the JSON that Slack's incoming webhooks take. Messages are gathered for five seconds and sent as one, and cut off after 20 lines, so a wide attack does not flood the channel. Paths and User-Agents in a message are escaped, so an attacker cannot put a link or a channel mention in it.
 

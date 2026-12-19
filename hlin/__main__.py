@@ -194,8 +194,13 @@ def describe(action):
     return "action %d: %s" % (action["id"], what)
 
 
-def watch_round(watcher, the_gate, say, alert=None):
-    """Read what is new, report each finding, and let the gate act on it. `alert` is told of each action."""
+def watch_round(watcher, the_gate, say, alert=None, findings_from=None):
+    """Read what is new, report each finding, and let the gate act on it.
+
+    `alert` is told of each action. With `findings_from`, a confidence, it is
+    also told of each finding of that confidence or above that is left with
+    no action, which is every medium finding and a high one the bounds stop.
+    """
     for session, finding in watcher.step():
         say("%s UTC  %s  %s  %s\n    %s" % (
             clock(finding.first), session.src, finding.confidence.upper(), finding.summary, finding.examples[0]))
@@ -204,6 +209,15 @@ def watch_round(watcher, the_gate, say, alert=None):
             say("    " + describe(action))
             if alert:
                 alert("%s\n    %s\n    %s" % (describe(action), finding.summary, finding.examples[0]))
+        elif the_gate and the_gate.left_alone:
+            if the_gate.left_alone != gate.NO_ROW:
+                # The playbook had an action for it and a bound stopped it.
+                say("    no action: " + the_gate.left_alone)
+            if alert and findings_from and (gate.CONFIDENCE.index(finding.confidence)
+                                            >= gate.CONFIDENCE.index(findings_from)):
+                alert("%s  %s  %s\n    %s\n    no action: %s" % (
+                    session.src, finding.confidence.upper(), finding.summary, finding.examples[0],
+                    the_gate.left_alone))
     if the_gate:
         the_gate.sync()
 
@@ -240,10 +254,13 @@ def cmd_watch(args):
         say("dashboard: %s" % board.url())
 
     notes = None
+    findings_from = None
     if the_gate and "alerts" in the_gate.profile:
         notes = alerts.Alerts(the_gate.profile["alerts"]["webhook"])
         notes.start()
-        say("alerts go to the profile's webhook")
+        findings_from = the_gate.profile["alerts"].get("findings")
+        say("alerts go to the profile's webhook: each action%s" % (
+            ", and each finding from %s confidence up that starts none" % findings_from if findings_from else ""))
 
     # A service manager stops a service with SIGTERM. Taken as Ctrl-C is, it
     # lets the alerts still waiting go out.
@@ -258,7 +275,7 @@ def cmd_watch(args):
     unread_tell_at = 0
     try:
         while True:
-            watch_round(watcher, the_gate, say, notes.add if notes else None)
+            watch_round(watcher, the_gate, say, notes.add if notes else None, findings_from)
             # A watcher that cannot read its log finds nothing and looks the
             # same as a quiet day, so it says so: at once, then once an hour.
             unread = watcher.skipped.count

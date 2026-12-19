@@ -58,6 +58,10 @@ OPEN = (IN_FORCE, "shadow")
 KEEP_ENDED_SECONDS = 24 * 3600
 # How long to wait before handing the proxy its actions again after it refused them.
 RETRY_SECONDS = 10
+# A finding's confidence, lowest first. A profile's alerts can ask to be told
+# of findings that start no action, from one of these up.
+CONFIDENCE = ("note", "medium", "high")
+NO_ROW = "the playbook has no action for this finding"
 
 
 def load_profile(path):
@@ -83,6 +87,12 @@ def load_profile(path):
         if not isinstance(webhook, str):
             raise ValueError('the profile\'s "alerts" section needs "webhook", an address to post to')
         check_webhook(webhook)
+        unknown = set(profile["alerts"]) - {"webhook", "findings"}
+        if unknown:
+            raise ValueError('unknown settings in the profile\'s "alerts" section: %s' % ", ".join(sorted(unknown)))
+        if profile["alerts"].get("findings", "high") not in CONFIDENCE:
+            raise ValueError('"findings" in the profile\'s "alerts" section says from which confidence up a finding '
+                             'that starts no action is alerted: "high", "medium" or "note"')
     if "nginx" in profile:
         settings = profile["nginx"]
         command = settings.get("reload") if isinstance(settings, dict) else None
@@ -106,6 +116,7 @@ class Gate:
         self.problem = None          # why the proxy is out of step, if it is
         self.carried_out = {}        # address -> (kind, since when the proxy has had it)
         self._retry_at = 0
+        self.left_alone = None       # why the last finding considered has no action behind it, if it has none
 
     # -- state on disk ------------------------------------------------------
 
@@ -147,18 +158,28 @@ class Gate:
     # -- decisions ----------------------------------------------------------
 
     def consider(self, src, finding):
-        """Record a new finding, and act on it if the playbook and the bounds allow. Returns the action or None."""
+        """Record a new finding, and act on it if the playbook and the bounds allow. Returns the action or None.
+
+        When nothing is done and no earlier action covers the address either,
+        `left_alone` says why.
+        """
         self._audit("finding", src=src, signal=finding.signal, confidence=finding.confidence,
                     summary=finding.summary, seen=finding.first, example=(finding.examples or [None])[0])
+        # An address that already has an action at least as strong is not left alone.
+        self.left_alone = None
         kind = self._playbook.get(finding.signal, "none")
+        shadow = self.profile["actions"] == "shadow"
         if kind == "none":
+            if not any(a["src"] == src and a["state"] in OPEN and (shadow or a["state"] == IN_FORCE)
+                       for a in self.actions()):
+                self.left_alone = NO_ROW
             return None
         now = self._clock()
         if any(ipaddress.ip_address(src) in network for network in self._protected):
+            self.left_alone = "the address is on the protected list"
             self._audit("skipped", src=src, signal=finding.signal, why="address is on the protected list")
             return None
 
-        shadow = self.profile["actions"] == "shadow"
         with self._state() as state:
             actions = state["actions"]
             current = [a for a in actions if a["src"] == src and a["state"] in OPEN]
@@ -169,8 +190,8 @@ class Gate:
             recent = sum(1 for a in actions
                          if a["kind"] == kind and a.get("shadow", False) == shadow and now - a["created"] < 3600)
             if recent >= self.profile["cap_per_hour"]:
-                self._audit("skipped", src=src, signal=finding.signal,
-                            why="%d %ss in the last hour, the cap is %d" % (recent, kind, self.profile["cap_per_hour"]))
+                self.left_alone = "%d %ss in the last hour, the cap is %d" % (recent, kind, self.profile["cap_per_hour"])
+                self._audit("skipped", src=src, signal=finding.signal, why=self.left_alone)
                 return None
 
             for old in current:

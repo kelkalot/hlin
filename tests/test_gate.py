@@ -105,6 +105,31 @@ class Bounds(GateCase):
         self.now += 3601
         self.assertIsNotNone(g.consider("203.0.113.3", finding("canary")))
 
+    def test_the_gate_says_why_a_finding_is_left_with_no_action(self):
+        g = self.gate(cap_per_hour=1, protected=["198.51.100.0/28"])
+        g.consider("203.0.113.1", finding("norma-user-agent", "medium"))
+        self.assertEqual(g.left_alone, gate.NO_ROW)
+        g.consider(ATTACKER, finding("canary"))
+        self.assertEqual(g.left_alone, "the address is on the protected list")
+        self.assertIsNotNone(g.consider("203.0.113.1", finding("canary")))
+        self.assertIsNone(g.left_alone)
+        g.consider("203.0.113.2", finding("canary"))
+        self.assertEqual(g.left_alone, "1 blocks in the last hour, the cap is 1")
+
+    def test_an_address_that_is_blocked_already_is_not_left_alone(self):
+        g = self.gate()
+        g.consider(ATTACKER, finding("canary"))
+        self.assertIsNone(g.consider(ATTACKER, finding("scanner-user-agent")))
+        self.assertIsNone(g.left_alone)
+        self.assertIsNone(g.consider(ATTACKER, finding("norma-user-agent", "medium")))
+        self.assertIsNone(g.left_alone)
+
+    def test_what_shadow_mode_recorded_does_not_cover_an_address_once_actions_are_on(self):
+        self.gate(actions="shadow").consider(ATTACKER, finding("canary"))
+        g = self.gate()
+        g.consider(ATTACKER, finding("norma-user-agent", "medium"))
+        self.assertEqual(g.left_alone, gate.NO_ROW)
+
     def test_slows_cannot_use_up_the_blocks(self):
         g = self.gate(cap_per_hour=2)
         for last in (1, 2, 3):
@@ -248,6 +273,15 @@ class Profile(GateCase):
             gate.load_profile(self.write({"playbook": {"tls-mismatch": "slow"}}))
         with self.assertRaisesRegex(ValueError, "tarpit"):
             gate.load_profile(self.write({"playbook": {"canary": "tarpit"}}))
+
+    def test_alerts_can_ask_for_findings_from_a_confidence_up(self):
+        webhook = "https://hooks.example/secret"
+        profile = gate.load_profile(self.write({"alerts": {"webhook": webhook, "findings": "medium"}}))
+        self.assertEqual(profile["alerts"]["findings"], "medium")
+        with self.assertRaisesRegex(ValueError, '"high", "medium" or "note"'):
+            gate.load_profile(self.write({"alerts": {"webhook": webhook, "findings": "all"}}))
+        with self.assertRaisesRegex(ValueError, "finding"):
+            gate.load_profile(self.write({"alerts": {"webhook": webhook, "finding": "medium"}}))
 
     def test_a_misspelt_setting_is_refused(self):
         with self.assertRaises(ValueError):

@@ -34,12 +34,19 @@ class Commands(unittest.TestCase):
         with open(self.profile, "w") as handle:
             json.dump(settings, handle)
 
-    def watch_once(self, alert=None, canary=None):
+    def watch_once(self, alert=None, canary=None, findings_from=None):
         said = []
         watcher = watch.Watcher(self.access, canary=canary, from_start=True)
         self.addCleanup(watcher.close)
-        cli.watch_round(watcher, cli.open_gate(self.profile), said.append, alert)
+        cli.watch_round(watcher, cli.open_gate(self.profile), said.append, alert, findings_from)
         return "\n".join(said)
+
+    def log_a_fetch_by_an_agent(self, src="203.0.113.9"):
+        """One request with the User-Agent of Norma's fetch tool, which is a medium finding with no action."""
+        with open(self.access, "w") as handle:
+            handle.write('{"ts":2000000000,"src":"%s","sport":"4000","method":"GET","proto":"HTTP/2.0",'
+                         '"host":"shop.lab.test","uri":"/","status":"200","bytes_in":50,"bytes_out":900,"rt":0.0,'
+                         '"ua":"norma/0.4","tls":"TLSv1.3","fetch_site":"","fetch_dest":"","referer":""}\n' % src)
 
     def command(self, *words):
         return subprocess.run([sys.executable, "-m", "hlin"] + list(words) + ["--profile", self.profile],
@@ -108,6 +115,75 @@ class Commands(unittest.TestCase):
         self.assertIn("action 1: block %s until" % ATTACKER, lines[0])
         self.assertIn("api-recon", lines[1])
         self.assertIn("spa-api-recon", lines[2])
+
+    def test_a_finding_with_no_action_is_alerted_only_when_the_profile_asks(self):
+        self.log_a_fetch_by_an_agent()
+        self.write_profile()
+        alerted = []
+        self.assertIn("MEDIUM", self.watch_once(alerted.append))
+        self.assertEqual(alerted, [])
+
+    def test_a_finding_with_no_action_is_alerted_from_the_confidence_asked_for(self):
+        self.log_a_fetch_by_an_agent()
+        self.write_profile()
+        alerted = []
+        said = self.watch_once(alerted.append, findings_from="high")
+        self.assertEqual(alerted, [])
+        self.assertNotIn("no action", said)     # nothing was stopped: the playbook has no row for it
+
+        os.remove(os.path.join(self.folder.name, "audit.log"))
+        self.watch_once(alerted.append, findings_from="medium")
+        self.assertEqual(len(alerted), 1)
+        lines = alerted[0].splitlines()
+        self.assertIn("203.0.113.9  MEDIUM  User-Agent is that of the fetch tool in Norma", lines[0])
+        self.assertIn("GET /  [norma/0.4]", lines[1])
+        self.assertIn("no action: the playbook has no action for this finding", lines[2])
+
+    def test_a_high_finding_the_bounds_stop_is_said_and_alerted(self):
+        self.write_profile(protected=["198.51.100.0/24"])
+        alerted = []
+        said = self.watch_once(alerted.append, findings_from="high")
+        self.assertIn("no action: the address is on the protected list", said)
+        self.assertEqual(len(alerted), 1)
+        self.assertIn("%s  HIGH  " % ATTACKER, alerted[0])
+        self.assertIn("no action: the address is on the protected list", alerted[0])
+
+    def test_an_action_is_alerted_once_and_not_as_a_finding_too(self):
+        self.write_profile()
+        alerted = []
+        self.watch_once(alerted.append, findings_from="note")
+        self.assertEqual(len(alerted), 1)
+        self.assertIn("would block %s" % ATTACKER, alerted[0])
+
+    def test_the_watch_command_sends_the_findings_the_profile_asks_for(self):
+        receiver = Receiver()
+        self.addCleanup(receiver.close)
+        self.log_a_fetch_by_an_agent()
+        self.write_profile(alerts={"webhook": receiver.url, "findings": "medium"})
+        watcher = subprocess.Popen(
+            [sys.executable, "-m", "hlin", "watch", "--access-log", self.access, "--from-start",
+             "--profile", self.profile], cwd=str(REPO), stdout=subprocess.PIPE, text=True)
+        self.addCleanup(watcher.stdout.close)
+        self.addCleanup(watcher.kill)
+        seen = []
+        for line in watcher.stdout:
+            seen.append(line)
+            if "norma/0.4" in line:
+                break
+        self.assertIn("each finding from medium confidence up that starts none", "".join(seen))
+        # The finding is printed before the gate has considered it. Stop the
+        # watcher once the gate has, which is when the audit log holds it.
+        audit = Path(self.folder.name) / "audit.log"
+        for _ in range(100):
+            if audit.exists() and '"finding"' in audit.read_text():
+                break
+            time.sleep(0.05)
+        time.sleep(0.3)
+        watcher.send_signal(signal.SIGTERM)
+        self.assertEqual(watcher.wait(timeout=10), 0)
+        self.assertEqual(len(receiver.got), 1)
+        self.assertIn("203.0.113.9  MEDIUM", receiver.got[0][1]["text"])
+        self.assertIn("no action: the playbook has no action for this finding", receiver.got[0][1]["text"])
 
     def test_a_watcher_told_to_stop_sends_the_alerts_it_was_holding(self):
         receiver = Receiver()
