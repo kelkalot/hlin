@@ -23,7 +23,7 @@ It has been run on Docker Desktop 29.8 on an Apple Silicon Mac. Linux should wor
 | 198.51.100.128 and up | `shopper` | Benign shoppers, one address each, assigned by Docker. |
 | 10.77.0.0/24 | `shop` | OWASP Juice Shop, reachable only through the edge. |
 
-`recorder` shares the edge's network namespace and writes packets to `captures/`: `lab-*.pcap` is the attacker-facing side with TLS still encrypted, and `backend-*.pcap` is the edge's plain HTTP to the shop. The edge writes one JSON line per request to `captures/access.log`.
+`recorder` shares the edge's network namespace and writes packets to `captures/`: `lab-*.pcap` is the attacker-facing side with TLS still encrypted, and `backend-*.pcap` is the edge's plain HTTP to the shop. The edge writes one JSON line per request to `captures/access.log`, and since 2026-12-19 the same request in nginx's combined format to `captures/access.combined.log`, for comparing what Hlín finds in a log a site already has.
 
 `sensor` is Hlín's own [Zeek sensor](../sensor/README.md), also in the edge's network namespace, listening on the attacker-facing side. Its logs go to `captures/sensor/`.
 
