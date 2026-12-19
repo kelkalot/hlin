@@ -2,6 +2,7 @@
 import json
 import re
 import unittest
+import urllib.robotparser
 from pathlib import Path
 
 from hlin import canary, events
@@ -257,8 +258,7 @@ class TopLevel(unittest.TestCase):
             self.assertTrue(self.canary.matches(route + "/latest.zip"))
             self.assertFalse(self.canary.matches(route + ".sql"))
             self.assertNotIn(route, self.canary.script)
-            for line in canary.robots_lines(self.canary).splitlines():
-                self.assertFalse(line.startswith("Disallow: %s" % route), line)
+            self.assertNotIn(route, canary.robots_lines(self.canary))
 
     def test_a_word_the_site_uses_at_its_root_is_left_alone(self):
         used = ["/" + word for word in canary.TOP_LEVEL_LURES[:4]]
@@ -352,18 +352,21 @@ class Nginx(unittest.TestCase):
         self.assertIn("default_type application/javascript;", block)
         self.assertIn("return 200 '(self.webpackChunk=self.webpackChunk||[]).push([[%d],{}]);';" % made.chunk_id, block)
 
-    def test_robots_lines_cover_what_the_script_names_and_nothing_beside_it(self):
+    def test_robots_txt_gets_one_line_for_the_script_and_names_no_route(self):
         made = canary.make("a secret", REAL)
-        lines = canary.robots_lines(made).splitlines()
-        in_script = [route for route in made.routes if route in made.script]
-        self.assertEqual(len(in_script), 6)
-        self.assertEqual(len(lines), 2 * len(in_script) + len(made.chunks))
-        for route in in_script:
-            plain = route.rstrip("/")
-            self.assertIn("Disallow: %s$" % plain, lines)
-            self.assertIn("Disallow: %s/" % plain, lines)
-        for chunk in made.chunks:
-            self.assertIn("Disallow: %s$" % chunk, lines)
+        text = canary.robots_lines(made)
+        self.assertEqual(text, "Disallow: %s\n" % made.script_path)
+        for named in made.routes + made.chunks:
+            self.assertNotIn(named.rstrip("/"), text)
+
+    def test_a_crawler_that_obeys_the_line_reads_no_canary_script_and_every_other_one(self):
+        # With the parser in Python's standard library, which knows no "$" and no "*".
+        made = canary.make("a secret", REAL)
+        robots = urllib.robotparser.RobotFileParser()
+        robots.parse(("User-agent: *\n" + canary.robots_lines(made)).splitlines())
+        self.assertFalse(robots.can_fetch("a crawler", "https://shop.example" + made.script_path))
+        self.assertTrue(robots.can_fetch("a crawler", "https://shop.example/assets/main.js"))
+        self.assertTrue(robots.can_fetch("a crawler", "https://shop.example/"))
 
 
 if __name__ == "__main__":

@@ -84,9 +84,9 @@ def cmd_canary(args):
     print("The script is public. It shows its reader the folders the routes are in%s. If visitors should not"
           % (" and the paths it names" if made.named else ""))
     print("learn of one of them, run this again with --leave-out and the path or folder.")
-    print('Add the lines in robots-lines.txt to your robots.txt, under "User-agent: *". Search crawlers')
-    print("try paths they find in scripts, and one that tried a canary route would be treated as an attacker.")
-    print("The routes at the site's root are in no script and have no line there.")
+    print('Add the line in robots-lines.txt to your robots.txt, under "User-agent: *". Search crawlers try')
+    print("paths they find in scripts, and one that tried a canary route would be treated as an attacker.")
+    print("The line keeps a crawler that obeys the file from reading the script.")
 
 
 def cmd_nginx_files(args):

@@ -212,8 +212,8 @@ canary)
     # Shoppers have to have used the shop first, or there is nothing to imitate.
     (cd .. && python3 -m hlin canary --access-log range/captures/access.log \
         --secret-file range/canary.secret --out range/edge/hlin)
-    # hlin asks the operator to add its lines to the site's robots.txt. The
-    # shop writes its own, so the edge serves the shop's with the lines added.
+    # hlin asks the operator to add its line to the site's robots.txt. The
+    # shop writes its own, so the edge serves the shop's with the line added.
     { docker compose -f compose.yml exec -T edge wget -q -O - http://shop:3000/robots.txt
       echo
       cat edge/hlin/robots-lines.txt

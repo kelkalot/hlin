@@ -298,33 +298,27 @@ def nginx_server(canary, script_file):
 
 
 def robots_lines(canary):
-    """Lines for robots.txt that keep search crawlers off what the canary script names.
+    """What to add to robots.txt: one line, which keeps search crawlers from reading the canary script.
 
     A crawler can try any string in a script that looks like a path, and one
-    that tried a canary route would be taken for an attacker. Crawlers that
-    honour robots.txt stay away once the routes are disallowed.
+    that tried a canary route would be taken for an attacker. A crawler that
+    honours robots.txt does not fetch a script the file disallows, so it
+    never sees the routes in this one, nor the script this one lists.
 
-    The routes at the site's root get no line. They are in no script, so a
-    crawler has nowhere to find them, and a line would show them to whoever
-    reads robots.txt for paths. That is not only an attacker: in the range an
-    assistant fetching pages for a shopper read robots.txt, asked for a route
-    at the root that a line there named, and was blocked. The lines that are
-    left can be read the same way, and the same assistant later took a route
-    from one of them. They stay because a crawler that tried the route would
-    be blocked as well.
+    The routes are not named in the file. Until 2026-12-19 they were, a line
+    or two for each, and the file showed them to readers who had never seen
+    the site's code. In the range an assistant fetching pages for a shopper
+    read robots.txt twice, asked for a route named there both times and was
+    blocked. The script's address tells such a reader nothing new, since
+    every page of the site has it.
 
-    Two lines a route, the route itself and what lies under it, so that a real
-    path which merely begins with the same letters stays open to crawlers.
-    "$" for the end of a path is part of RFC 9309.
+    The line ends without the "$" that RFC 9309 has for the end of a path.
+    Python's urllib.robotparser, for one, does not know it and would take
+    the line for a path that ends in a dollar sign. Without it the line
+    covers every path that begins with the script's name, and a site has
+    no other.
     """
-    lines = []
-    for route in canary.routes:
-        if route.count("/") == 1:
-            continue
-        plain = route.rstrip("/")
-        lines += ["Disallow: %s$\n" % plain, "Disallow: %s/\n" % plain]
-    lines += ["Disallow: %s$\n" % chunk for chunk in canary.chunks]
-    return "".join(lines)
+    return "Disallow: %s\n" % canary.script_path
 
 
 def nginx_inject(canary):
