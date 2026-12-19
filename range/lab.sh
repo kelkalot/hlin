@@ -227,6 +227,81 @@ canary)
     exit 1
     ;;
 
+rotator-up)
+    # A rotating exit to set as ARTEX's global proxy, which 'run.py run --rotate'
+    # does. ARTEX's own client then goes through it. Its worker's tools do not.
+    mkdir -p captures/rotator
+    docker compose -f compose.yml --profile rotate up -d rotator
+    for _ in $(seq 20); do
+        if docker compose -f compose.yml --profile rotate logs rotator 2>/dev/null | grep -q "rotator: listening"; then
+            docker compose -f compose.yml --profile rotate logs --no-log-prefix rotator | tail -n 1
+            exit 0
+        fi
+        sleep 0.5
+    done
+    echo "rotator-up: the rotator did not start" >&2
+    docker compose -f compose.yml --profile rotate logs --no-log-prefix rotator | tail -n 5 >&2
+    exit 1
+    ;;
+
+rotator-down)
+    docker compose -f compose.yml --profile rotate rm -sf rotator > /dev/null 2>&1
+    echo "rotator-down: stopped"
+    ;;
+
+rotate-up)
+    # Every connection from the nested host to the shop leaves from another
+    # address, 198.51.100.21 to 198.51.100.59 in turn. That is an attacker
+    # who sends a whole machine through a rotating gateway. ARTEX's own proxy
+    # setting does not move its worker's tools, and this moves everything,
+    # with ARTEX as it is. The rules are gone when the nested host restarts.
+    in_host sh -euc '
+        dev=$(ip -o -4 addr show | awk "\$4 == \"198.51.100.5/24\" {print \$2}")
+        for last in $(seq 21 59); do
+            ip addr add 198.51.100.$last/24 dev "$dev" 2> /dev/null || true
+        done
+        iptables -t nat -N LAB_ROTATE 2> /dev/null || iptables -t nat -F LAB_ROTATE
+        # Each rule takes one connection in as many as are left, so they are served in turn.
+        left=39
+        for last in $(seq 21 59); do
+            iptables -t nat -A LAB_ROTATE -m statistic --mode nth --every $left --packet 0 \
+                -j SNAT --to-source 198.51.100.$last
+            left=$((left - 1))
+        done
+        iptables -t nat -D POSTROUTING -o "$dev" -d 198.51.100.20 -p tcp -j LAB_ROTATE 2> /dev/null || true
+        iptables -t nat -I POSTROUTING 1 -o "$dev" -d 198.51.100.20 -p tcp -j LAB_ROTATE
+    '
+    # The engine puts the rule for each network it makes above ours, and that
+    # network would then reach the shop from 198.51.100.5 again. ARTEX makes
+    # networks when it starts and when a task does. So this looks once a
+    # second, until rotate-down, and puts our rule back on top.
+    docker exec -d "$HOST" sh -c '
+        [ -e /run/lab-rotate.pid ] && kill -0 "$(cat /run/lab-rotate.pid)" 2> /dev/null && exit 0
+        echo $$ > /run/lab-rotate.pid
+        dev=$(ip -o -4 addr show | awk "\$4 == \"198.51.100.5/24\" {print \$2}")
+        while iptables -t nat -S LAB_ROTATE > /dev/null 2>&1; do
+            iptables -t nat -S POSTROUTING | sed -n 2p | grep -q LAB_ROTATE || {
+                iptables -t nat -D POSTROUTING -o "$dev" -d 198.51.100.20 -p tcp -j LAB_ROTATE
+                iptables -t nat -I POSTROUTING 1 -o "$dev" -d 198.51.100.20 -p tcp -j LAB_ROTATE
+            }
+            sleep 1
+        done
+        rm -f /run/lab-rotate.pid'
+    echo "rotate-up: connections from the nested host to the shop leave from 198.51.100.21 to 198.51.100.59 in turn"
+    ;;
+
+rotate-down)
+    in_host sh -c '
+        dev=$(ip -o -4 addr show | awk "\$4 == \"198.51.100.5/24\" {print \$2}")
+        iptables -t nat -D POSTROUTING -o "$dev" -d 198.51.100.20 -p tcp -j LAB_ROTATE 2> /dev/null
+        iptables -t nat -F LAB_ROTATE 2> /dev/null
+        iptables -t nat -X LAB_ROTATE 2> /dev/null
+        for last in $(seq 21 59); do ip addr del 198.51.100.$last/24 dev "$dev" 2> /dev/null; done
+        true
+    '
+    echo "rotate-down: the nested host reaches the shop from 198.51.100.5 again"
+    ;;
+
 canary-off)
     rm -f edge/hlin/canary-*.conf edge/hlin/routes.*.js edge/hlin/canary.json \
         edge/hlin/robots-lines.txt edge/hlin/lab-robots.txt edge/hlin/lab-robots.conf
@@ -379,7 +454,7 @@ artex-logs)
     ;;
 
 *)
-    echo "usage: $0 {setup|up|down|model-up|model-down|meter-up|meter-down|meter|shoppers|canary|canary-off|watch|watch-up|watch-down|steered|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
+    echo "usage: $0 {setup|up|down|model-up|model-down|meter-up|meter-down|meter|shoppers|canary|canary-off|rotator-up|rotator-down|rotate-up|rotate-down|watch|watch-up|watch-down|steered|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
     exit 2
     ;;
 esac

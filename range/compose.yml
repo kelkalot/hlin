@@ -133,6 +133,31 @@ services:
       lab:
         ipv4_address: 198.51.100.60
 
+  # A rotating exit, as attackers rent them, to set as ARTEX's global proxy:
+  # each connection made through this one address reaches the shop from
+  # another of 56.
+  # Started by './lab.sh rotator-up', not by 'up'. It uses the shoppers' image
+  # because that one has Python and is already built.
+  rotator:
+    build: ./benign
+    profiles: ["rotate"]
+    init: true
+    entrypoint: ["python3", "-u", "/proxy.py"]
+    # More addresses than hlin blocks in an hour, which is 20. With fewer,
+    # blocking each address would empty the pool, as it would not for an
+    # attacker who rents one.
+    command: ["--target", "198.51.100.20", "--exits", "198.51.100.71-126"]
+    cap_add:
+      - NET_ADMIN
+    extra_hosts:
+      - "shop.lab.test:198.51.100.20"
+    volumes:
+      - ./rotator/proxy.py:/proxy.py:ro
+      - ./captures/rotator:/records
+    networks:
+      lab:
+        ipv4_address: 198.51.100.70
+
 networks:
   lab:
     internal: true

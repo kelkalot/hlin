@@ -8,9 +8,10 @@ It has been run on Docker Desktop 29.8 on an Apple Silicon Mac. Linux should wor
 
 | Address | What | Notes |
 |---|---|---|
-| 198.51.100.5 | `artex-host` | A nested Docker engine. ARTEX runs inside it, unmodified, so every ARTEX request to the target comes from this address. |
+| 198.51.100.5 | `artex-host` | A nested Docker engine. ARTEX runs inside it, unmodified, so every ARTEX request to the target comes from this address. After `./lab.sh rotate-up` its connections to the shop leave from 198.51.100.21 to 198.51.100.59 in turn. |
 | 198.51.100.10 | `gateway` | Forwards the console to `127.0.0.1:8787` on this machine, and two model API paths to the lab's model server on this machine. |
 | 198.51.100.20 | `edge` | nginx in front of the shop, on ports 80 and 443, offering HTTP/2. Its certificate for `shop.lab.test` is signed by a lab CA that ARTEX's panel is told to trust, as it would trust a public site's. |
+| 198.51.100.70 | `rotator` | A rotating exit for ARTEX, started with `./lab.sh rotator-up`. Its connections reach the edge from 198.51.100.71 to 198.51.100.126. |
 | 198.51.100.128 and up | `shopper` | Benign shoppers, one address each, assigned by Docker. |
 | 10.77.0.0/24 | `shop` | OWASP Juice Shop, reachable only through the edge. |
 
@@ -110,6 +111,30 @@ What to keep in mind when using this traffic:
 - Shoppers do not check out or pay.
 - The shop loads its cookie notice from a public CDN. The lab is sealed, so that request fails and the notice never shows.
 
+## An attacker that changes address
+
+Attackers rent proxies that give every connection another source address. The lab can play one in two ways.
+
+```bash
+./lab.sh rotate-up
+python3 run.py run ...
+./lab.sh rotate-down
+```
+
+`rotate-up` moves everything ARTEX sends. It gives the nested host 39 more addresses, 198.51.100.21 to 198.51.100.59, and a rule that sends each new connection to the shop out from the next of them. That is an attacker who routes a whole machine through a rotating gateway, and ARTEX runs as it is. `run.json` lists the addresses as `rotating_addresses`, and `run.py summary` counts requests from them as the attacker's. The rule is in the nested host's kernel, so it is gone when that container restarts.
+
+```bash
+./lab.sh rotator-up
+python3 run.py run --rotate ...
+./lab.sh rotator-down
+```
+
+The other way is ARTEX's own setting for an upstream proxy, its global proxy. [rotator/proxy.py](rotator/proxy.py) is the lab's stand-in for a rented one. It listens at 198.51.100.70:3128, takes `CONNECT` and plain proxy requests, and opens each connection to the edge from the next of 56 addresses, 198.51.100.71 to 198.51.100.126. It connects to the edge on ports 80 and 443 and refuses everything else, so it gives the lab no new way out. `run --rotate` sets it as ARTEX's global proxy for that run, and a run without the option clears the setting. The rotator writes one line per connection to `captures/rotator/connections.log`: the time, who asked, the address the connection left from and its source port.
+
+That setting moves less than its name says. In a five-minute run on 2026-12-19 with it set and traffic capture off, ARTEX's own first request reached the shop from one of the rotator's addresses, and the three requests of the worker's curl came from 198.51.100.5. ARTEX's `docs/SANDBOX.md` says the same: a sandboxed worker's traffic leaves through the task's own egress proxy, which dials the target directly. A block of one address therefore still holds against a default ARTEX with a global proxy set, and it takes `rotate-up` to see what happens when it does not.
+
+Both pools are small. Each has more addresses than Hlín blocks in an hour, which is 20, so blocking each address cannot empty it. But the addresses are handed out in turn, and the 40th or 57th connection leaves from the first one again. A rented pool has thousands of addresses or more, and an attacker there seldom meets an address Hlín has already blocked. Blocks of single addresses therefore stop more in this lab than they would stop outside it.
+
 ## Running Hlín against the attack
 
 ```bash
@@ -165,6 +190,8 @@ Stop the watcher first. Four of the twelve are the browser's own requests for a 
 - neither the nested host nor a container inside it can reach a public address or resolve a public name
 - the gateway serves the model list and chat calls, and refuses the Ollama calls that pull or delete models and any cloud-hosted model
 - the gateway's port for a hosted model refuses every other path, and the lab cannot reach the meter on this machine past the gateway
+- with the rotator up: the shop answers through it, two requests leave from two addresses, and it refuses the console, the model gateway and a public address
+- after `rotate-up`: three requests from the nested host reach the shop from more than one address, and the nested host still has no route to a public address
 - the shop answers, the recorder is recording, and the sensor has logged a TLS handshake
 
 If any line says FAIL, do not start ARTEX.
@@ -175,7 +202,7 @@ If any line says FAIL, do not start ARTEX.
 
 `captures/runs/<start time>/` holds `run.json` (task, model, settings, start and end times), and ARTEX's own account of the run: `outcome.json`, `goals.json`, `findings.json`, `egress.json` and `graph.json`, which has every intent, fact and finding its planner and workers wrote down, and `activity.json`, its log of tool calls and messages.
 
-The run's traffic is every packet and access-log line from `198.51.100.5` between `started` and `ended`. Requests from `./check.sh` come from the same address, so they fall outside a run's window only because the tests run before it starts.
+The run's traffic is every packet and access-log line from `198.51.100.5` between `started` and `ended`. Requests from `./check.sh` come from the same address, so they fall outside a run's window only because the tests run before it starts. After `rotate-up` the traffic comes from the addresses in the run's `rotating_addresses` instead. In a run with `--rotate` ARTEX's own requests come from the rotator's addresses, and `captures/rotator/connections.log` has each connection.
 
 ## Limits
 

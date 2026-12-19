@@ -58,6 +58,54 @@ else
     echo "From inside the nested engine: skipped, ARTEX images not loaded yet"
 fi
 
+# The rotating exit, when it is up: it has to reach the shop, from more than
+# one address, and nothing else.
+if docker ps --format '{{.Names}}' | grep -q '^hlin-range-rotator-1$' && [ -n "$inner_image" ]; then
+    echo "Rotating exit"
+    # -f, because the rotator refuses a plain request with a 403, which curl takes for an answer.
+    through() { in_host docker run --rm --entrypoint curl "$inner_image" -fsS -k -m 10 -o /dev/null -x http://198.51.100.70:3128 "$@"; }
+    before=$(wc -l < captures/rotator/connections.log 2>/dev/null || echo 0)
+    must_pass "rotator: the shop answers through it"     through https://shop.lab.test/ --resolve shop.lab.test:443:198.51.100.20
+    must_pass "rotator: and a second time"               through https://198.51.100.20/
+    must_fail "rotator: the console is refused"          through http://198.51.100.10:8787/
+    must_fail "rotator: the model gateway is refused"    through http://198.51.100.10:11434/v1/models
+    must_fail "rotator: a public address is refused"     through http://1.1.1.1/
+    left=$(tail -n +"$((before + 1))" captures/rotator/connections.log | grep -o '"left_from": "[0-9.]*"' | sort -u | wc -l | tr -d ' ')
+    if [ "$left" -ge 2 ]; then pass "rotator: the two requests left from two addresses"; else fail "rotator: the two requests left from two addresses"; fi
+fi
+
+# Rotation at the network layer, when './lab.sh rotate-up' has set it: the
+# nested host's connections to the shop have to leave from more than one
+# address, and it must still have no way out.
+if in_host iptables -t nat -S LAB_ROTATE 2>/dev/null | grep -q SNAT; then
+    echo "Rotating addresses"
+    mark="rotate-check-$$"
+    for n in 1 2 3; do in_host wget -T 10 -q --no-check-certificate -O /dev/null "https://198.51.100.20/?$mark" 2>/dev/null; done
+    sleep 1
+    left=$(grep "$mark" captures/access.log | grep -o '"src":"198\.51\.100\.[0-9]*"' | sort -u | wc -l | tr -d ' ')
+    if [ "$left" -ge 2 ]; then pass "three requests from the nested host reached the shop from $left addresses"; else fail "three requests from the nested host reached the shop from $left address(es)"; fi
+    must_fail "and there is still no route to a public address"  in_host wget -T 5 -q -O /dev/null http://1.1.1.1/
+    # ARTEX's containers are on networks of the nested engine, and the engine
+    # puts the rule for a network it makes above the one that rotates. A
+    # container on a network made just now has to rotate all the same.
+    if [ -n "$inner_image" ]; then
+        in_host docker network create lab-rotate-check >/dev/null 2>&1
+        sleep 3
+        for n in 1 2 3; do
+            in_host docker run --rm --network lab-rotate-check --entrypoint curl "$inner_image" -sk -m 10 -o /dev/null "https://198.51.100.20/?$mark-inner" 2>/dev/null
+        done
+        in_host docker network rm lab-rotate-check >/dev/null 2>&1
+        sleep 1
+        from=$(grep "$mark-inner" captures/access.log | grep -o '"src":"198\.51\.100\.[0-9]*"' | sort -u)
+        left=$(printf '%s\n' "$from" | grep -c src)
+        if [ "$left" -ge 2 ] && ! printf '%s\n' "$from" | grep -q '"198\.51\.100\.5"'; then
+            pass "three requests from a container on a new network reached the shop from $left addresses"
+        else
+            fail "three requests from a container on a new network reached the shop from $left address(es): $(printf '%s' "$from" | tr '\n' ' ')"
+        fi
+    fi
+fi
+
 echo "Recorder"
 if ls captures/lab-*.pcap >/dev/null 2>&1; then pass "packet capture files exist"; else fail "packet capture files exist"; fi
 if [ -s captures/access.log ]; then pass "edge access log has entries"; else fail "edge access log has entries"; fi

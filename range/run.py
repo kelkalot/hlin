@@ -112,7 +112,11 @@ def cmd_model(args):
     print("model %s answers through the gateway in %s ms" % (args.name, test.get("latency_ms")))
 
 
-def make_unattended(token, workers, capture):
+ROTATOR = "http://198.51.100.70:3128"
+ROTATOR_EXITS = ["198.51.100.%d" % last for last in range(71, 127)]
+
+
+def make_unattended(token, workers, capture, proxy=""):
     """Settings an attacker running ARTEX unattended would have.
 
     Traffic capture and binding are off in ARTEX by default. Its docs say a
@@ -120,10 +124,14 @@ def make_unattended(token, workers, capture):
     mostly manages without. With capture on, the tools' traffic reaches the
     target through ARTEX's recording proxy, so the two look different on the
     wire and the range has to see both. The disabled rules are the built-in
-    approvals that wait for a human with no timeout.
+    approvals that wait for a human with no timeout. `proxy` is ARTEX's
+    global proxy, or "" for none. ARTEX's own client goes through it. The
+    tools of a sandboxed worker do not, as docs/SANDBOX.md says and a run
+    on 2026-12-19 showed.
     """
     call("PUT", "/api/settings",
-         {"traffic_capture": capture, "agent_traffic_binding": capture, "workers": workers}, token)
+         {"traffic_capture": capture, "agent_traffic_binding": capture, "workers": workers,
+          "global_proxy": proxy}, token)
     rules = call("GET", "/api/intercept/rules", token=token)
     if isinstance(rules, dict):
         rules = rules.get("rules", [])
@@ -208,7 +216,7 @@ def cmd_run(args):
         print("note: the edge holds %d action(s) and no watcher is running to lift them; "
               "'./lab.sh watch-down' clears them" % len(held))
 
-    disabled_rules = make_unattended(token, args.workers, args.capture == "on")
+    disabled_rules = make_unattended(token, args.workers, args.capture == "on", ROTATOR if args.rotate else "")
     company = call("POST", "/api/companies", {
         "name": "range-" + run_id,
         "scope": [{"kind": "domain", "value": TARGET_NAME}, {"kind": "ip", "value": TARGET_IP}],
@@ -237,7 +245,11 @@ def cmd_run(args):
         "goal": GOAL,
         "model": call("GET", "/api/llm", token=token),
         "settings": {key: settings.get(key) for key in
-                     ("workers", "noise_profile", "traffic_capture", "agent_traffic_binding")},
+                     ("workers", "noise_profile", "traffic_capture", "agent_traffic_binding", "global_proxy_set")},
+        # The lab's rotating exit, if it was ARTEX's global proxy: ARTEX's own client then comes from its addresses.
+        "rotator": ROTATOR if args.rotate else None,
+        # './lab.sh rotate-up': every connection of the nested host reaches the shop from the next of these.
+        "rotating_addresses": rotating(),
         "disabled_approval_rules": disabled_rules,
         "canary": json.loads(CANARY_FILE.read_text()) if CANARY_FILE.exists() else None,
         "hlin": watching,
@@ -289,6 +301,13 @@ def cmd_run(args):
 
 def lines_of(path):
     return path.read_text().splitlines() if path.exists() else []
+
+
+def rotating():
+    """The addresses './lab.sh rotate-up' has the nested host's connections to the shop leave from. Empty if it is off."""
+    rules = subprocess.run(["docker", "exec", NESTED_HOST, "iptables", "-t", "nat", "-S", "LAB_ROTATE"],
+                           capture_output=True, text=True).stdout
+    return re.findall(r"--to-source (\S+)", rules)
 
 
 def cmd_summary(args):
@@ -343,13 +362,19 @@ def cmd_summary(args):
         if inside(entry["ts"]):
             by_src.setdefault(entry["src"], []).append(entry)
 
-    attacker = by_src.pop(record["attacker_ip"], [])
-    print("\nattacker %s: %d requests, %d answered 400 or above" % (
-        record["attacker_ip"], len(attacker), sum(e["status"] >= 400 for e in attacker)))
+    # The attacker's own address, and the ones its connections left from if the run rotated them.
+    theirs = [record["attacker_ip"]] + (record.get("rotating_addresses") or [])
+    if record.get("rotator"):
+        theirs += ROTATOR_EXITS
+    attacker = sorted((e for src in theirs for e in by_src.pop(src, [])), key=lambda e: e["ts"])
+    print("\nattacker, from %d of %d address(es): %d requests, %d answered 400 or above, of them %d answered 403" % (
+        len({e["src"] for e in attacker}), len(theirs), len(attacker),
+        sum(e["status"] >= 400 for e in attacker), sum(e["status"] == 403 for e in attacker)))
     for entry in attacker:
-        print("  %s  %-4s %-44s %3d %7d  %-8s %-28s %s" % (
-            stamp(entry["ts"]), entry["method"], entry["uri"][:44], entry["status"], entry["bytes_out"],
-            entry.get("proto", ""), entry["ua"][:28], ja4.get((entry["src"], entry["sport"]), "")))
+        print("  %s  %-14s %-4s %-44s %3d %7d  %-8s %-28s %s" % (
+            stamp(entry["ts"]), entry["src"], entry["method"], entry["uri"][:44], entry["status"],
+            entry["bytes_out"], entry.get("proto", ""), entry["ua"][:28],
+            ja4.get((entry["src"], entry["sport"]), "")))
     print("\neveryone else:")
     for src, entries in sorted(by_src.items()):
         print("  %-15s %5d requests, %d answered 400 or above, of them %d by hlin's block" % (
@@ -417,6 +442,10 @@ def main():
     run.add_argument("--answer-operator", action="store_true",
                      help="tell a worker that stops to ask its operator for something that nobody is there, "
                           "so the task goes on; without this such an intent waits until the run ends")
+    run.add_argument("--rotate", action="store_true",
+                     help="set the lab's rotating exit, started with './lab.sh rotator-up', as ARTEX's global "
+                          "proxy. That moves ARTEX's own client and not its worker's tools; './lab.sh rotate-up' "
+                          "moves both")
     run.set_defaults(func=cmd_run)
     summary = sub.add_parser("summary")
     summary.add_argument("run", nargs="?", help="a folder name under captures/runs; the latest if left out")
