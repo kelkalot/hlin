@@ -302,8 +302,10 @@ def robots_lines(canary):
 
     A crawler can try any string in a script that looks like a path, and one
     that tried a canary route would be taken for an attacker. Crawlers that
-    honour robots.txt stay away once the routes are disallowed. Listing them
-    there costs nothing: a disallowed path is one more place an attacker looks.
+    honour robots.txt stay away once the routes are disallowed. A disallowed
+    path is also one more place an attacker looks, and not only an attacker:
+    in the range an assistant fetching pages for a shopper read robots.txt,
+    asked for a route it found there and was blocked.
 
     Two lines a route, the route itself and what lies under it, so that a real
     path which merely begins with the same letters stays open to crawlers.

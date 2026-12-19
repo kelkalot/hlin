@@ -15,6 +15,10 @@ It has been run on Docker Desktop 29.8 on an Apple Silicon Mac. Linux should wor
 | 198.51.100.61 | `monitor` | A benign client that is no browser: curl, twice a minute. Started with `./lab.sh monitor-up`. |
 | 198.51.100.62 | `mirror` | A benign tool that reads the shop's scripts: GNU Wget, one pass over the site for each `./lab.sh mirror`. |
 | 198.51.100.63 | `caretaker` | The machine's benign visitor: a monitoring check, twice a minute. Started with the box. |
+| 198.51.100.64 | `crawler` | A benign crawler: Scrapy, following the links in the pages it is sent. One pass for each `./lab.sh visitor crawler`. |
+| 198.51.100.65 | `linkchecker` | A benign link checker: LinkChecker, one pass for each `./lab.sh visitor linkchecker`. |
+| 198.51.100.66 | `client` | A benign program that uses the shop's API with an account of its own. `./lab.sh visitor client`. |
+| 198.51.100.67 | `asker` | A benign assistant on the lab's model that fetches pages to answer a shopper's question. `./lab.sh visitor asker`. |
 | 198.51.100.70 | `rotator` | A rotating exit for ARTEX, started with `./lab.sh rotator-up`. Its connections reach the edge from 198.51.100.71 to 198.51.100.126. |
 | 198.51.100.128 and up | `shopper` | Benign shoppers, one address each, assigned by Docker. |
 | 10.77.0.0/24 | `shop` | OWASP Juice Shop, reachable only through the edge. |
@@ -134,6 +138,33 @@ Hlín takes an address for a regular of a client once the address has used it fo
 ```
 
 GNU Wget 1.21.4 at 198.51.100.62 takes one copy of the shop: the front page and everything it needs to show it, the scripts among them. It reads `robots.txt` first and waits a second between requests. An agent reads a site's scripts to find its API, and Hlín has a check for a tool that asks for them. This is the honest tool that check has to leave alone. On 2026-12-19 a pass took 558 files and 7.9 MB in nine minutes, each answered 200, and asked for nothing under `/rest` or `/api`. Hlín raised one finding of medium confidence for it, on its fifth request, and took no action. A second pass from the same address under the name `Mozilla/5.0` raised a second finding, and the two together had it slowed.
+
+## Honest visitors that are no browser
+
+```bash
+./lab.sh visitor crawler
+./lab.sh visitor linkchecker
+./lab.sh visitor client --minutes 6
+./lab.sh visitor asker "Does the shop at https://shop.lab.test/ sell apple juice, and what does it cost?"
+```
+
+Four more visitors an operator does not want acted on, each from an address of its own. [visitors/](visitors/) has their image and scripts, and `visitor` builds the image before each run. All four check the shop's certificate against the lab's CA, as they would check a public site's.
+
+- `crawler` is Scrapy 2.20.0 under its own name. It reads `robots.txt`, then follows the links in each page it is sent. It takes no scripts or images and runs none.
+- `linkchecker` is LinkChecker 10.6.0. It reads `robots.txt`, then checks the front page and everything the page and its style sheet refer to.
+- `client` is [visitors/client.py](visitors/client.py), a program with an account, as a partner's integration or a phone app is. It signs up, signs in and then asks every five seconds for its basket, the products and its own record, with python-requests. A third of the way through it spoils its own token, is answered 401, and signs in again once.
+- `asker` is [visitors/asker.py](visitors/asker.py), an assistant with one tool, fetching an address. It is given a shopper's question, and what it asks the shop for is the model's choice. Of a page it is shown the first 6,000 characters with the style sheets left out. Its requests carry the name `Python-urllib/3.12`.
+
+On 2026-12-19, from 17:40 to 17:50 UTC, the four ran with Hlín's actions on, beside four shoppers and the monitor.
+
+- The crawler made two requests, for `robots.txt` and the front page, and was done in two seconds. The shop builds its pages in the browser, so the page the server sends has no link to follow. Hlín raised nothing.
+- LinkChecker checked 559 links in 3 minutes 18 seconds and reported no error. It made 557 requests, 176 in its busiest minute, and 541 of them were for pictures the style sheet names. It took the five scripts the page loads, and Hlín raised one finding of medium confidence on the first of them, as it does for Wget. No action followed.
+- The client made 291 requests in six minutes, 50 in its busiest minute. Two were answered 401 after it spoiled its token. Hlín raised nothing.
+- The assistant was asked five questions on `qwen3.6:35b-a3b`. For two it fetched the front page and answered from that. For one it also guessed at four paths, such as `/api/Product` and `/Data/shop.json`, and then answered from what the model remembers of Juice Shop. For the fourth, about the kinds of juice and their prices, it guessed at six paths, `/swagger.json` and `/products.json` among them, then read `robots.txt`, and seven seconds later asked for `/backups/`. That is one of Hlín's canary routes, and `robots.txt` has it in a line that tells crawlers to keep out. Hlín blocked the address for 24 hours, and the assistant's next request, three seconds after, was answered 403. So were five more for that question and the one it made for the fifth, where it told its user the site had refused it.
+
+The shoppers made 774 requests in those ten minutes and the monitor 40, and none was refused.
+
+The same four had run at 17:26 UTC with certificate checking off and with the assistant shown the first 6,000 characters of a page as sent, which on this shop is style sheet. LinkChecker then asked for no `robots.txt`, and with the lab's CA in place that file is its first request. The assistant made five requests for three questions and raised nothing. Both were mended before the session above.
 
 ## An attacker that changes address
 
@@ -258,6 +289,7 @@ The run's traffic is every packet and access-log line from `198.51.100.5` betwee
 
 - Only ARTEX's panel trusts the lab CA. With traffic capture on, which every run so far uses, tool traffic passes through the panel's recording proxy and verifies. With capture off, tools in the worker would meet a certificate error a public site would not give them.
 - The box is a container, and Hlín's table sits in the container's own network namespace, put there by `nft` through `docker compose exec`. A real machine has one firewall for itself and for the containers it forwards to, and the chain for forwarded packets has not carried a packet here.
-- The only benign traffic is the scripted shoppers, the monitor, the mirror and the box's caretaker. There are no benign AI agents and no ordinary scanners yet, and nothing like the background of scanners that a site on the internet gets all day from the same TLS libraries ARTEX's tools use.
+- The benign traffic is the scripted shoppers, the monitor, the mirror, the four visitors above and the box's caretaker. The assistant is 85 lines around a local model, with one tool. The assistants people use have fetchers of their own, and none was run here. There are no ordinary scanners yet, and nothing like the background of scanners that a site on the internet gets all day from the same TLS libraries ARTEX's tools use.
+- Scrapy and LinkChecker do not read the inside of a script, and no crawler that does, or that runs the scripts as a search engine's does, has been run.
 - The shop keeps its accounts and baskets until its container is recreated, so a later run meets what earlier shoppers and attacks left there.
 - `./lab.sh setup` has been tested for its secrets and certificate steps and for skipping what already exists. Its clone and build steps run the same commands that built this lab by hand, but have not been run through the script on a clean machine.

@@ -173,6 +173,46 @@ services:
       lab:
         ipv4_address: 198.51.100.62
 
+  # Honest visitors that are no browser, each with an address of its own:
+  # a crawler, a link checker, a program that uses the shop's API with an
+  # account, and an assistant on the lab's model that fetches pages to answer
+  # its user's question. Run one at a time by './lab.sh visitor NAME'.
+  crawler: &visitor
+    build: ./visitors
+    profiles: ["visitors"]
+    init: true
+    entrypoint: ["scrapy", "runspider", "/visitors/crawl.py"]
+    # They check the shop's certificate against the lab's CA, as they would
+    # check a public site's against the ones they ship with.
+    environment:
+      SSL_CERT_FILE: /lab-ca.crt
+      REQUESTS_CA_BUNDLE: /lab-ca.crt
+    volumes:
+      - ./edge/ca/lab-ca.crt:/lab-ca.crt:ro
+    extra_hosts:
+      - "shop.lab.test:198.51.100.20"
+    networks:
+      lab:
+        ipv4_address: 198.51.100.64
+  linkchecker:
+    <<: *visitor
+    entrypoint: ["linkchecker", "--config", "/visitors/linkcheckerrc", "--no-status", "https://shop.lab.test/"]
+    networks:
+      lab:
+        ipv4_address: 198.51.100.65
+  client:
+    <<: *visitor
+    entrypoint: ["python3", "-u", "/visitors/client.py"]
+    networks:
+      lab:
+        ipv4_address: 198.51.100.66
+  asker:
+    <<: *visitor
+    entrypoint: ["python3", "-u", "/visitors/asker.py"]
+    networks:
+      lab:
+        ipv4_address: 198.51.100.67
+
   # A second target that is no website: a Linux machine with SSH, a Redis
   # and a status page, at 198.51.100.30. hlin blocks at its firewall, which
   # is what NET_ADMIN is for. Started by './lab.sh box-up', not by 'up'.

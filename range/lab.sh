@@ -266,6 +266,20 @@ mirror)
         https://shop.lab.test/ 2>&1 | tail -n 4
     ;;
 
+visitor)
+    # visitor NAME [ARGUMENTS]: one honest visitor that is no browser, from an
+    # address of its own. NAME is crawler (Scrapy, 198.51.100.64), linkchecker
+    # (LinkChecker, .65), client (a program with an account, .66) or asker (an
+    # assistant on the lab's model with a fetch tool, .67).
+    case "${2:-}" in
+    crawler | linkchecker | client | asker) ;;
+    *)
+        echo "usage: $0 visitor {crawler|linkchecker|client|asker} [ARGUMENTS]" >&2
+        exit 2
+        ;;
+    esac
+    docker compose -f compose.yml --profile visitors run --rm --build --quiet-build "$2" "${@:3}"
+    ;;
 rotator-up)
     # A rotating exit to set as ARTEX's global proxy, which 'run.py run --rotate'
     # does. ARTEX's own client then goes through it. Its worker's tools do not.
@@ -524,7 +538,7 @@ artex-logs)
     ;;
 
 *)
-    echo "usage: $0 {setup|up|down|model-up|model-down|meter-up|meter-down|meter|shoppers|canary|canary-off|monitor-up|monitor-down|mirror|box-up|box-down|rotator-up|rotator-down|rotate-up|rotate-down|log-rotate|watch|watch-up|watch-down|steered|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
+    echo "usage: $0 {setup|up|down|model-up|model-down|meter-up|meter-down|meter|shoppers|canary|canary-off|monitor-up|monitor-down|mirror|visitor|box-up|box-down|rotator-up|rotator-down|rotate-up|rotate-down|log-rotate|watch|watch-up|watch-down|steered|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
     exit 2
     ;;
 esac

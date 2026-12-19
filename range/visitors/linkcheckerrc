@@ -1,0 +1,3 @@
+# The lab's CA, which signed the shop's certificate.
+[checking]
+sslverify=/lab-ca.crt
