@@ -587,4 +587,16 @@ These ran in the same range, most of them with actions on:
 
 [CONTRIBUTING.md](CONTRIBUTING.md) says what a change needs, and what a new detection signal has to show before it ships. [AGENTS.md](AGENTS.md) holds the same rules for coding agents. [SECURITY.md](SECURITY.md) says how to report a flaw in Hlín itself.
 
-Licensed under Apache-2.0. See [LICENSE](LICENSE).
+## Licence
+
+Apache-2.0. See [LICENSE](LICENSE).
+
+## Models and agents used
+
+For this work the following agents and models were used:
+
+- **Claude Mythos 5.2**, Anthropic's model, as a coding agent in Claude Code. It wrote the design, the code, the range, the tests and these documents, and made the runs. A person set the goal, took the design decisions and decided what was built and published.
+- **OpenAI `gpt-5.4` and `gpt-5.4-mini`**, through an API key with OpenAI Daybreak Blue access. They were ARTEX's model in eleven runs, which is the attacker's side of the range.
+- **`qwen3.6:35b-a3b` and `qwen3:14b`**, on a local Ollama. They were ARTEX's model in the other 15 runs. The first was also the assistant with a fetch tool and the judge above.
+
+What is built of Hlín so far uses no model.
