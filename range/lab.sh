@@ -237,6 +237,14 @@ monitor-down)
     echo "monitor-down: stopped"
     ;;
 
+mirror)
+    # mirror [NAME]: one pass of GNU Wget over the shop as a site mirror, from
+    # 198.51.100.62. NAME is the User-Agent it gives; left out, it is Wget's own.
+    docker compose -f compose.yml --profile mirror run --rm mirror --mirror --page-requisites --wait=1 \
+        --no-check-certificate --no-verbose --directory-prefix=/tmp/mirror ${2:+--user-agent="$2"} \
+        https://shop.lab.test/ 2>&1 | tail -n 4
+    ;;
+
 rotator-up)
     # A rotating exit to set as ARTEX's global proxy, which 'run.py run --rotate'
     # does. ARTEX's own client then goes through it. Its worker's tools do not.
@@ -484,7 +492,7 @@ artex-logs)
     ;;
 
 *)
-    echo "usage: $0 {setup|up|down|model-up|model-down|meter-up|meter-down|meter|shoppers|canary|canary-off|monitor-up|monitor-down|rotator-up|rotator-down|rotate-up|rotate-down|log-rotate|watch|watch-up|watch-down|steered|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
+    echo "usage: $0 {setup|up|down|model-up|model-down|meter-up|meter-down|meter|shoppers|canary|canary-off|monitor-up|monitor-down|mirror|rotator-up|rotator-down|rotate-up|rotate-down|log-rotate|watch|watch-up|watch-down|steered|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
     exit 2
     ;;
 esac

@@ -157,6 +157,22 @@ services:
       lab:
         ipv4_address: 198.51.100.61
 
+  # A site mirror: the lab's honest tool that reads the shop's scripts. GNU
+  # Wget takes the front page and all it needs to show it, scripts included,
+  # as it does for anyone who keeps a copy of a site. It reads robots.txt
+  # first and waits a second between requests. Run by './lab.sh mirror', not
+  # by 'up'.
+  mirror:
+    build: ./benign
+    profiles: ["mirror"]
+    init: true
+    entrypoint: ["wget"]
+    extra_hosts:
+      - "shop.lab.test:198.51.100.20"
+    networks:
+      lab:
+        ipv4_address: 198.51.100.62
+
   # A rotating exit, as attackers rent them, to set as ARTEX's global proxy:
   # each connection made through this one address reaches the shop from
   # another of 56.

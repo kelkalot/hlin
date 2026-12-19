@@ -12,6 +12,7 @@ It has been run on Docker Desktop 29.8 on an Apple Silicon Mac. Linux should wor
 | 198.51.100.10 | `gateway` | Forwards the console to `127.0.0.1:8787` on this machine, and two model API paths to the lab's model server on this machine. |
 | 198.51.100.20 | `edge` | nginx in front of the shop, on ports 80 and 443, offering HTTP/2. Its certificate for `shop.lab.test` is signed by a lab CA that ARTEX's panel is told to trust, as it would trust a public site's. |
 | 198.51.100.61 | `monitor` | A benign client that is no browser: curl, twice a minute. Started with `./lab.sh monitor-up`. |
+| 198.51.100.62 | `mirror` | A benign tool that reads the shop's scripts: GNU Wget, one pass over the site for each `./lab.sh mirror`. |
 | 198.51.100.70 | `rotator` | A rotating exit for ARTEX, started with `./lab.sh rotator-up`. Its connections reach the edge from 198.51.100.71 to 198.51.100.126. |
 | 198.51.100.128 and up | `shopper` | Benign shoppers, one address each, assigned by Docker. |
 | 10.77.0.0/24 | `shop` | OWASP Juice Shop, reachable only through the edge. |
@@ -123,6 +124,15 @@ An uptime monitor at 198.51.100.61 asks the shop for its front page and for `/re
 
 Hlín takes an address for a regular of a client once the address has used it for half an hour, so start the monitor that long before a run.
 
+## A benign tool that reads the scripts
+
+```bash
+./lab.sh mirror                  # under Wget's own name
+./lab.sh mirror "Mozilla/5.0"    # under the name given
+```
+
+GNU Wget 1.21.4 at 198.51.100.62 takes one copy of the shop: the front page and everything it needs to show it, the scripts among them. It reads `robots.txt` first and waits a second between requests. An agent reads a site's scripts to find its API, and Hlín has a check for a tool that asks for them. This is the honest tool that check has to leave alone. On 2026-12-19 a pass took 558 files and 7.9 MB in nine minutes, each answered 200, and asked for nothing under `/rest` or `/api`. Hlín raised one finding of medium confidence for it, on its fifth request, and took no action. A second pass from the same address under the name `Mozilla/5.0` raised a second finding, and the two together had it slowed.
+
 ## An attacker that changes address
 
 Attackers rent proxies that give every connection another source address. The lab can play one in two ways.
@@ -227,6 +237,6 @@ The run's traffic is every packet and access-log line from `198.51.100.5` betwee
 ## Limits
 
 - Only ARTEX's panel trusts the lab CA. With traffic capture on, which every run so far uses, tool traffic passes through the panel's recording proxy and verifies. With capture off, tools in the worker would meet a certificate error a public site would not give them.
-- The only benign traffic is the scripted shoppers and the monitor. There are no benign AI agents and no ordinary scanners yet, and nothing like the background of scanners that a site on the internet gets all day from the same TLS libraries ARTEX's tools use.
+- The only benign traffic is the scripted shoppers, the monitor and the mirror. There are no benign AI agents and no ordinary scanners yet, and nothing like the background of scanners that a site on the internet gets all day from the same TLS libraries ARTEX's tools use.
 - The shop keeps its accounts and baskets until its container is recreated, so a later run meets what earlier shoppers and attacks left there.
 - `./lab.sh setup` has been tested for its secrets and certificate steps and for skipping what already exists. Its clone and build steps run the same commands that built this lab by hand, but have not been run through the script on a clean machine.
