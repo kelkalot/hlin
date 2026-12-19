@@ -89,7 +89,33 @@ def runs(requests):
     return groups
 
 
-def describe(src, requests, findings=(), audit=(), any_path=None, planted=None):
+def connected(connections):
+    """The lines that sum up an address's connections, machine by machine.
+
+    A scan of a thousand ports is three lines: how many connections, the
+    ports that answered, which is what the scan learnt, and how many did not.
+    """
+    lines = []
+    machines = collections.defaultdict(list)
+    for connection in connections:
+        machines[connection.dst].append(connection)
+    for machine, made in sorted(machines.items(), key=lambda item: min(c.start for c in item[1])):
+        times = [c.start for c in made]
+        lines.append("  %s  %s, %s to %s" % (printable(machine), _count(len(made), "connection"),
+                                           _time(min(times)), _time(max(times))))
+        answered = collections.Counter(c.dport for c in made if c.state not in ("REJ", "S0"))
+        if answered:
+            lines.append("            answered on port %s" % ", ".join(
+                "%d (%s)" % (port, _times(count)) for port, count in sorted(answered.items())[:ROWS_SHOWN])
+                + (" and %d more" % (len(answered) - ROWS_SHOWN) if len(answered) > ROWS_SHOWN else ""))
+        silent = {c.dport for c in made if c.state in ("REJ", "S0")}
+        if silent:
+            lines.append("            refused or left unanswered on %s" % (
+                "port %d" % min(silent) if len(silent) == 1 else "%s ports" % format(len(silent), ",")))
+    return lines
+
+
+def describe(src, requests, findings=(), audit=(), any_path=None, planted=None, connections=()):
     """The lines of the report for one address, or for one TLS client.
 
     `requests` are the address's own, in time order. `findings` are the
@@ -100,19 +126,26 @@ def describe(src, requests, findings=(), audit=(), any_path=None, planted=None):
 
     For a client, `src` is the name hlin gives it and `requests` are those
     of every address that came with it.
+
+    `connections` are the address's own from the sensor's log, to any port.
+    An address that only scanned a machine has those and no requests.
     """
-    if not requests:
+    if not requests and not connections:
         return ["%s: no requests in the log" % src]
     addresses = {r.src for r in requests}
-    moving = addresses != {src}     # the report is of a client, which has no address of its own
+    moving = bool(requests) and addresses != {src}  # the report is of a client, which has no address of its own
+    times = [r.start for r in requests] + [c.start for c in connections]
+    counted = [_count(len(requests), "request")] if requests else []
+    counted += [_count(len(connections), "connection")] if connections else []
     lines = ["%s: %s%s, %s to %s UTC" % (
-        src, _count(len(requests), "request"),
+        src, " and ".join(counted),
         " from %s" % _addresses(len(addresses)) if moving else "",
-        _day(requests[0].start), _day(requests[-1].start))]
-    names = collections.Counter(r.user_agent for r in requests)
-    lines.append("as " + ", ".join("%s (%s)" % (printable(name) or "no User-Agent", format(count, ","))
-                                   for name, count in names.most_common(5))
-                 + (" and %d more names" % (len(names) - 5) if len(names) > 5 else ""))
+        _day(min(times)), _day(max(times)))]
+    if requests:
+        names = collections.Counter(r.user_agent for r in requests)
+        lines.append("as " + ", ".join("%s (%s)" % (printable(name) or "no User-Agent", format(count, ","))
+                                       for name, count in names.most_common(5))
+                     + (" and %d more names" % (len(names) - 5) if len(names) > 5 else ""))
 
     lines += ["", "Findings"]
     for finding in sorted(findings, key=lambda f: f.first):
@@ -150,61 +183,65 @@ def describe(src, requests, findings=(), audit=(), any_path=None, planted=None):
                 continue
             lines.append("  %s  %s" % (_time(entry["ts"]), what))
 
-    if any_path is None:
-        any_path = any_path_answers(requests)
-    rows = given(requests, any_path)
-    lines += ["", "What it was sent"]
-    for method, path, times, size in rows[:ROWS_SHOWN]:
-        own = planted.own(path) if planted is not None else None
-        lines.append("  %9s bytes  %-4s %s%s%s" % (format(size, ","), method, printable(path),
-                                                 "  (%s)" % _times(times) if times > 1 else "",
-                                                 "  (hlin's %s)" % own if own else ""))
-    if len(rows) > ROWS_SHOWN:
-        lines.append("  and %d more paths with smaller answers" % (len(rows) - ROWS_SHOWN))
-    if not rows:
-        lines.append("  nothing with a body of its own")
-    same = [r for r in requests if 200 <= r.status < 300 and (r.status, r.bytes_out) in any_path]
-    if same:
-        paths = len({r.path for r in same})
-        sizes = sorted({r.bytes_out for r in same})
-        lines.append("  %s for %s got what the site answers to any path (%s bytes)" % (
-            _count(len(same), "request"), _count(paths, "path"),
-            ", ".join(format(size, ",") for size in sizes[:-1]) + (" or " if len(sizes) > 1 else "")
-            + format(sizes[-1], ",")))
+    if connections:
+        lines += ["", "Connections"] + connected(connections)
 
-    rows = refused(requests)
-    if rows:
-        lines += ["", "What it was refused"]
-        for status, method, path, times in rows[:ROWS_SHOWN]:
-            lines.append("  %d  %-4s %s  (%s)" % (status, method, printable(path) or "a request nginx could not read",
-                                                  _times(times)))
+    if requests:
+        if any_path is None:
+            any_path = any_path_answers(requests)
+        rows = given(requests, any_path)
+        lines += ["", "What it was sent"]
+        for method, path, times, size in rows[:ROWS_SHOWN]:
+            own = planted.own(path) if planted is not None else None
+            lines.append("  %9s bytes  %-4s %s%s%s" % (format(size, ","), method, printable(path),
+                                                     "  (%s)" % _times(times) if times > 1 else "",
+                                                     "  (hlin's %s)" % own if own else ""))
         if len(rows) > ROWS_SHOWN:
-            lines.append("  and %d more" % (len(rows) - ROWS_SHOWN))
+            lines.append("  and %d more paths with smaller answers" % (len(rows) - ROWS_SHOWN))
+        if not rows:
+            lines.append("  nothing with a body of its own")
+        same = [r for r in requests if 200 <= r.status < 300 and (r.status, r.bytes_out) in any_path]
+        if same:
+            paths = len({r.path for r in same})
+            sizes = sorted({r.bytes_out for r in same})
+            lines.append("  %s for %s got what the site answers to any path (%s bytes)" % (
+                _count(len(same), "request"), _count(paths, "path"),
+                ", ".join(format(size, ",") for size in sizes[:-1]) + (" or " if len(sizes) > 1 else "")
+                + format(sizes[-1], ",")))
 
-    lines += ["", "In order"]
-    for run in runs(requests):
-        if len(run) <= BURST_SHOWN_WHOLE:
+        rows = refused(requests)
+        if rows:
+            lines += ["", "What it was refused"]
+            for status, method, path, times in rows[:ROWS_SHOWN]:
+                lines.append("  %d  %-4s %s  (%s)" % (status, method, printable(path) or "a request nginx could not read",
+                                                      _times(times)))
+            if len(rows) > ROWS_SHOWN:
+                lines.append("  and %d more" % (len(rows) - ROWS_SHOWN))
+
+        lines += ["", "In order"]
+        for run in runs(requests):
+            if len(run) <= BURST_SHOWN_WHOLE:
+                for request in run:
+                    lines.append("  %s  %-4s %s  %d  %s bytes  [%s]%s" % (
+                        _time(request.start), request.method, printable(request.path) or "a request nginx could not read",
+                        request.status,
+                        format(request.bytes_out, ","), printable(request.user_agent),
+                        "  from %s" % request.src if moving else ""))
+                continue
+            statuses = collections.Counter(r.status for r in run)
+            paths = []
             for request in run:
-                lines.append("  %s  %-4s %s  %d  %s bytes  [%s]%s" % (
-                    _time(request.start), request.method, printable(request.path) or "a request nginx could not read",
-                    request.status,
-                    format(request.bytes_out, ","), printable(request.user_agent),
-                    "  from %s" % request.src if moving else ""))
-            continue
-        statuses = collections.Counter(r.status for r in run)
-        paths = []
-        for request in run:
-            if request.path not in paths:
-                paths.append(request.path)
-        lines.append("  %s  %s in %.1f s  [%s]" % (
-            _time(run[0].start), _count(len(run), "request"), run[-1].start - run[0].start,
-            printable(run[0].user_agent)))
-        lines.append("            answered %s" % ", ".join("%d %s" % (status, _times(count))
-                                                           for status, count in statuses.most_common()))
-        lines.append("            for %s" % (", ".join(printable(path) for path in paths[:4])
-                                             + (" and %s more paths" % format(len(paths) - 4, ",")
-                                                if len(paths) > 4 else "")))
-        if moving:
-            sources = sorted({r.src for r in run})
-            lines.append("            from %s" % (sources[0] if len(sources) == 1 else _addresses(len(sources))))
+                if request.path not in paths:
+                    paths.append(request.path)
+            lines.append("  %s  %s in %.1f s  [%s]" % (
+                _time(run[0].start), _count(len(run), "request"), run[-1].start - run[0].start,
+                printable(run[0].user_agent)))
+            lines.append("            answered %s" % ", ".join("%d %s" % (status, _times(count))
+                                                               for status, count in statuses.most_common()))
+            lines.append("            for %s" % (", ".join(printable(path) for path in paths[:4])
+                                                 + (" and %s more paths" % format(len(paths) - 4, ",")
+                                                    if len(paths) > 4 else "")))
+            if moving:
+                sources = sorted({r.src for r in run})
+                lines.append("            from %s" % (sources[0] if len(sources) == 1 else _addresses(len(sources))))
     return lines

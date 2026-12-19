@@ -51,6 +51,18 @@ class Handshake:
     server_name: str
 
 
+@dataclass(frozen=True)
+class Connection:
+    start: float
+    src: str
+    dst: str
+    dport: int
+    proto: str        # "tcp" or "udp"
+    # How Zeek saw it end. "SF" was answered and closed, "REJ" was refused,
+    # "S0" got no answer at all.
+    state: str
+
+
 def open_log(path):
     """A log file as text, also after logrotate has compressed it."""
     if str(path).endswith(".gz"):
@@ -124,6 +136,22 @@ def parse_handshake(line):
             sport=int(entry["id.orig_p"]),
             ja4=entry["ja4"],
             server_name=entry.get("server_name", ""),
+        )
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def parse_connection(line):
+    """A Connection from one line of Zeek's JSON conn.log, or None."""
+    try:
+        entry = json.loads(line)
+        return Connection(
+            start=float(entry["ts"]),
+            src=entry["id.orig_h"],
+            dst=entry["id.resp_h"],
+            dport=int(entry["id.resp_p"]),
+            proto=entry["proto"],
+            state=entry.get("conn_state", ""),
         )
     except (ValueError, KeyError, TypeError, AttributeError):
         return None

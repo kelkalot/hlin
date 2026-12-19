@@ -111,39 +111,59 @@ def clock(seconds):
     return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def seen(session):
+    """How much was seen of an address, in words."""
+    counted = ["%d requests" % session.requests] if session.requests or not session.connections else []
+    counted += ["%d connections" % session.connections] if session.connections else []
+    return ", ".join(counted)
+
+
 def cmd_report(args):
     planted = canary.load(Path(args.canary).read_text()) if args.canary else None
     skipped = events.Skipped()
+    if not args.access_log and not args.conn_log:
+        raise ValueError("give --access-log, --conn-log or both")
     requests = []
-    for path in args.access_log:
+    for path in args.access_log or ():
         with events.open_log(path) as log:
             requests += events.read(log, events.parse_request, skipped)
     handshakes = []
     for path in args.ssl_log or ():
         with events.open_log(path) as log:
             handshakes += events.read(log, events.parse_handshake)
+    connections = []
+    unread = events.Skipped()
+    for path in args.conn_log or ():
+        with events.open_log(path) as log:
+            connections += events.read(log, events.parse_connection, unread)
 
     sessions = Sessions(planted)
-    sessions.feed(requests, handshakes)
+    sessions.feed(requests, handshakes, connections)
 
     order = {"high": 0, "medium": 1, "note": 2}
     flagged = [s for s in sessions.by_src.values() if s.findings]
     flagged.sort(key=lambda s: (min(order[f.confidence] for f in s.findings.values()), s.first))
     for session in flagged:
-        print("%s  %d requests, %s to %s UTC" % (session.src, session.requests, clock(session.first), clock(session.last)))
+        print("%s  %s, %s to %s UTC" % (session.src, seen(session), clock(session.first), clock(session.last)))
         for finding in sorted(session.findings.values(), key=lambda f: (order[f.confidence], f.first)):
             print("  %-6s %s" % (finding.confidence.upper(), finding.summary))
-            print("         %d request(s), first at %s" % (finding.count, clock(finding.first)))
+            print("         %d %s(s), first at %s" % (finding.count, finding.unit, clock(finding.first)))
             for example in finding.examples:
                 print("           " + example)
         print()
-    print("%d requests from %d addresses, %d with findings" % (len(requests), len(sessions.by_src), len(flagged)))
-    if not args.ssl_log:
+    counted = ["%d requests" % len(requests)] if args.access_log else []
+    counted += ["%d connections" % len(connections)] if args.conn_log else []
+    print("%s from %d addresses, %d with findings" % (" and ".join(counted), len(sessions.by_src), len(flagged)))
+    if args.access_log and not args.ssl_log:
         print("no TLS log given: the handshake check did not run")
-    if planted is None:
+    if args.access_log and planted is None:
         print("no canary file given: the canary check did not run")
+    if not args.conn_log:
+        print("no connection log given: the port-sweep check did not run")
     if skipped.count:
         print("%d access-log lines could not be read" % skipped.count)
+    if unread.count:
+        print("%d connection-log lines could not be read: the sensor has to write JSON" % unread.count)
 
 
 def cmd_incident(args):
@@ -198,8 +218,11 @@ def cmd_incident(args):
             return False
         return True
 
+    if not args.access_log and not args.conn_log:
+        raise ValueError("give --access-log, --conn-log or both")
+
     def everyone():
-        for path in args.access_log:
+        for path in args.access_log or ():
             with events.open_log(path) as log:
                 for request in events.read(log, events.parse_request):
                     if since <= request.start <= until and theirs(request):
@@ -214,8 +237,15 @@ def cmd_incident(args):
         with events.open_log(path) as log:
             handshakes += [h for h in events.read(log, events.parse_handshake) if h.src in addresses]
 
+    connections = []
+    for path in (args.conn_log or ()) if not client else ():
+        with events.open_log(path) as log:
+            connections += [c for c in events.read(log, events.parse_connection)
+                            if c.src == src and since <= c.start <= until]
+    connections.sort(key=lambda c: c.start)
+
     sessions = Sessions(planted)
-    sessions.feed(requests, handshakes)
+    sessions.feed(requests, handshakes, connections)
     if client:
         # One line for a finding that many of its addresses raised.
         merged = {}
@@ -245,14 +275,14 @@ def cmd_incident(args):
         elif entry.get("src") == src or src in entry.get("seen_from", ()):
             audit.append(entry)
 
-    for line in incident.describe(src, requests, findings, audit, any_path, planted):
+    for line in incident.describe(src, requests, findings, audit, any_path, planted, connections):
         print(line)
     if left_out:
         print("\nleft out: %d address%s that this client stayed served from, as a regular of it or on the protected list"
               % (len(left_out), "" if len(left_out) == 1 else "es"))
     elif client and not args.profile and requests:
         print("\nno profile given: this is every address that came with the client, its regulars among them")
-    if planted is None:
+    if planted is None and args.access_log:
         print("\nno canary file given: the canary check did not run")
 
 
@@ -335,16 +365,21 @@ def watch_round(watcher, the_gate, say, alert=None, findings_from=None):
 
 def cmd_watch(args):
     planted = canary.load(Path(args.canary).read_text()) if args.canary else None
+    if not args.access_log and not args.conn_log:
+        raise ValueError("give --access-log, --conn-log or both")
     the_gate = open_gate(args.profile, args.access_log) if args.profile else None
-    watcher = Watcher(args.access_log, args.ssl_log, planted, from_start=args.from_start)
+    watcher = Watcher(args.access_log, args.ssl_log, planted, from_start=args.from_start, conn_log=args.conn_log)
 
     def say(text):
         print(text, flush=True)
 
-    say("watching %s%s%s" % (
-        args.access_log,
-        " and %s" % args.ssl_log if args.ssl_log else " (no TLS log: the handshake check is off)",
-        "" if planted else " (no canary file: the canary check is off)"))
+    if args.access_log:
+        say("watching %s%s%s" % (
+            args.access_log,
+            " and %s" % args.ssl_log if args.ssl_log else " (no TLS log: the handshake check is off)",
+            "" if planted else " (no canary file: the canary check is off)"))
+    if args.conn_log:
+        say("watching %s for port sweeps" % args.conn_log)
     if the_gate is None:
         mode = "report"
         say("no profile given: findings are reported and nothing acts on them")
@@ -383,21 +418,28 @@ def cmd_watch(args):
     alert_problem = None
     proof = nginx.Proof(the_gate.profile["nginx"]["map_file"]) if the_gate and "nginx" in the_gate.profile else None
     unread_told = 0
+    unread_requests = 0
     unread_tell_at = 0
     try:
         while True:
             watch_round(watcher, the_gate, say, notes.add if notes else None, findings_from)
             # A watcher that cannot read its log finds nothing and looks the
             # same as a quiet day, so it says so: at once, then once an hour.
-            unread = watcher.skipped.count
+            unread = watcher.skipped.count + watcher.skipped_connections.count
             if unread > unread_told and time.time() >= unread_tell_at:
-                said = ("%d line(s) of %s could not be read as requests. Its access_log has to use the "
-                        "hlin format from 'hlin nginx-files'. The latest: %.200r"
-                        % (unread - unread_told, args.access_log, watcher.skipped.latest))
+                if watcher.skipped.count > unread_requests:
+                    said = ("%d line(s) of %s could not be read as requests. Its access_log has to use the "
+                            "hlin format from 'hlin nginx-files'. The latest: %.200r"
+                            % (watcher.skipped.count - unread_requests, args.access_log, watcher.skipped.latest))
+                else:
+                    said = ("%d line(s) of %s could not be read as connections. The sensor has to write its "
+                            "logs as JSON, as the image in sensor/ does. The latest: %.200r"
+                            % (unread - unread_told, args.conn_log, watcher.skipped_connections.latest))
                 say("hlin: " + said)
                 if notes:
                     notes.add(said)
                 unread_told = unread
+                unread_requests = watcher.skipped.count
                 unread_tell_at = time.time() + 3600
             # An action that nginx was handed and does not carry out is the
             # other failure that looks like a quiet day.
@@ -483,19 +525,23 @@ def main():
     files.set_defaults(func=cmd_nginx_files)
 
     report = sub.add_parser("report", help="read logs and list the addresses that look like an agent-driven attack")
-    report.add_argument("--access-log", required=True, nargs="+",
+    report.add_argument("--access-log", nargs="+",
                         help="one or more access logs, oldest first; logs that logrotate has compressed are read too")
     report.add_argument("--ssl-log", nargs="+",
                         help="Zeek's ssl.log from the sensor, for the handshake check, with the files Zeek has rotated")
+    report.add_argument("--conn-log", nargs="+",
+                        help="Zeek's conn.log from the sensor, for the port-sweep check, with the files Zeek has rotated")
     report.add_argument("--canary", help="canary.json from the canary command, for the canary check")
     report.set_defaults(func=cmd_report)
 
     one = sub.add_parser("incident", help="show everything one address did, or one TLS client, in order")
     one.add_argument("address", help="an address, or a TLS client by the name hlin gives it, such as client-4c53af1c")
-    one.add_argument("--access-log", required=True, nargs="+",
+    one.add_argument("--access-log", nargs="+",
                      help="one or more access logs, oldest first; logs that logrotate has compressed are read too")
     one.add_argument("--ssl-log", nargs="+",
                      help="Zeek's ssl.log from the sensor, for the handshake check, with the files Zeek has rotated")
+    one.add_argument("--conn-log", nargs="+",
+                     help="Zeek's conn.log from the sensor, for the address's connections to any port")
     one.add_argument("--canary", help="canary.json from the canary command, for the canary check")
     one.add_argument("--profile", help="the profile, to show what hlin did about the address")
     one.add_argument("--since", metavar="'YYYY-MM-DD HH:MM'",
@@ -504,8 +550,10 @@ def main():
     one.set_defaults(func=cmd_incident)
 
     live = sub.add_parser("watch", help="follow the logs and print each finding when it first appears")
-    live.add_argument("--access-log", required=True)
+    live.add_argument("--access-log", help="nginx's access log in the hlin format")
     live.add_argument("--ssl-log", help="Zeek's ssl.log from the sensor, for the handshake check")
+    live.add_argument("--conn-log", help="Zeek's conn.log from the sensor, for the port-sweep check; "
+                                         "on a machine with no website it can be the only log")
     live.add_argument("--canary", help="canary.json from the canary command, for the canary check")
     live.add_argument("--from-start", action="store_true", help="read the logs from their beginning, not only what is new")
     live.add_argument("--profile", help="the profile that says whether and how to act on findings; "

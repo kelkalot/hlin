@@ -6,7 +6,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-from hlin import dashboard, gate
+from hlin import dashboard, events, gate
 from hlin.events import Request
 from hlin.sessions import Finding, Sessions
 
@@ -87,6 +87,17 @@ class Served(unittest.TestCase):
         self.assertEqual((state["addresses"], state["requests"], state["flagged_count"]), (2, 2, 1))
         self.assertEqual(state["flagged"][0]["src"], ATTACKER)
         self.assertIn(HOSTILE, state["flagged"][0]["findings"][0]["examples"][0])
+
+    def test_an_address_the_sensor_saw_scan_a_machine_is_shown_with_its_connections(self):
+        sessions = Sessions()
+        for port in range(1, 21):
+            sessions.connection(events.Connection(start=1000.0 + port, src=ATTACKER, dst="203.0.113.10", dport=port,
+                                                  proto="tcp", state="REJ"))
+        state = dashboard.view(sessions, [], "report", None, 2000.0)
+        self.assertEqual((state["requests"], state["connections"]), (0, 20))
+        flagged = state["flagged"][0]
+        self.assertEqual((flagged["requests"], flagged["connections"]), (0, 20))
+        self.assertEqual((flagged["findings"][0]["signal"], flagged["findings"][0]["unit"]), ("port-sweep", "connection"))
 
     def test_undo_lifts_the_action(self):
         action = self.gate.consider(ATTACKER, Finding("canary", "high", "a finding for the test", 1000.0))

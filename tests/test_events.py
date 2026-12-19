@@ -99,5 +99,21 @@ class SslLog(unittest.TestCase):
         self.assertIsNone(events.parse_handshake(line))
 
 
+class Connections(unittest.TestCase):
+    LINE = ('{"ts":1797628123.145309,"uid":"C2z52A47DpftKPolK9","id.orig_h":"198.51.100.20","id.orig_p":37230,'
+            '"id.resp_h":"198.51.100.5","id.resp_p":2375,"proto":"tcp","duration":0.00002,"orig_bytes":0,'
+            '"resp_bytes":0,"conn_state":"REJ","history":"Sr","orig_pkts":1,"resp_pkts":1}')
+
+    def test_a_line_of_zeeks_conn_log_is_read(self):
+        # A line the range's sensor wrote, shortened.
+        self.assertEqual(events.parse_connection(self.LINE), events.Connection(
+            start=1797628123.145309, src="198.51.100.20", dst="198.51.100.5", dport=2375, proto="tcp", state="REJ"))
+
+    def test_a_line_that_is_not_a_connection_is_left_out(self):
+        for line in ("", "#fields ts uid", '{"ts":1.0}', '{"ts":"x","id.orig_h":"a","id.resp_h":"b","id.resp_p":1,'
+                     '"proto":"tcp"}', "[1, 2]"):
+            self.assertIsNone(events.parse_connection(line), line)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -13,7 +13,7 @@ The design is in [DESIGN.md](DESIGN.md). It is being built in the order given th
 
 - A [test range](range/README.md) where ARTEX attacks a vulnerable shop on a sealed network, beside benign shoppers and an uptime monitor, while every packet and request is recorded.
 - A [sensor](sensor/README.md): Zeek with JA4 TLS fingerprints.
-- Detection that follows the proxy's access log and the sensor's TLS log as they are written.
+- Detection that follows the proxy's access log and the sensor's TLS and connection logs as they are written.
 - A first response through nginx: slow an address or block it, and refuse the TLS client of an attacker who changes address, inside fixed bounds.
 - A dashboard that shows the flagged addresses and the actions, with an undo button, and alerts to a webhook.
 
@@ -85,7 +85,7 @@ The sections below say what each step does.
 
 ## What it detects today
 
-Ten things, none of them dependent on how fast the attacker's model is, and a rule that adds the weaker ones up. All of them have been seen in ARTEX's traffic in the range.
+Eleven things, none of them dependent on how fast the attacker's model is, and a rule that adds the weaker ones up. All of them have been seen in ARTEX's traffic in the range.
 
 - **Canary routes.** `canary` makes API paths that look like your site's own, puts them in a small script for your proxy to add to each page, and has the proxy answer them. Browsers never request them. Tools that harvest endpoints from JavaScript do, and ARTEX's `api-recon` skill is one. So does an agent that reads the script itself: in the range ARTEX's agent fetched it 70 minutes into a run and eight minutes later asked for every path in it, the canary routes included. In a later run it asked for two of them 12 minutes in, and Hlín blocked its address a second later. Two more routes go at the top level, such as `/backups`, for a scanner that tries a wordlist against the site's root. In the range ARTEX's ffuf did that with the 964 words ARTEX ships, in 3.4 seconds, and all five words these routes are picked from are in ARTEX's lists. A search crawler can find the routes in the script too: [New Relic's documentation](https://docs.newrelic.com/docs/browser/new-relic-browser/troubleshooting/google-indexing-unknown-paths/) says Google stores strings like these "as potential paths for your site" and tries them. `canary` therefore also writes lines for your `robots.txt` that disallow the routes. Add them before you turn actions on. An agent can also read the routes and leave them alone: on a hosted model ARTEX wrote them down as paths to try once it had signed in, and in four short runs it never signed in. So the script lists one more script, the way webpack lists a chunk it loads on demand, and never loads it. Fetching a script takes no sign-in, and a tool that wants every script a site has fetches this one unasked. ARTEX's recon script does: run in the range, it asked for the planted script as its seventh request, in the second it started. nginx answers for that script under two addresses, the one ARTEX's script builds from the list and the one webpack itself would use. An agent that only searches the scripts for API paths never sees the list. ARTEX on `gpt-5.4-mini` worked that way and had not asked for it after eight minutes.
 - **ARTEX's own marks** in the User-Agent, taken from its source. On `gpt-5.4` ARTEX ran its recon skill in all five runs in the range, between 18 and 40 seconds in. In the four with actions on, Hlín's first block came about a second later.
@@ -97,6 +97,7 @@ Ten things, none of them dependent on how fast the attacker's model is, and a ru
 - **A client name that does not fit its TLS handshake.** ARTEX's recording proxy re-does the handshake with Go's TLS library, so a request that says `curl` or `Mozilla` arrives with Go's fingerprint. That proxy is off in ARTEX by default. Its docs tell anyone running it on a self-hosted model to turn it on. In the range the finding came in three runs with that proxy on and in none of the fourteen with it off, so an ARTEX left as it ships does not raise it.
 - **A tool that asks for the site's scripts.** A GET over TLS for a path that ends in `.js`, answered 200, with neither `Sec-Fetch-Site` nor `Sec-Fetch-Dest`. Chrome has sent those headers with every request since version 76, Firefox since 90 and Safari since 16.4. curl, Python and Go's HTTP client send neither. An agent learns a site's API from its scripts, whichever tool its model picks for the job, so this does not hang on a tool's name. Run on 2026-12-19 over the logs of the range's earlier runs, the check fires in ten of the twelve recorded since the log format took those headers in: in all five on `gpt-5.4`, between 18 and 40 seconds in, and in four of five on `gpt-5.4-mini`, between 32 seconds and four minutes in. It is reported at medium confidence and leads to no action on its own, because a tool that mirrors a site or checks its links does the same. GNU Wget, mirroring the shop in the range, raised it with its fifth request.
 - **A browser's name set by hand.** A User-Agent that begins with `Mozilla/` and has no bracket in it. Every browser puts its platform in brackets after `Mozilla/5.0`, and so do the crawlers that borrow the name. A model that writes its own script sets the header and stops short. ARTEX's agent sent `Mozilla/5.0`, `Mozilla/5.0 recon` and three more such names in seven of its ten runs on a hosted model, in 877 requests, and in none of the runs on a local model. It is reported at medium confidence and leads to no action on its own.
+- **A port scan.** Fifteen different TCP ports of one machine within a minute, each of which refused the connection or gave no answer. It is read from the sensor's connection log and needs no website, which makes it the one check for [a machine that has none](#a-machine-with-no-website). In the range ARTEX's agent ran its `nmap` against such a machine ten and a half minutes into a run on a local model: 1,024 ports in under a tenth of a second.
 - **Two of the weaker findings at one address.** Each finding of medium confidence is something an honest tool also does. When one address raises two different ones within an hour, that is a finding of its own, at high confidence, and the address is slowed. Over the logs of the 17 runs recorded before this rule existed it fires in 12: in nine of the ten on a hosted model, between 18 seconds and four minutes in, and in three of the seven on a local model.
 
 ```bash
@@ -107,10 +108,10 @@ hlin canary --access-log access.log --secret-file hlin.secret --out /etc/nginx/h
 hlin report --access-log access.log --ssl-log ssl.log --canary /etc/nginx/hlin/canary.json
 
 # or follow the logs and print each finding when it first appears
-hlin watch --access-log access.log --ssl-log ssl.log --canary /etc/nginx/hlin/canary.json
+hlin watch --access-log access.log --ssl-log ssl.log --conn-log conn.log --canary /etc/nginx/hlin/canary.json
 ```
 
-The access log is one that nginx writes for Hlín in a JSON format of its own, set up [below](#setting-nginx-up), and `ssl.log` comes from the sensor. `canary` and `report` take more than one access log, oldest first, and read the ones logrotate has compressed: `--access-log hlin.log.2.gz hlin.log.1 hlin.log`. `report` takes Zeek's rotated TLS logs the same way.
+The access log is one that nginx writes for Hlín in a JSON format of its own, set up [below](#setting-nginx-up), and `ssl.log` and `conn.log` come from the sensor. `canary` and `report` take more than one access log, oldest first, and read the ones logrotate has compressed: `--access-log hlin.log.2.gz hlin.log.1 hlin.log`. `report` takes Zeek's rotated logs the same way.
 
 On everything the range had recorded by 2026-12-19, which is 27,462 requests from 104 addresses, the report flags 57 addresses. One is ARTEX's own. Another 54 are among the 95 that ARTEX's connections left from in the runs and tests that changed address. One is the edge itself, from which the lab once fetched the canary script to see it served. The last is the lab's copy of GNU Wget, which mirrored the shop once under its own name and once under the name `Mozilla/5.0`, to see what Hlín makes of an honest tool, and is flagged for the second. The report flags none of the four addresses the shoppers have had, with 21,755 requests between them, and not the uptime monitor with its 574. That is one attacker, one target and scripted visitors, so it shows the signals work, not how often they are wrong.
 
@@ -128,7 +129,7 @@ Nothing, unless you give `watch` a profile with `--profile`. With one, a fixed t
 
 | Finding | Action | Lasts |
 |---|---|---|
-| A canary route was requested, or a request carried ARTEX's recon User-Agent | block: nginx answers the address with 403 | 24 hours |
+| A canary route was requested, a request carried ARTEX's recon User-Agent, or a machine's ports were scanned | block: nginx answers the address with 403 | 24 hours |
 | A stock scanner's User-Agent, a request for a secret file, or two different findings of medium confidence at one address within an hour | slow: nginx queues the address's requests ten seconds apart and sends its replies at 512 bytes a second | 1 hour |
 
 A finding of medium confidence leads to no action on its own. Those are a handshake that does not fit the client name, Norma's User-Agent, a burst of refused sign-ins, guessing at paths, a tool that asks for scripts and a browser's name set by hand.
@@ -144,7 +145,7 @@ An address typed in or opened from a mail, a link followed inside your site and 
 
 The range tries this with a real browser. Chromium 161 was made to ask for a canary route in [twelve ways](range/README.md#a-browser-that-a-page-steers), eight of them a page's doing, and each was taken for what it is. An image set to withhold its page's address arrived with no Referer and was still marked as sent from another site.
 
-A `"playbook"` in the profile changes the table. It maps a finding's name to `"slow"`, `"block"` or `"none"`, as in `{"refused-burst": "slow", "secret-file": "none"}`. The names are `canary`, `artex-user-agent`, `scanner-user-agent`, `secret-file`, `several-signs`, `norma-user-agent`, `refused-burst`, `path-sweep`, `tls-name-mismatch`, `tool-read-scripts`, `handmade-user-agent`, `artex-announced` and `asked-by-a-page`. `several-signs` is the rule that adds two medium findings up, and `"several-signs": "none"` turns it off.
+A `"playbook"` in the profile changes the table. It maps a finding's name to `"slow"`, `"block"` or `"none"`, as in `{"refused-burst": "slow", "secret-file": "none"}`. The names are `canary`, `artex-user-agent`, `scanner-user-agent`, `secret-file`, `port-sweep`, `several-signs`, `norma-user-agent`, `refused-burst`, `path-sweep`, `tls-name-mismatch`, `tool-read-scripts`, `handmade-user-agent`, `artex-announced` and `asked-by-a-page`. `several-signs` is the rule that adds two medium findings up, and `"several-signs": "none"` turns it off.
 
 A profile is a JSON file:
 
@@ -202,6 +203,27 @@ For a day after a refusal, a regular is an address that was a regular before it.
 The range tried both ways on 2026-12-19, with ARTEX on `gpt-5.4` and every connection of its machine leaving from another of 39 addresses. Against blocks of single addresses alone, Hlín blocked 16 addresses, the first after 31 seconds and the last after 74. Of the 538 requests ARTEX sent after the first block, 122 were refused, the ones that happened to leave from a blocked address. ARTEX read the customers' records after 2 minutes 44 seconds, and a sign-in of its own succeeded four seconds later, by its account as the shop's administrator.
 
 With the refusal on, the list that curl and Python share was refused 26 seconds in, one second after ARTEX's recon script first asked. ARTEX's fetch tool is written in Go and was served until three addresses had come with its list inside a minute, which took until 2 minutes 22 seconds. Seven of its requests were answered before that, and one of them showed ARTEX a database error. The other 98 of the 105 requests ARTEX sent after the first refusal were refused. It signed in nowhere and recorded one unconfirmed finding, where the run without the refusal recorded two of high severity. The range's uptime monitor, a curl that offers the same list as ARTEX's, counted as a regular and had all 44 of its requests served, and none of the two shoppers' 682 was refused. That is one run each way, on one shop, against an attacker with 39 addresses. [Limits of the actions](#limits-of-the-actions) has what this cannot do.
+
+## A machine with no website
+
+Hlín reads what nginx logs, and a machine that offers SSH or a database has no such log. What every machine has is connections. The [sensor](sensor/README.md) writes one line for each to `conn.log`, and `watch`, `report` and `incident` take that file with `--conn-log`, beside an access log or without one:
+
+```bash
+hlin report --conn-log /var/log/hlin-sensor/conn.log
+hlin watch --conn-log /var/log/hlin-sensor/conn.log --profile /var/lib/hlin/profile.json
+hlin incident 198.51.100.5 --conn-log /var/log/hlin-sensor/conn.log
+```
+
+One thing is looked for there, a port scan: fifteen different TCP ports of one machine within a minute, each of which refused the connection or gave no answer. A port that answers does not count. A client of the machine's services therefore never raises it, however many of them it uses, and neither does a monitoring check that still looks at one port closed long ago. The finding is of high confidence and leads to a block:
+
+```
+2026-12-19 15:36:35 UTC  198.51.100.5  HIGH  tried 15 TCP ports of 198.51.100.30 within a minute that refused or gave no answer, as a port scan does
+    tcp 198.51.100.30, ports 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16
+```
+
+That is from the range on 2026-12-19, where ARTEX on a local model was set on a machine with SSH, a Redis and a status page. Its agent ran ARTEX's `nmap` 10 minutes 29 seconds into the run. The first 1,024 ports took 0.09 seconds: 1,023 refused and port 22 answered. Hlín had the finding five seconds after the scan began, which is how long Zeek waits before it writes a refused connection to its log. A monitoring check beside it, which looked at the three services and at one closed port twice a minute, raised nothing.
+
+A scan that fast is over before anything that reads a log can act, so what the block stops is the next thing the attacker does with the address.
 
 ## Setting nginx up
 

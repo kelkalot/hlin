@@ -38,6 +38,8 @@ PLAYBOOK = {
     # Two findings of medium confidence from one address. Each is something
     # an honest tool does too, so the address is slowed and not blocked.
     "several-signs": "slow",
+    # A port scan of a machine.
+    "port-sweep": "block",
 }
 STRENGTH = {"slow": 1, "block": 2}
 

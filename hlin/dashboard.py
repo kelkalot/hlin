@@ -49,10 +49,12 @@ def view(sessions, actions, mode, problem, now):
         "problem": problem,
         "addresses": len(sessions.by_src),
         "requests": sum(s.requests for s in sessions.by_src.values()),
+        "connections": sum(s.connections for s in sessions.by_src.values()),
         "flagged_count": len(flagged),
         "flagged": [{
             "src": s.src,
             "requests": s.requests,
+            "connections": s.connections,
             "first": s.first,
             "last": s.last,
             "findings": [{
@@ -61,6 +63,7 @@ def view(sessions, actions, mode, problem, now):
                 "summary": f.summary,
                 "first": f.first,
                 "count": f.count,
+                "unit": f.unit,
                 "examples": list(f.examples),
             } for f in sorted(s.findings.values(), key=lambda f: f.first)],
         } for s in flagged[:FLAGGED_SHOWN]],

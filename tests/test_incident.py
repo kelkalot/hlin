@@ -146,6 +146,63 @@ class OneClient(unittest.TestCase):
         self.assertNotIn("from", text.split("In order")[1])
 
 
+MACHINE = "203.0.113.10"
+
+
+def connection(port, state="REJ", start=1000.0, dst=MACHINE):
+    return events.Connection(start=start, src=ATTACKER, dst=dst, dport=port, proto="tcp", state=state)
+
+
+class Connections(unittest.TestCase):
+    SCAN = ([connection(port, start=1000.0 + port / 100.0) for port in range(1, 1001) if port not in (22, 80)]
+            + [connection(22, "SF", 1000.22), connection(80, "RSTO", 1000.8), connection(22, "SF", 1030.0)])
+
+    def test_a_scan_is_summed_up_by_what_answered(self):
+        lines = incident.describe(ATTACKER, [], connections=sorted(self.SCAN, key=lambda c: c.start))
+        self.assertEqual(lines[0], "198.51.100.5: 1,001 connections, 1970-01-01 00:16:40 to 1970-01-01 00:17:10 UTC")
+        at = lines.index("Connections")
+        self.assertEqual(lines[at + 1:at + 4], [
+            "  203.0.113.10  1,001 connections, 00:16:40 to 00:17:10",
+            "            answered on port 22 (2 times), 80 (once)",
+            "            refused or left unanswered on 998 ports"])
+        self.assertNotIn("What it was sent", lines)
+        self.assertNotIn("In order", lines)
+
+    def test_each_machine_has_lines_of_its_own(self):
+        lines = incident.describe(ATTACKER, [], connections=[connection(22, "SF"),
+                                                             connection(23, dst="203.0.113.11", start=1001.0)])
+        at = lines.index("Connections")
+        self.assertEqual(lines[at + 1:], [
+            "  203.0.113.10  1 connection, 00:16:40 to 00:16:40",
+            "            answered on port 22 (once)",
+            "  203.0.113.11  1 connection, 00:16:41 to 00:16:41",
+            "            refused or left unanswered on port 23"])
+
+    def test_requests_and_connections_are_one_report(self):
+        lines = incident.describe(ATTACKER, [request("/", when=1005.0)], connections=[connection(443, "SF")])
+        self.assertEqual(lines[0], "198.51.100.5: 1 request and 1 connection, 1970-01-01 00:16:40 to "
+                                   "1970-01-01 00:16:45 UTC")
+        self.assertLess(lines.index("Connections"), lines.index("What it was sent"))
+
+    def test_an_address_with_neither_is_said_to_have_none(self):
+        self.assertEqual(incident.describe(ATTACKER, []), ["198.51.100.5: no requests in the log"])
+
+    def test_the_command_reads_a_connection_log_alone_and_names_the_finding(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = os.path.join(folder, "conn.log")
+            with open(log, "w") as handle:
+                for one in self.SCAN:
+                    handle.write(json.dumps({"ts": one.start, "id.orig_h": one.src, "id.orig_p": 40000,
+                                             "id.resp_h": one.dst, "id.resp_p": one.dport, "proto": "tcp",
+                                             "conn_state": one.state}) + "\n")
+            done = subprocess.run([sys.executable, "-m", "hlin", "incident", ATTACKER, "--conn-log", log],
+                                  cwd=str(REPO), capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("HIGH   tried 15 TCP ports of 203.0.113.10 within a minute", done.stdout)
+        self.assertIn("answered on port 22 (2 times), 80 (once)", done.stdout)
+        self.assertNotIn("no canary file given", done.stdout)
+
+
 class Command(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()

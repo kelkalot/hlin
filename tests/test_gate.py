@@ -38,6 +38,10 @@ class GateCase(unittest.TestCase):
 
 
 class Playbook(GateCase):
+    def test_a_port_sweep_blocks(self):
+        action = self.gate().consider(ATTACKER, finding("port-sweep"))
+        self.assertEqual((action["kind"], action["state"]), ("block", "active"))
+
     def test_a_canary_blocks(self):
         action = self.gate().consider(ATTACKER, finding("canary"))
         self.assertEqual((action["kind"], action["state"]), ("block", "active"))

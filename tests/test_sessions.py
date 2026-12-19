@@ -542,11 +542,77 @@ class SeveralSigns(unittest.TestCase):
         self.assertEqual(sorted(sessions.by_src[ATTACKER].findings), ["artex-announced", "norma-user-agent"])
 
 
+MACHINE = "203.0.113.10"
+
+
+def connection(port, state="REJ", src=ATTACKER, dst=MACHINE, start=2000000000.0, proto="tcp"):
+    return events.Connection(start=start, src=src, dst=dst, dport=port, proto=proto, state=state)
+
+
+class PortSweep(unittest.TestCase):
+    def found(self, connections):
+        sessions = Sessions()
+        sessions.feed([], connections=connections)
+        return {src: session.findings for src, session in sessions.by_src.items()}
+
+    def test_fifteen_ports_that_refuse_within_a_minute_are_a_finding(self):
+        found = self.found([connection(port, start=2000000000.0 + port / 100.0) for port in range(1, 16)])
+        finding = found[ATTACKER]["port-sweep"]
+        self.assertEqual(finding.confidence, "high")
+        self.assertIn("tried 15 TCP ports of 203.0.113.10 within a minute", finding.summary)
+        self.assertEqual(finding.examples, ["tcp 203.0.113.10, ports 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15"])
+
+    def test_fourteen_are_not(self):
+        self.assertEqual(self.found([connection(port) for port in range(1, 15)]), {ATTACKER: {}})
+
+    def test_ports_that_gave_no_answer_count_like_ports_that_refused(self):
+        found = self.found([connection(port, state="S0" if port % 2 else "REJ") for port in range(1, 16)])
+        self.assertIn("port-sweep", found[ATTACKER])
+
+    def test_ports_that_answered_do_not_count(self):
+        # A client that is served on many ports, as one that fetches files over passive FTP is.
+        self.assertEqual(self.found([connection(port, state="SF") for port in range(30000, 30040)]), {ATTACKER: {}})
+
+    def test_one_port_tried_many_times_is_one_port(self):
+        self.assertEqual(self.found([connection(5432, start=2000000000.0 + n) for n in range(40)]), {ATTACKER: {}})
+
+    def test_fifteen_ports_over_an_hour_are_not_a_sweep(self):
+        self.assertEqual(self.found([connection(port, start=2000000000.0 + port * 240) for port in range(1, 16)]),
+                         {ATTACKER: {}})
+
+    def test_the_ports_have_to_be_one_machines(self):
+        spread = [connection(22, dst="203.0.113.%d" % last) for last in range(10, 40)]
+        self.assertEqual(self.found(spread), {ATTACKER: {}})
+
+    def test_each_address_is_counted_by_itself(self):
+        two = [connection(port, src="198.51.100.%d" % (5 + port % 2)) for port in range(1, 21)]
+        self.assertEqual(self.found(two), {"198.51.100.5": {}, "198.51.100.6": {}})
+
+    def test_udp_is_left_alone(self):
+        self.assertEqual(self.found([connection(port, proto="udp", state="S0") for port in range(1, 40)]),
+                         {ATTACKER: {}})
+
+    def test_connections_that_reach_the_log_out_of_order_still_count(self):
+        # Zeek writes a refused connection down at once and an unanswered one seconds later.
+        late = [connection(port, state="S0", start=2000000000.0) for port in range(1, 8)]
+        early = [connection(port, start=2000000004.0) for port in range(8, 16)]
+        sessions = Sessions()
+        for one in early + late:
+            sessions.connection(one)
+        self.assertIn("port-sweep", sessions.by_src[ATTACKER].findings)
+
+    def test_a_connection_is_counted_on_the_session(self):
+        sessions = Sessions()
+        sessions.feed([request("/")], connections=[connection(443, state="SF"), connection(22, state="SF")])
+        session = sessions.by_src[ATTACKER]
+        self.assertEqual((session.requests, session.connections), (1, 2))
+
+
 class SignalList(unittest.TestCase):
     def test_it_names_exactly_the_signals_the_code_raises(self):
         # A profile's playbook is checked against SIGNALS, so a signal missing from it could not be given a row.
         source = Path(sessions_module.__file__).read_text()
-        raised = set(re.findall(r'self\._found\("([a-z-]+)"', source))
+        raised = set(re.findall(r'self\._(?:found|raise)\("([a-z-]+)"', source))
         self.assertEqual(raised, set(sessions_module.SIGNALS))
 
 

@@ -17,7 +17,7 @@ from .events import printable
 # Every signal a session can raise. The gate's playbook is checked against this list.
 SIGNALS = ("canary", "artex-user-agent", "scanner-user-agent", "secret-file", "artex-announced",
            "norma-user-agent", "refused-burst", "tls-name-mismatch", "path-sweep", "asked-by-a-page",
-           "tool-read-scripts", "handmade-user-agent", "several-signs")
+           "tool-read-scripts", "handmade-user-agent", "several-signs", "port-sweep")
 EXAMPLES_KEPT = 3
 REFERER_SHOWN = 120
 # Sign-in guessing by a tool: this many POSTs to one path refused within this
@@ -39,6 +39,15 @@ SWEEP_KEPT = 64
 # lists, which a page asks for by the dozen.
 SWEEP_PAGE_BYTES = 512
 HANDSHAKES_KEPT = 200000
+# A port scan of one machine: this many of its TCP ports, within this many
+# seconds, that refused the connection or gave no answer. Those are the two
+# ways Zeek sees a closed port and a filtered one. A client of the machine's
+# services is answered, and one that mistypes a port is refused once.
+PORT_SWEEP = 15
+PORT_SWEEP_SECONDS = 60.0
+UNANSWERED = ("REJ", "S0")
+PORTS_KEPT = 64
+SWEPT_KEPT = 8
 # A finding of medium confidence is something an honest tool also does, and
 # starts no action. This many different ones from one address within this
 # many seconds are raised as one finding of high confidence. On gpt-5.4-mini
@@ -62,6 +71,7 @@ class Finding:
     count: int = 0
     examples: list = field(default_factory=list)
     client: str = ""    # the ciphers offered with the request that first raised it
+    unit: str = "request"   # what `count` counts: requests, or connections for a finding from the sensor's log
 
 
 def asked_by_a_page(request, ja4=None):
@@ -113,30 +123,60 @@ class Session:
         self.first = None
         self.last = None
         self.requests = 0
+        self.connections = 0
         self.findings = {}
         self.fresh = []     # findings not yet handed to whoever is watching
         self._refused = collections.OrderedDict()   # path -> when its latest refused POSTs came
         self._answers = collections.deque(maxlen=SWEEP_KEPT)    # (when, answer, path) of the latest GETs
         self._canaries = []     # the kinds of canary it asked for, in the order it first did
+        self._ports = collections.OrderedDict()     # machine -> (when, port) of its latest unanswered connections
 
     def _found(self, signal, confidence, summary, request, sender=None):
+        self._raise(signal, confidence, summary, request.start,
+                    "%s %s  [%s]" % (request.method, request.path, sender or request.user_agent), request.ciphers)
+
+    def _raise(self, signal, confidence, summary, when, example, client="", unit="request"):
         finding = self.findings.get(signal)
         first = finding is None
         if first:
-            finding = self.findings[signal] = Finding(signal, confidence, summary, request.start,
-                                                      client=request.ciphers)
+            finding = self.findings[signal] = Finding(signal, confidence, summary, when, client=client, unit=unit)
             self.fresh.append(finding)
         finding.count += 1
-        if len(finding.examples) < EXAMPLES_KEPT:
-            finding.examples.append(printable("%s %s  [%s]" % (request.method, request.path,
-                                                              sender or request.user_agent)))
+        if example and len(finding.examples) < EXAMPLES_KEPT:
+            finding.examples.append(printable(example))
         if first and confidence == "medium" and "several-signs" not in self.findings:
             signs = sorted(f.signal for f in self.findings.values()
-                           if f.confidence == "medium" and request.start - f.first <= SIGNS_SECONDS)
+                           if f.confidence == "medium" and when - f.first <= SIGNS_SECONDS)
             if len(signs) >= SEVERAL_SIGNS:
-                self._found("several-signs", "high",
+                self._raise("several-signs", "high",
                             "raised %d different findings of medium confidence within an hour, each of which an "
-                            "honest tool might raise alone: %s" % (len(signs), ", ".join(signs)), request)
+                            "honest tool might raise alone: %s" % (len(signs), ", ".join(signs)),
+                            when, example, client)
+
+    def connection(self, connection):
+        """Take one connection from the sensor's log, whatever port and service it was for."""
+        if self.first is None:
+            self.first = connection.start
+        # Zeek writes a connection down when it ends, so these do not come in the order they began.
+        self.last = max(self.last or connection.start, connection.start)
+        self.connections += 1
+        if connection.proto != "tcp" or connection.state not in UNANSWERED:
+            return
+        tried = self._ports.setdefault(connection.dst, collections.deque(maxlen=PORTS_KEPT))
+        self._ports.move_to_end(connection.dst)
+        if len(self._ports) > SWEPT_KEPT:
+            self._ports.popitem(last=False)
+        tried.append((connection.start, connection.dport))
+        ports = sorted({port for when, port in tried if abs(connection.start - when) <= PORT_SWEEP_SECONDS})
+        if len(ports) >= PORT_SWEEP:
+            # The ports that made it a scan are the example. Each connection
+            # after them would show the same ports but one.
+            shown = "" if "port-sweep" in self.findings else "tcp %s, ports %s" % (
+                connection.dst, ", ".join(str(port) for port in ports[:PORT_SWEEP]))
+            self._raise("port-sweep", "high",
+                        "tried %d TCP ports of %s within a minute that refused or gave no answer, as a port scan "
+                        "does" % (PORT_SWEEP, printable(connection.dst)), connection.start, shown,
+                        unit="connection")
 
     def _a_page_asked(self, what, request):
         where = "another site" if request.fetch_site != "same-origin" else "this site"
@@ -266,17 +306,24 @@ class Sessions:
         fresh, session.fresh = session.fresh, []
         return [(session, finding) for finding in fresh]
 
+    def connection(self, connection):
+        """Take one connection. Returns the findings it raised for the first time."""
+        session = self.by_src.get(connection.src)
+        if session is None:
+            session = self.by_src[connection.src] = Session(connection.src)
+        session.connection(connection)
+        fresh, session.fresh = session.fresh, []
+        return [(session, finding) for finding in fresh]
+
     def forget(self, before):
         """Drop the sessions that have been silent since `before`."""
         for src in [src for src, session in self.by_src.items() if session.last < before]:
             del self.by_src[src]
 
-    def feed(self, requests, handshakes=()):
+    def feed(self, requests, handshakes=(), connections=()):
         """Take whole logs. A handshake is applied before the requests on its connection."""
         timeline = [(h.ts, 0, i, h) for i, h in enumerate(handshakes)]
         timeline += [(r.start, 1, i, r) for i, r in enumerate(requests)]
-        for _, is_request, _, event in sorted(timeline, key=lambda item: item[:3]):
-            if is_request:
-                self.request(event)
-            else:
-                self.handshake(event)
+        timeline += [(c.start, 2, i, c) for i, c in enumerate(connections)]
+        for _, kind, _, event in sorted(timeline, key=lambda item: item[:3]):
+            (self.handshake, self.request, self.connection)[kind](event)

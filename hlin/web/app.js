@@ -12,8 +12,16 @@ function el(tag, text, className) {
   return made;
 }
 
-function requests(count) {
-  return count + (count === 1 ? " request" : " requests");
+function counted(count, unit) {
+  return count + " " + unit + (count === 1 ? "" : "s");
+}
+
+// "12 requests", "40 connections", or both for an address the sensor and the proxy have both seen.
+function seen(of) {
+  const parts = [];
+  if (of.requests || !of.connections) parts.push(counted(of.requests, "request"));
+  if (of.connections) parts.push(counted(of.connections, "connection"));
+  return parts.join(", ");
 }
 
 function time(seconds) {
@@ -94,12 +102,12 @@ function renderFlagged(state) {
     const card = el("article");
     const head = el("h3");
     head.append(el("span", session.src, "address"),
-                el("span", " " + requests(session.requests) + ", " + time(session.first) + " to " + time(session.last)));
+                el("span", " " + seen(session) + ", " + time(session.first) + " to " + time(session.last)));
     card.append(head);
     for (const finding of session.findings) {
       const line = el("p");
       line.append(el("strong", finding.confidence.toUpperCase(), "confidence " + finding.confidence),
-                  el("span", " " + finding.summary + " (" + requests(finding.count) + ", first at " +
+                  el("span", " " + finding.summary + " (" + counted(finding.count, finding.unit) + ", first at " +
                              time(finding.first) + ")"));
       card.append(line);
       const examples = el("ul");
@@ -117,7 +125,7 @@ function renderFlagged(state) {
 let shown = "";
 
 function render(state) {
-  byId("status").textContent = MODES[state.mode] + " " + requests(state.requests) + " from " +
+  byId("status").textContent = MODES[state.mode] + " " + seen(state) + " from " +
     state.addresses + " addresses in the last day, " + state.flagged_count + " flagged. Updated " + time(state.now) + ".";
   const problem = byId("problem");
   problem.hidden = !state.problem;

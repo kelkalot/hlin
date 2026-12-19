@@ -362,6 +362,51 @@ class Commands(unittest.TestCase):
         self.assertIn("could not hand the actions to the proxy", listed.stderr)
 
 
+MACHINE = "203.0.113.10"
+
+
+def sweep(src=ATTACKER, ports=range(1, 21), start=2000000000.0, state="REJ"):
+    """Lines of Zeek's conn.log for one address trying these ports of the machine."""
+    return "".join(
+        '{"ts":%f,"uid":"C%d","id.orig_h":"%s","id.orig_p":%d,"id.resp_h":"%s","id.resp_p":%d,"proto":"tcp",'
+        '"conn_state":"%s"}\n' % (start + n / 50.0, n, src, 40000 + n, MACHINE, port, state)
+        for n, port in enumerate(ports))
+
+
+class AMachine(unittest.TestCase):
+    """A machine with no website: the sensor's connection log is the only log."""
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.conn = os.path.join(self.folder.name, "conn.log")
+        with open(self.conn, "w") as handle:
+            # A client that is served on SSH, then a scan.
+            handle.write(sweep("203.0.113.77", ports=[22] * 30, state="SF") + sweep())
+
+    def test_the_watch_command_needs_a_log_of_one_kind_or_the_other(self):
+        done = subprocess.run([sys.executable, "-m", "hlin", "watch"], cwd=str(REPO), capture_output=True, text=True)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("give --access-log, --conn-log or both", done.stderr)
+
+    def test_the_report_reads_a_connection_log_alone(self):
+        done = subprocess.run([sys.executable, "-m", "hlin", "report", "--conn-log", self.conn],
+                              cwd=str(REPO), capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("%s  20 connections, " % ATTACKER, done.stdout)
+        self.assertIn("  HIGH   tried 15 TCP ports of %s within a minute" % MACHINE, done.stdout)
+        self.assertIn("         6 connection(s), first at ", done.stdout)
+        self.assertIn("50 connections from 2 addresses, 1 with findings", done.stdout)
+        self.assertNotIn("no TLS log given", done.stdout)
+
+    def test_a_connection_log_that_is_not_json_is_said_to_be_unreadable(self):
+        with open(self.conn, "w") as handle:
+            handle.write("#separator \\x09\n1797628123.145309\tC2z52A\t198.51.100.20\t37230\n")
+        done = subprocess.run([sys.executable, "-m", "hlin", "report", "--conn-log", self.conn],
+                              cwd=str(REPO), capture_output=True, text=True)
+        self.assertIn("2 connection-log lines could not be read: the sensor has to write JSON", done.stdout)
+
+
 class CanaryCommand(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
