@@ -174,7 +174,7 @@ def cmd_incident(args):
                 if entry.get("src") == src and since <= entry.get("ts", 0) <= until:
                     audit.append(entry)
 
-    for line in incident.describe(src, requests, findings, audit, any_path):
+    for line in incident.describe(src, requests, findings, audit, any_path, planted):
         print(line)
     if planted is None:
         print("\nno canary file given: the canary check did not run")

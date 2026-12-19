@@ -127,6 +127,14 @@ class Canary:
     def matches(self, path):
         return self.what(path) is not None
 
+    def own(self, path):
+        """What nginx answers `path` with on hlin's behalf, in words for a report: "canary script" or
+        "script that nothing loads". None for a path the site answers, and for a canary route, which
+        is answered with a refusal and nothing else."""
+        if plain(path) == plain(self.script_path):
+            return "canary script"
+        return "script that nothing loads" if self.what(path) == "script" else None
+
     def to_json(self):
         return json.dumps({"script_path": self.script_path, "routes": list(self.routes),
                            "chunks": list(self.chunks), "chunk_id": self.chunk_id}, indent=2) + "\n"

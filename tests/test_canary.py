@@ -260,6 +260,12 @@ class ScriptNothingLoads(unittest.TestCase):
         self.assertIsNone(self.canary.what(self.canary.chunks[0] + ".map"))
         self.assertIsNone(self.canary.what("/main.js"))
 
+    def test_a_report_can_tell_what_hlin_answers_itself(self):
+        self.assertEqual(self.canary.own(self.canary.script_path), "canary script")
+        self.assertEqual(self.canary.own(self.canary.chunks[0]), "script that nothing loads")
+        self.assertIsNone(self.canary.own(self.canary.routes[0]))
+        self.assertIsNone(self.canary.own("/main.js"))
+
     def test_same_secret_same_script_and_another_secret_another(self):
         self.assertEqual(canary.make("a secret", REAL).chunks, self.canary.chunks)
         self.assertNotEqual(canary.make("another secret", REAL).chunks, self.canary.chunks)

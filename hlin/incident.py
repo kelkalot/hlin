@@ -81,13 +81,14 @@ def runs(requests):
     return groups
 
 
-def describe(src, requests, findings=(), audit=(), any_path=None):
+def describe(src, requests, findings=(), audit=(), any_path=None, planted=None):
     """The lines of the report for one address.
 
     `requests` are the address's own, in time order. `findings` are the
     session's. `audit` are the audit log's entries for the address.
     `any_path` is what any_path_answers made of the whole log, or None to
-    go by this address's requests alone.
+    go by this address's requests alone. `planted` is the canary, so that
+    what hlin put there itself is not read as something the site gave away.
     """
     if not requests:
         return ["%s: no requests in the log" % src]
@@ -126,8 +127,10 @@ def describe(src, requests, findings=(), audit=(), any_path=None):
     rows = given(requests, any_path)
     lines += ["", "What it was sent"]
     for method, path, times, size in rows[:ROWS_SHOWN]:
-        lines.append("  %9s bytes  %-4s %s%s" % (format(size, ","), method, printable(path),
-                                               "  (%s)" % _times(times) if times > 1 else ""))
+        own = planted.own(path) if planted is not None else None
+        lines.append("  %9s bytes  %-4s %s%s%s" % (format(size, ","), method, printable(path),
+                                                 "  (%s)" % _times(times) if times > 1 else "",
+                                                 "  (hlin's %s)" % own if own else ""))
     if len(rows) > ROWS_SHOWN:
         lines.append("  and %d more paths with smaller answers" % (len(rows) - ROWS_SHOWN))
     if not rows:

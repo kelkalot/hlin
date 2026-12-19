@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from hlin import events, incident
+from hlin import canary, events, incident
 from hlin.sessions import Sessions
 
 DATA = Path(__file__).parent / "data"
@@ -42,6 +42,17 @@ class WhatItWasSent(unittest.TestCase):
         requests = [request("/admin", status=403, size=150), request("/ping", status=204, size=0),
                     request("/api/config", size=500), request("/api/config", size=900)]
         self.assertEqual(incident.given(requests, set()), [("GET", "/api/config", 2, 900)])
+
+    def test_what_hlin_planted_is_marked_as_its_own(self):
+        planted = canary.load('{"script_path": "/assets/routes.0a0a0a0a.js", "routes": ["/rest/keys"], '
+                              '"chunks": ["/assets/494.0b0b0b0b.js", "/assets/admin.0b0b0b0b.js"], "chunk_id": 494}')
+        requests = [request("/assets/routes.0a0a0a0a.js", size=614), request("/assets/routes.0a0a0a0a.js", size=614),
+                    request("/assets/494.0b0b0b0b.js", size=59), request("/main.js", size=9032)]
+        text = "\n".join(incident.describe(ATTACKER, requests, planted=planted))
+        self.assertIn("GET  /assets/routes.0a0a0a0a.js  (2 times)  (hlin's canary script)", text)
+        self.assertIn("GET  /assets/494.0b0b0b0b.js  (hlin's script that nothing loads)", text)
+        self.assertIn("GET  /main.js\n", text)
+        self.assertNotIn("hlin's", "\n".join(incident.describe(ATTACKER, requests)))
 
     def test_what_was_refused_is_counted_by_path(self):
         requests = [request("/rest/user/login", status=401, method="POST")] * 3 + [request("/x", status=500)]

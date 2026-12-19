@@ -306,7 +306,7 @@ What hlin did
   23:02:04  block, until 2026-12-19 23:02:04 UTC
 
 What it was sent
-        526 bytes  GET  /assets/routes.84eb5ef4.js
+        526 bytes  GET  /assets/routes.84eb5ef4.js  (hlin's canary script)
          47 bytes  GET  /rest/captcha/
   5 requests for 4 paths got what the site answers to any path (11,932, 11,945 or 75,111 bytes)
 
@@ -325,7 +325,7 @@ In order
   ...
 ```
 
-A scanner's burst is one line under "In order". "What it was sent" leaves out the answers the site gives to any path, which on a single-page site is its front page with status 200, so the list starts with the answers that carried something. Logs that logrotate has compressed are read too, and `--since '2026-12-18 22:00'` and `--until` keep it to one stretch of time, in UTC.
+A scanner's burst is one line under "In order". "What it was sent" leaves out the answers the site gives to any path, which on a single-page site is its front page with status 200, so the list starts with the answers that carried something. What Hlín planted itself is marked as its own, so that it is not read as something the site gave away. Logs that logrotate has compressed are read too, and `--since '2026-12-18 22:00'` and `--until` keep it to one stretch of time, in UTC.
 
 ## Tests
 
