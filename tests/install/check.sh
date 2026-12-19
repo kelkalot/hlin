@@ -79,6 +79,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost \
 cat > /etc/nginx/sites-available/default <<'SITE'
 server {
     listen 80 default_server;
+    listen [::]:80 default_server;
     listen 443 ssl default_server;
     ssl_certificate /etc/nginx/check.crt;
     ssl_certificate_key /etc/nginx/check.key;
@@ -283,6 +284,48 @@ is "from inside its sandbox it has loaded the table, with the blocked address" \
     "$(nft list set inet hlin blocked4 | grep -c "$me")" 1
 is "the service has had nothing to say against the firewall" \
     "$(journalctl -u hlin --no-pager -o cat | grep -c 'could not hand the actions over')" 0
+
+echo "== the firewall, against another machine"
+# Two more machines, made of network namespaces: an outsider that gets itself
+# blocked, and a container behind this host that the outsider reaches through
+# it. Until here the blocked address was this host's own, which shows that the
+# table is loaded and not that it drops anything.
+sysctl -q -w net.ipv4.ip_forward=1 net.ipv6.conf.all.disable_ipv6=0 net.ipv6.conf.default.disable_ipv6=0
+ip netns add outsider
+ip netns add inside
+ip link add out0 type veth peer name out1 netns outsider
+ip link add in0 type veth peer name in1 netns inside
+ip addr add 192.0.2.1/24 dev out0
+ip -6 addr add fd00:1::1/64 dev out0 nodad
+ip link set out0 up
+ip -n outsider link set lo up
+ip -n outsider addr add 192.0.2.2/24 dev out1
+ip -n outsider -6 addr add fd00:1::2/64 dev out1 nodad
+ip -n outsider link set out1 up
+ip -n outsider route add default via 192.0.2.1
+ip addr add 10.9.0.1/24 dev in0
+ip link set in0 up
+ip -n inside link set lo up
+ip -n inside addr add 10.9.0.2/24 dev in1
+ip -n inside link set in1 up
+ip -n inside route add default via 10.9.0.1
+ip netns exec inside python3 -m http.server 8090 --bind 10.9.0.2 > /dev/null 2>&1 &
+sleep 2
+# 000 is curl's word for no answer within four seconds.
+outsider() { ip netns exec outsider curl -s -g -o /dev/null -m 4 -w '%{http_code}' "$@"; }
+is "another machine is served by this host" "$(outsider http://192.0.2.1/shop/)" 200
+is "and over IPv6" "$(outsider 'http://[fd00:1::1]/shop/')" 200
+is "and reaches the container behind this host" "$(outsider http://10.9.0.2:8090/)" 200
+outsider "http://192.0.2.1$route" > /dev/null
+outsider "http://[fd00:1::1]$route" > /dev/null
+sleep 3
+is "a canary route asked for from each of its addresses blocks both" \
+    "$(hlin actions --profile $profile | grep -c -E 'block +(192\.0\.2\.2|fd00:1::2) +active')" 2
+is "the table has its IPv6 address" "$(nft list set inet hlin blocked6 | grep -c 'fd00:1::2')" 1
+is "this host no longer answers it, where nginx alone would answer 403" "$(outsider http://192.0.2.1/shop/)" 000
+is "nor over IPv6" "$(outsider 'http://[fd00:1::1]/shop/')" 000
+is "and what it sends to the container behind this host is not passed on" "$(outsider http://10.9.0.2:8090/)" 000
+is "the container still answers this host" "$(status -m 4 http://10.9.0.2:8090/)" 200
 
 echo "== files"
 is "audit.log is private" "$(stat -c %a $state/audit.log)" 600

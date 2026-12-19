@@ -273,7 +273,7 @@ hlin: nftables is not carrying out the block of 198.51.100.5: its connection to 
 hlin setup --conn-log /var/log/hlin-sensor/conn.log --firewall
 ```
 
-The install check runs `--firewall` on hosts that have nginx. On a machine without nginx, setup has been run in unit tests only, against stand-ins for `systemctl` and `nft`.
+The install check runs `--firewall` on hosts that have nginx. It then has a second machine get itself blocked, from an IPv4 and an IPv6 address, and asks again from both: the host answers neither, and passes nothing from them on to a container behind it, which still answers the host. On a machine without nginx, setup has been run in unit tests only, against stand-ins for `systemctl` and `nft`.
 
 ## Setting nginx up
 
@@ -340,7 +340,7 @@ hlin setup --ssl-log /var/log/hlin-sensor/ssl.log --conn-log /var/log/hlin-senso
 
 The service runs as root, because it reads nginx's log, reloads nginx and loads the firewall's table. The unit lets it write in three places only: `/var/lib/hlin`, `/etc/nginx/hlin` and `/var/log/nginx`, the last because `nginx -t` opens nginx's logs. If the service does not stay up, setup prints the last lines of its journal.
 
-[tests/install/run.sh](tests/install/run.sh) goes through the install, `hlin setup` and this service on a fresh Debian 12, Ubuntu 24.04 and Debian 13. It checks that an address is slowed and then blocked, that a TLS client three blocked addresses share is refused while an address that used it an hour before stays served, that the watcher keeps reading after logrotate has rotated nginx's logs, that the service can load the firewall's table from inside its sandbox, and that the block is still in force, in nginx and in the firewall, after the host restarts.
+[tests/install/run.sh](tests/install/run.sh) goes through the install, `hlin setup` and this service on a fresh Debian 12, Ubuntu 24.04 and Debian 13. It checks that an address is slowed and then blocked, that a TLS client three blocked addresses share is refused while an address that used it an hour before stays served, that the watcher keeps reading after logrotate has rotated nginx's logs, that the service can load the firewall's table from inside its sandbox, that the firewall then drops what a blocked machine sends to the host and to a container behind it, over IPv4 and IPv6, and that the block is still in force, in nginx and in the firewall, after the host restarts.
 
 ## Limits of the actions
 
@@ -354,7 +354,7 @@ The service runs as root, because it reads nginx's log, reloads nginx and loads 
 - The watcher's check that nginx carries out its actions covers slows and blocks of addresses, and not the refusal of a client. Refusing a client was not tried over HTTP/3.
 - The firewall carries out blocks and nothing else. An address that is slowed, and a TLS client that is refused, can still reach every port but nginx's as before.
 - The firewall's table is gone after a restart of the machine, until the service starts and hands it over again. The install check measures that the table is back once the host is up, and not how many seconds the machine stood without it.
-- The check that the firewall carries out a block reads the sensor's log, so it needs the sensor on the machine that has the firewall. In the range the table sat in a container's own network namespace. The chain for packets that a host forwards to its containers is written the same way and was not tried, and neither was a block of an IPv6 address.
+- The check that the firewall carries out a block reads the sensor's log, so it needs the sensor on the machine that has the firewall. In the range the table sat in a container's own network namespace. In the install check it sits on the host, and since 2026-12-19 the check has it drop another machine's packets to the host, over IPv4 and IPv6, and the ones the host would forward to a container. That container is a network namespace with a route through the host. A container whose port Docker publishes, where Docker rewrites the packet's destination before the host forwards it, was not tried.
 - Expiry is the watcher's work. If the watcher stops, actions in force stay in force until it runs again or you run the `actions` command. nginx also goes on refusing ARTEX's recon User-Agent until the watcher starts again in shadow mode.
 - A reload that nginx refuses is reported by `watch` and tried again every ten seconds. Until it goes through, nginx keeps its previous list.
 - Browsers send the headers that mark a request a page caused to HTTPS sites only, and Safari has sent them since version 16.4. On a site served over plain HTTP, and for a visitor with an older browser, a page elsewhere can still get that visitor slowed or blocked, up to the cap. A visitor who opens a link to a canary route, from a mail for instance, is blocked as well, because nothing tells that request from an attacker's.
