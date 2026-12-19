@@ -15,11 +15,22 @@ def sample(name, parse):
     return list(events.read((DATA / name).read_text().splitlines(), parse))
 
 
-def request(path, src=ATTACKER, sport=40000, agent="curl/7.88.1", start=2000000000.0, method="GET", status=401):
+def request(path, src=ATTACKER, sport=40000, agent="curl/7.88.1", start=2000000000.0, method="GET", status=401,
+            site="", dest="", referer=""):
     line = ('{"ts":%f,"src":"%s","sport":%d,"method":"%s","proto":"HTTP/2.0","host":"shop.lab.test","uri":"%s",'
-            '"status":%d,"bytes_in":50,"bytes_out":24,"rt":0.0,"ua":"%s","tls":"TLSv1.3"}'
-            % (start, src, sport, method, path, status, agent))
+            '"status":%d,"bytes_in":50,"bytes_out":24,"rt":0.0,"ua":"%s","tls":"TLSv1.3",'
+            '"fetch_site":"%s","fetch_dest":"%s","referer":"%s"}'
+            % (start, src, sport, method, path, status, agent, site, dest, referer))
     return events.parse_request(line)
+
+
+CHROME = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/161.0.0.0 Safari/537.36"
+VISITOR = "203.0.113.40"
+
+
+def visit(path, site, dest, referer="", **more):
+    """A request from a visitor's browser, with what the browser says about how it came about."""
+    return request(path, src=VISITOR, agent=CHROME, site=site, dest=dest, referer=referer, **more)
 
 
 class LabSample(unittest.TestCase):
@@ -84,6 +95,94 @@ class Signals(unittest.TestCase):
         handshake = events.Handshake(1999999999.0, ATTACKER, 40001, "t13d2012h2_314f1408a5a6_ab7e3b40a677", "shop.lab.test")
         sessions.feed([request("/", sport=40000)], [handshake])
         self.assertEqual(sessions.by_src[ATTACKER].findings, {})
+
+
+class AskedByAPage(unittest.TestCase):
+    """A request a page made the browser send is not held against the visitor."""
+
+    def setUp(self):
+        self.canary = canary.make("a secret", ["/api/Users/", "/rest/user/login", "/rest/products/search"], count=3)
+        self.route = self.canary.routes[0]
+
+    def findings(self, *requests, handshakes=()):
+        sessions = Sessions(self.canary)
+        sessions.feed(list(requests), handshakes)
+        return sessions.by_src[requests[0].src].findings
+
+    def test_an_image_on_another_site_that_points_at_a_canary_route(self):
+        found = self.findings(visit(self.route, "cross-site", "image", "https://forum.example/"))
+        self.assertEqual(list(found), ["asked-by-a-page"])
+        finding = found["asked-by-a-page"]
+        self.assertEqual(finding.confidence, "note")
+        self.assertIn("another site", finding.summary)
+        self.assertIn("a canary route", finding.summary)
+        self.assertEqual(finding.examples, ["GET %s  [sent by https://forum.example/]" % self.route])
+
+    def test_a_page_that_withholds_its_address(self):
+        found = self.findings(visit(self.route, "cross-site", "image"))
+        self.assertIn("sent by a page that does not give its address", found["asked-by-a-page"].examples[0])
+
+    def test_a_link_followed_from_another_site_and_a_page_on_a_sister_site(self):
+        for site, dest in (("cross-site", "document"), ("cross-site", "iframe"), ("cross-site", "empty"),
+                           ("same-site", "image"), ("same-site", "document")):
+            self.assertEqual(list(self.findings(visit(self.route, site, dest))), ["asked-by-a-page"], (site, dest))
+
+    def test_an_image_or_a_frame_placed_in_one_of_the_sites_own_pages(self):
+        for dest in ("image", "iframe", "script", "style", "video"):
+            found = self.findings(visit(self.route, "same-origin", dest, "https://shop.lab.test/reviews/7"))
+            self.assertEqual(list(found), ["asked-by-a-page"], dest)
+            self.assertIn("this site", found["asked-by-a-page"].summary)
+            self.assertIn("sent by https://shop.lab.test/reviews/7", found["asked-by-a-page"].examples[0])
+
+    def test_what_the_visitor_did_is_still_the_visitors(self):
+        # Typed in or opened from a mail, a link followed inside the site, a
+        # request by the site's own script, and a client that says nothing.
+        for site, dest in (("none", "document"), ("same-origin", "document"), ("same-origin", "empty"),
+                           ("same-origin", "websocket"), ("", "")):
+            self.assertEqual(list(self.findings(visit(self.route, site, dest))), ["canary"], (site, dest))
+
+    def test_a_secrets_file_a_page_asked_for(self):
+        found = self.findings(visit("/.env", "cross-site", "image", status=404))
+        self.assertEqual(list(found), ["asked-by-a-page"])
+        self.assertIn("a file that holds secrets", found["asked-by-a-page"].summary)
+        self.assertEqual(list(self.findings(visit("/.env", "none", "document", status=404))), ["secret-file"])
+
+    def test_sign_ins_a_page_posted_are_no_burst(self):
+        def posts(site, dest):
+            return [visit("/rest/user/login", site, dest, method="POST", status=401, start=1000.0 + n / 10)
+                    for n in range(6)]
+        self.assertEqual(self.findings(*posts("cross-site", "document")), {})
+        self.assertEqual(self.findings(*posts("cross-site", "empty")), {})
+        # A form the visitor's browser posts from the site's own page, or its script, is the visitor's.
+        self.assertEqual(list(self.findings(*posts("same-origin", "document"))), ["refused-burst"])
+        self.assertEqual(list(self.findings(*posts("same-origin", "empty"))), ["refused-burst"])
+
+    def test_the_visitors_own_request_counts_after_one_a_page_sent(self):
+        found = self.findings(visit(self.route, "cross-site", "image"), visit(self.route, "none", "document", start=2000000009.0))
+        self.assertEqual(sorted(found), ["asked-by-a-page", "canary"])
+        self.assertEqual(found["asked-by-a-page"].count, 1)
+
+    def test_a_tool_that_sends_the_headers_over_a_go_handshake_does_not_pass(self):
+        forged = request(self.route, agent=CHROME, site="cross-site", dest="image")
+        handshake = events.Handshake(1999999999.0, ATTACKER, 40000, "t13d1312h2_f57a46bbacb6_ab7e3b40a677", "shop.lab.test")
+        found = self.findings(forged, handshakes=[handshake])
+        self.assertIn("canary", found)
+        self.assertNotIn("asked-by-a-page", found)
+
+    def test_a_browsers_handshake_under_the_headers_passes(self):
+        asked = visit(self.route, "cross-site", "image")
+        handshake = events.Handshake(1999999999.0, VISITOR, 40000, "t13d1516h2_8daaf6152771_d8a2da3f94cd", "shop.lab.test")
+        self.assertEqual(list(self.findings(asked, handshakes=[handshake])), ["asked-by-a-page"])
+
+    def test_the_headers_are_read_whatever_their_case(self):
+        asked = request(self.route, src=VISITOR, agent=CHROME, site=" Cross-Site ", dest="IMAGE")
+        self.assertEqual(list(self.findings(asked)), ["asked-by-a-page"])
+
+    def test_a_long_page_address_is_cut_and_made_safe_to_print(self):
+        found = self.findings(visit(self.route, "cross-site", "image", "https://forum.example/\\u001b[2J" + "a" * 300))
+        example = found["asked-by-a-page"].examples[0]
+        self.assertNotIn("\x1b", example)
+        self.assertLess(len(example), 200)
 
 
 class Scanner(unittest.TestCase):

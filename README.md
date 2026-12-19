@@ -119,7 +119,16 @@ Nothing, unless you give `watch` a profile with `--profile`. With one, a fixed t
 
 A handshake that does not fit the client name leads to no action on its own. Neither does Norma's User-Agent or a burst of refused sign-ins.
 
-A `"playbook"` in the profile changes the table. It maps a finding's name to `"slow"`, `"block"` or `"none"`, as in `{"refused-burst": "slow", "secret-file": "none"}`. The names are `canary`, `artex-user-agent`, `scanner-user-agent`, `secret-file`, `norma-user-agent`, `refused-burst`, `tls-name-mismatch` and `artex-announced`.
+A request that a page made a visitor's browser send is not held against the visitor. Anyone can put an image on a page, on their own site or in a comment on yours, whose address is one of your canary routes or `/.env`. Every visitor who opens that page then asks for it, and acting on that would let anyone have your visitors blocked. Browsers say how a request came about in the `Sec-Fetch-Site` and `Sec-Fetch-Dest` headers, which a page cannot change and which the log format records. A request for a canary route or a secret file, or a refused sign-in, starts nothing when it came from a page on another site, or as an image, a frame or the like in one of your own pages. It is reported as a note, `asked-by-a-page`, with the address of the page where the browser gives one, so that you can find what was placed there:
+
+```
+2026-12-19 00:21:07 UTC  203.0.113.40  NOTE  a page on another site made this visitor's browser ask for a canary route. That is not held against the visitor. Whoever placed it there may want your visitors slowed or blocked
+    GET /rest/user/backup  [sent by https://forum.example/thread/5]
+```
+
+An address typed in or opened from a mail, a link followed inside your site and a request by your site's own scripts stay the visitor's own. So does every request with no such header, which is what curl and the other tools send.
+
+A `"playbook"` in the profile changes the table. It maps a finding's name to `"slow"`, `"block"` or `"none"`, as in `{"refused-burst": "slow", "secret-file": "none"}`. The names are `canary`, `artex-user-agent`, `scanner-user-agent`, `secret-file`, `norma-user-agent`, `refused-burst`, `tls-name-mismatch`, `artex-announced` and `asked-by-a-page`.
 
 A profile is a JSON file:
 
@@ -216,6 +225,8 @@ It runs as root, because it reads nginx's log and reloads nginx. The unit lets i
 - An action applies to an address. An attacker who moves to another address is not slowed or blocked there until a finding is raised for it, and anyone who shares the address with the attacker gets the action too.
 - Expiry is the watcher's work. If the watcher stops, actions in force stay in force until it runs again or you run the `actions` command.
 - A reload that nginx refuses is reported by `watch` and tried again every ten seconds. Until it goes through, nginx keeps its previous list.
+- Browsers send the headers that mark a request a page caused to HTTPS sites only, and Safari has sent them since version 16.4. On a site served over plain HTTP, and for a visitor with an older browser, a page elsewhere can still get that visitor slowed or blocked, up to the cap. A visitor who opens a link to a canary route, from a mail for instance, is blocked as well, because nothing tells that request from an attacker's.
+- A tool can send the same headers, and a canary route then does not block it. The request is still reported, as a note. With the sensor on, such a request counts in full when its handshake is known to be Go's, which is the case for a tool behind ARTEX's recording proxy.
 
 ## Alerts
 

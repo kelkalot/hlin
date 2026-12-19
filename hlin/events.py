@@ -27,6 +27,12 @@ class Request:
     user_agent: str
     proto: str        # "HTTP/1.1", "HTTP/2.0"
     tls: str          # "TLSv1.3", or "" for plain HTTP
+    # What a browser says about how the request came about, in its
+    # Sec-Fetch-Site and Sec-Fetch-Dest headers, and the page it names in
+    # Referer. Empty from a tool, and in a log written before these were logged.
+    fetch_site: str = ""
+    fetch_dest: str = ""
+    referer: str = ""
 
 
 @dataclass(frozen=True)
@@ -86,6 +92,9 @@ def parse_request(line):
             user_agent=entry["ua"],
             proto=entry.get("proto", ""),
             tls=entry.get("tls", ""),
+            fetch_site=entry.get("fetch_site", "").strip().lower(),
+            fetch_dest=entry.get("fetch_dest", "").strip().lower(),
+            referer=entry.get("referer", ""),
         )
     except (ValueError, KeyError, TypeError, AttributeError):
         return None

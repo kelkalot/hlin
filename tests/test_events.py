@@ -26,6 +26,17 @@ class AccessLog(unittest.TestCase):
         line = '{"ts":100.5,"src":"198.51.100.5","sport":1,"method":"GET","host":"h","uri":"/","status":200,"bytes_in":1,"bytes_out":2,"rt":0.25,"ua":"x"}'
         self.assertAlmostEqual(events.parse_request(line).start, 100.25)
 
+    def test_what_the_browser_says_about_the_request_is_read(self):
+        line = ('{"ts":100.5,"src":"203.0.113.40","sport":"5","method":"GET","host":"h","uri":"/a","status":"200",'
+                '"bytes_in":1,"bytes_out":2,"rt":0.25,"ua":"x","fetch_site":"cross-site","fetch_dest":"image",'
+                '"referer":"https://forum.example/"}')
+        request = events.parse_request(line)
+        self.assertEqual((request.fetch_site, request.fetch_dest, request.referer),
+                         ("cross-site", "image", "https://forum.example/"))
+
+    def test_lines_from_before_those_fields_still_read(self):
+        self.assertEqual({(r.fetch_site, r.fetch_dest, r.referer) for r in self.requests}, {("", "", "")})
+
     def test_lines_from_before_the_proto_field_still_read(self):
         old = [r for r in self.requests if r.user_agent == "Mozilla/5.0 (spa-api-recon)"]
         self.assertEqual(len(old), 5)

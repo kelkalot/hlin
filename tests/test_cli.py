@@ -34,9 +34,9 @@ class Commands(unittest.TestCase):
         with open(self.profile, "w") as handle:
             json.dump(settings, handle)
 
-    def watch_once(self, alert=None):
+    def watch_once(self, alert=None, canary=None):
         said = []
-        watcher = watch.Watcher(self.access, from_start=True)
+        watcher = watch.Watcher(self.access, canary=canary, from_start=True)
         self.addCleanup(watcher.close)
         cli.watch_round(watcher, cli.open_gate(self.profile), said.append, alert)
         return "\n".join(said)
@@ -65,6 +65,27 @@ class Commands(unittest.TestCase):
         self.assertIn("no open actions", self.command("actions").stdout)
         self.assertRegex(self.command("actions", "--all").stdout, r"1\s+slow\s+%s\s+undone" % ATTACKER)
         self.assertNotEqual(self.command("undo", "1").returncode, 0)
+
+    def test_a_visitor_is_not_blocked_for_what_a_page_made_the_browser_ask(self):
+        routes = canary.make("a secret", ["/api/Users/", "/rest/user/login"], count=3)
+        line = ('{"ts":%d,"src":"%s","sport":"4000","method":"GET","proto":"HTTP/2.0","host":"shop.lab.test",'
+                '"uri":"%s","status":"401","bytes_in":50,"bytes_out":24,"rt":0.0,"ua":"%s","tls":"TLSv1.3",'
+                '"fetch_site":"%s","fetch_dest":"%s","referer":"%s"}\n')
+        with open(self.access, "w") as handle:
+            # Two visitors of a forum page that holds an image pointing at a canary route, then the attacker.
+            for visitor in ("203.0.113.40", "203.0.113.41"):
+                handle.write(line % (2000000000, visitor, routes.routes[0], "Mozilla/5.0 Chrome/161.0.0.0",
+                                     "cross-site", "image", "https://forum.example/thread/5"))
+            handle.write(line % (2000000001, ATTACKER, routes.routes[0], "curl/7.88.1", "", "", ""))
+        self.write_profile(actions="on", nginx={"map_file": self.map_file, "reload": ["true"]})
+        said = self.watch_once(canary=routes)
+        self.assertIn("203.0.113.40  NOTE  a page on another site made this visitor's browser ask for a canary route",
+                      said)
+        self.assertIn("[sent by https://forum.example/thread/5]", said)
+        self.assertIn("action 1: block %s until" % ATTACKER, said)
+        self.assertEqual(said.count("action "), 1)
+        self.assertEqual(self.map_text().count("block;"), 1)
+        self.assertNotIn("203.0.113.4", self.map_text())
 
     def test_shadow_mode_says_what_it_would_do_and_leaves_the_proxy_alone(self):
         self.write_profile()

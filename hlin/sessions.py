@@ -15,8 +15,9 @@ from .events import printable
 
 # Every signal a session can raise. The gate's playbook is checked against this list.
 SIGNALS = ("canary", "artex-user-agent", "scanner-user-agent", "secret-file", "artex-announced",
-           "norma-user-agent", "refused-burst", "tls-name-mismatch")
+           "norma-user-agent", "refused-burst", "tls-name-mismatch", "asked-by-a-page")
 EXAMPLES_KEPT = 3
+REFERER_SHOWN = 120
 # Sign-in guessing by a tool: this many POSTs to one path refused within this
 # many seconds. In the range ARTEX's agent sent 6 and then 18 inside a second
 # with curl, and no shopper was refused twice within a minute.
@@ -36,6 +37,33 @@ class Finding:
     examples: list = field(default_factory=list)
 
 
+def asked_by_a_page(request, ja4=None):
+    """Whether a page made a browser send this request, without the visitor asking for it.
+
+    Anyone can put an image on a page whose address is a canary route or /.env
+    on your site, and every visitor of that page then asks for it. Holding
+    that against the visitor would let anyone have your visitors slowed or
+    blocked. A browser says how a request came about in Sec-Fetch-Site and
+    Sec-Fetch-Dest, which a page cannot change. Sent from a page of another
+    site, or for an image, a frame or the like in one of this site's own
+    pages, it is the page's doing. An address typed in or opened from
+    elsewhere ("none"), a link followed inside the site and a request by the
+    site's own script stay the visitor's own, like every request with no such
+    header. The rule is the one ArtexShield uses (see DESIGN.md).
+
+    Browsers send the headers to HTTPS sites only, and Safari since 16.4, so
+    this does not cover a site on plain HTTP or a browser older than that.
+
+    A tool can send the headers too, and so pass for a browser a page is
+    steering. Where the handshake is known to be Go's, it does not pass.
+    """
+    if ja4 and ja4.rsplit("_", 1)[-1] in artex.GO_TLS_JA4_C:
+        return False
+    if request.fetch_site in ("cross-site", "same-site"):
+        return True
+    return request.fetch_site == "same-origin" and request.fetch_dest not in ("", "document", "empty", "websocket")
+
+
 class Session:
     def __init__(self, src):
         self.src = src
@@ -46,35 +74,51 @@ class Session:
         self.fresh = []     # findings not yet handed to whoever is watching
         self._refused = collections.OrderedDict()   # path -> when its latest refused POSTs came
 
-    def _found(self, signal, confidence, summary, request):
+    def _found(self, signal, confidence, summary, request, sender=None):
         finding = self.findings.get(signal)
         if finding is None:
             finding = self.findings[signal] = Finding(signal, confidence, summary, request.start)
             self.fresh.append(finding)
         finding.count += 1
         if len(finding.examples) < EXAMPLES_KEPT:
-            finding.examples.append(printable("%s %s  [%s]" % (request.method, request.path, request.user_agent)))
+            finding.examples.append(printable("%s %s  [%s]" % (request.method, request.path,
+                                                              sender or request.user_agent)))
+
+    def _a_page_asked(self, what, request):
+        where = "another site" if request.fetch_site != "same-origin" else "this site"
+        page = request.referer[:REFERER_SHOWN] or "a page that does not give its address"
+        self._found("asked-by-a-page", "note",
+                    "a page on %s made this visitor's browser ask for %s. That is not held against the visitor. "
+                    "Whoever placed it there may want your visitors slowed or blocked" % (where, what),
+                    request, sender="sent by %s" % page)
 
     def add(self, request, ja4, canary):
         if self.first is None:
             self.first = request.start
         self.last = request.start
         self.requests += 1
+        own = not asked_by_a_page(request, ja4)
 
         if canary is not None and canary.matches(request.path):
-            self._found("canary", "high",
-                        "asked for a canary route, which only the site's JavaScript mentions and no page uses",
-                        request)
+            if own:
+                self._found("canary", "high",
+                            "asked for a canary route, which only the site's JavaScript mentions and no page uses",
+                            request)
+            else:
+                self._a_page_asked("a canary route", request)
 
         if "/." in request.path or "%" in request.path:
             for name in plain(request.path).split("/"):
                 if name in artex.SECRET_FILES or name.startswith(".env."):
-                    self._found("secret-file", "high",
-                                "asked for %s, which holds secrets where it exists and which no page links to"
-                                % printable(name), request)
+                    if own:
+                        self._found("secret-file", "high",
+                                    "asked for %s, which holds secrets where it exists and which no page links to"
+                                    % printable(name), request)
+                    else:
+                        self._a_page_asked("a file that holds secrets where it exists", request)
                     break
 
-        if request.method == "POST" and request.status in (401, 403):
+        if own and request.method == "POST" and request.status in (401, 403):
             times = self._refused.setdefault(request.path, collections.deque(maxlen=REFUSED_BURST))
             self._refused.move_to_end(request.path)
             if len(self._refused) > REFUSED_PATHS_KEPT:

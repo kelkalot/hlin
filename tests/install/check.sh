@@ -153,6 +153,15 @@ logrotate -f /etc/logrotate.d/nginx
 sleep 2
 is "the log was rotated" "$(ls /var/log/nginx/ | grep -c '^hlin\.log\.1')" 1
 route=$(python3 -c "import json; print(json.load(open('/etc/nginx/hlin/canary.json'))['routes'][0])")
+# What a browser sends when a page on another site holds an image that points at the route.
+steered() {
+    status -A 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/161.0.0.0 Safari/537.36' \
+        -H 'Sec-Fetch-Site: cross-site' -H 'Sec-Fetch-Dest: image' -H 'Referer: https://forum.example/thread/5' "$@"
+}
+is "a canary route answers a browser that a page on another site sent there" "$(steered "http://$me$route")" 401
+sleep 3
+is "which is noted, with the page" "$(journalctl -u hlin --no-pager -o cat | grep -A1 "$me  NOTE  a page on another site made this visitor's browser ask for a canary route" | grep -c 'sent by https://forum.example/thread/5')" 1
+is "and starts no block" "$(hlin actions --all --profile $profile | grep -c "block *$me")" 0
 is "a canary route answers" "$(status "http://$me$route")" 401
 sleep 3
 is "and starts a block" "$(hlin actions --profile $profile | grep -c "block *$me *active")" 1
