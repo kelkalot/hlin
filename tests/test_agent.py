@@ -2,17 +2,21 @@
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
+import types
 import unittest
 import urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
-from hlin import agent
+from hlin import __main__ as cli
+from hlin import agent, watch
 
 REPO = Path(__file__).parent.parent
 SETTINGS = {"api": "http://127.0.0.1:11435/v1", "model": "some-model", "shell": ["sh", "-c"]}
@@ -695,6 +699,365 @@ class TheCommand(unittest.TestCase):
         again = self.investigate(self.ATTACKER, "--workspace", work)
         self.assertNotEqual(again.returncode, 0)
         self.assertIn("File exists", again.stderr)
+
+
+class FakeProcess:
+    def __init__(self):
+        self.code = None
+
+    def poll(self):
+        return self.code
+
+    def wait(self, timeout=None):
+        return self.code
+
+    def kill(self):
+        self.code = -9
+
+    def terminate(self):
+        self.code = -15
+
+
+def requests(src, count=1):
+    """What the watcher tells of a round in which `src` sent `count` requests."""
+    return [types.SimpleNamespace(src=src)] * count
+
+
+class Tasks(unittest.TestCase):
+    """The watcher's side: which tasks are started, and when."""
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.audit = os.path.join(self.folder.name, "audit.log")
+        self.now = 1000000.0
+        self.started = []
+
+    def tasks(self, blocked=lambda src: False, **settings):
+        def start(words, **how):
+            self.started.append((words, FakeProcess()))
+            return self.started[-1][1]
+        return agent.Investigations(agent.check_settings(dict(SETTINGS, **settings)),
+                                    lambda src, folder: ["investigate", src, folder],
+                                    os.path.join(self.folder.name, "agent"), self.audit, lambda: self.now, start,
+                                    blocked)
+
+    def end(self, usd=None, asks=()):
+        """The task under way ends, having noted its result as `hlin investigate` does."""
+        words, process = self.started[-1]
+        with open(self.audit, "a") as handle:
+            handle.write(json.dumps({"ts": self.now, "event": "investigation", "about": words[1] or "the logs",
+                                     "status": "done", "usd": usd, "asks": list(asks), "folder": words[2]}) + "\n")
+        with open(words[2] + ".out", "a") as handle:
+            handle.write("the agent finished after 3 turns\n")
+        process.code = 0
+
+    def test_an_address_is_looked_into_in_a_folder_of_its_own_and_the_result_handed_back(self):
+        tasks = self.tasks()
+        tasks.want("203.0.113.9")
+        self.assertEqual(tasks.step(), [])
+        words, _ = self.started[0]
+        self.assertEqual(words[:2], ["investigate", "203.0.113.9"])
+        self.assertEqual(os.path.basename(words[2]), "19700112T134640Z-203.0.113.9")
+        self.assertFalse(os.path.exists(words[2]))      # the task makes it
+        self.assertTrue(tasks.busy())
+        self.assertEqual(tasks.step(), [])
+        self.end(asks=[["slow", "203.0.113.9", "guessed at paths"]])
+        (src, noted, printed), = tasks.step()
+        self.assertEqual((src, noted["asks"], printed), ("203.0.113.9", [["slow", "203.0.113.9", "guessed at paths"]],
+                                                         "the agent finished after 3 turns\n"))
+        self.assertFalse(tasks.busy())
+
+    def test_the_folders_of_old_tasks_are_removed(self):
+        tasks = self.tasks(per_hour=1000, again_seconds=1)
+        home = os.path.join(self.folder.name, "agent")
+        for number in range(agent.FOLDERS_KEPT + 3):
+            self.now += 60
+            tasks.want("203.0.113.9")
+            tasks.step()
+            os.mkdir(self.started[-1][0][2])                # as the task does
+            with open(os.path.join(self.started[-1][0][2], "access.log"), "w") as handle:
+                handle.write("a copy of the logs\n")
+            self.end()
+            tasks.step()
+        kept = sorted(name for name in os.listdir(home) if not name.endswith(".out"))
+        self.assertEqual(len(kept), agent.FOLDERS_KEPT)
+        self.assertEqual(kept[-1], os.path.basename(self.started[-1][0][2]))
+        self.assertEqual(len([name for name in os.listdir(home) if name.endswith(".out")]), agent.FOLDERS_KEPT)
+
+    def test_a_folder_that_is_no_task_s_is_left_where_it_is(self):
+        tasks = self.tasks(per_hour=1000, again_seconds=1)
+        home = os.path.join(self.folder.name, "agent")
+        os.makedirs(os.path.join(home, "notes"))
+        for number in range(agent.FOLDERS_KEPT + 3):
+            self.now += 60
+            tasks.want("203.0.113.9")
+            tasks.step()
+            os.mkdir(self.started[-1][0][2])
+            self.end()
+            tasks.step()
+        self.assertTrue(os.path.isdir(os.path.join(home, "notes")))
+
+    def looked_into_once(self, tasks, asks=()):
+        tasks.want("203.0.113.9")
+        tasks.step()
+        self.end(asks=asks)
+        tasks.step()
+        self.assertEqual(len(self.started), 1)
+
+    def test_an_address_it_asked_nothing_about_is_looked_into_again_when_it_has_gone_on(self):
+        tasks = self.tasks(again_seconds=300)
+        self.looked_into_once(tasks)
+        # Twenty more requests and five minutes, and neither alone.
+        tasks.saw(requests("203.0.113.9", 19))
+        self.now += 400
+        tasks.step()
+        self.assertEqual(len(self.started), 1)
+        tasks.saw(requests("203.0.113.9", 1))
+        tasks.saw(requests("203.0.113.10", 50))
+        self.now -= 200
+        tasks.step()
+        self.assertEqual(len(self.started), 1)
+        self.now += 200
+        tasks.step()
+        self.assertEqual([words[1] for words, _ in self.started], ["203.0.113.9", "203.0.113.9"])
+
+    def test_each_further_look_waits_twice_as_long(self):
+        tasks = self.tasks(again_seconds=300, per_hour=1000)
+        self.looked_into_once(tasks)
+        began = [self.now]
+        for _ in range(3):
+            while len(self.started) == len(began):
+                self.now += 10
+                tasks.saw(requests("203.0.113.9", 5))
+                tasks.step()
+            began.append(self.now)
+            self.end()
+            tasks.step()
+        self.assertEqual([later - earlier for earlier, later in zip(began, began[1:])], [300, 600, 1200])
+
+    def test_an_address_it_asked_about_is_not_looked_into_again(self):
+        tasks = self.tasks(again_seconds=300)
+        self.looked_into_once(tasks, asks=[["slow", "203.0.113.9", "guessed at paths"]])
+        tasks.saw(requests("203.0.113.9", 50))
+        self.now += 400
+        tasks.step()
+        self.assertEqual(len(self.started), 1)
+
+    def test_an_address_that_has_been_blocked_since_is_not_looked_into_again(self):
+        blocked = set()
+        tasks = self.tasks(again_seconds=300, blocked=lambda src: src in blocked)
+        self.looked_into_once(tasks)
+        blocked.add("203.0.113.9")
+        tasks.saw(requests("203.0.113.9", 50))
+        self.now += 400
+        tasks.step()
+        self.assertEqual(len(self.started), 1)
+
+    def test_an_address_that_went_quiet_is_forgotten(self):
+        tasks = self.tasks(again_seconds=300)
+        self.looked_into_once(tasks)
+        tasks.saw(requests("203.0.113.9", 10))
+        self.now += agent.QUIET_SECONDS + 1
+        tasks.step()
+        tasks.saw(requests("203.0.113.9", 50))
+        self.now += 400
+        tasks.step()
+        self.assertEqual(len(self.started), 1)
+
+    def test_one_task_runs_at_a_time(self):
+        tasks = self.tasks()
+        tasks.want("203.0.113.9")
+        tasks.want("203.0.113.10")
+        tasks.step()
+        tasks.step()
+        self.assertEqual(len(self.started), 1)
+        self.end()
+        self.now += 1
+        tasks.step()
+        self.assertEqual([words[1] for words, _ in self.started], ["203.0.113.9", "203.0.113.10"])
+
+    def test_a_new_finding_has_the_address_looked_into_again_at_once(self):
+        tasks = self.tasks(again_seconds=600)
+        tasks.want("203.0.113.9")
+        tasks.want("203.0.113.9")
+        tasks.step()
+        self.assertEqual(len(self.started), 1)
+        # A finding that comes while the address is being looked into gets it a second look.
+        tasks.want("203.0.113.9")
+        tasks.step()
+        self.assertEqual(len(self.started), 1)
+        self.end()
+        self.now += 5
+        tasks.step()
+        self.assertEqual(len(self.started), 2)
+        self.end()
+        self.now += 5
+        tasks.step()
+        self.assertEqual(len(self.started), 2)
+
+    def test_no_more_tasks_are_begun_in_an_hour_than_the_profile_allows(self):
+        tasks = self.tasks(per_hour=2)
+        for last in (9, 10, 11):
+            tasks.want("203.0.113.%d" % last)
+        for _ in range(3):
+            tasks.step()
+            if self.started[-1][1].code is None:
+                self.end()
+            self.now += 60
+        tasks.step()
+        self.assertEqual(len(self.started), 2)
+        self.assertIn("begun 2 tasks in the last hour", tasks.held)
+        self.now += 3600
+        tasks.step()
+        self.assertEqual(len(self.started), 3)
+        self.assertIsNone(tasks.held)
+
+    def test_no_task_is_begun_once_the_day_has_cost_what_the_profile_allows(self):
+        tasks = self.tasks(usd_per_million=[5, 0.5, 30], usd_per_day=0.5)
+        for last in (9, 10, 11):
+            tasks.want("203.0.113.%d" % last)
+        tasks.step()
+        self.end(usd=0.3)
+        tasks.step()
+        self.end(usd=0.3)
+        tasks.step()
+        self.assertEqual(len(self.started), 2)
+        self.assertEqual(tasks.held, "the agent's tasks of the last day cost $0.60, and the profile allows $0.50 a day")
+        # A watcher started afresh counts what the one before it spent.
+        again = self.tasks(usd_per_million=[5, 0.5, 30], usd_per_day=0.5)
+        again.want("203.0.113.12")
+        again.step()
+        self.assertEqual(len(self.started), 2)
+        self.now += 24 * 3600
+        again.step()
+        self.assertEqual(len(self.started), 3)
+
+    def test_the_logs_are_looked_over_every_so_often_while_requests_come(self):
+        tasks = self.tasks(patrol_seconds=600)
+        self.now += 700
+        tasks.step()
+        self.assertEqual(self.started, [])              # nobody came
+        tasks.saw(requests("198.51.100.77"))
+        tasks.step()
+        self.assertEqual(self.started[0][0][1], None)
+        self.assertTrue(self.started[0][0][2].endswith("-logs"))
+        self.end()
+        self.now += 300
+        tasks.saw(requests("198.51.100.77"))
+        tasks.step()
+        self.assertEqual(len(self.started), 1)          # not yet again
+        self.now += 300
+        tasks.step()
+        self.assertEqual(len(self.started), 2)
+
+    def test_an_address_goes_before_the_look_over_the_logs_and_the_look_can_be_switched_off(self):
+        tasks = self.tasks(patrol_seconds=600)
+        self.now += 700
+        tasks.saw(requests("198.51.100.77"))
+        tasks.want("203.0.113.9")
+        tasks.step()
+        self.assertEqual(self.started[0][0][1], "203.0.113.9")
+        never = self.tasks(patrol_seconds=0)
+        self.now += 7000
+        never.saw(requests("198.51.100.77"))
+        never.step()
+        self.assertEqual(len(self.started), 1)
+
+    def test_a_task_that_outlives_its_time_is_stopped(self):
+        tasks = self.tasks(max_seconds=100)
+        tasks.want("203.0.113.9")
+        tasks.step()
+        self.now += 100 + agent.TASK_GRACE_SECONDS + 1
+        (src, noted, printed), = tasks.step()
+        self.assertEqual((src, noted, self.started[0][1].code), ("203.0.113.9", None, -9))
+
+    def test_the_task_under_way_is_stopped_with_the_watcher(self):
+        tasks = self.tasks()
+        tasks.want("203.0.113.9")
+        tasks.step()
+        tasks.close()
+        self.assertEqual(self.started[0][1].code, -15)
+
+
+class TheWatcher(unittest.TestCase):
+    """The watcher hands the agent what the playbook has no action for."""
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.profile = os.path.join(self.folder.name, "profile.json")
+        self.access = os.path.join(self.folder.name, "access.log")
+
+    def log(self, src="203.0.113.9", ua="norma/0.4", uri="/", when=2000000000):
+        with open(self.access, "a") as handle:
+            handle.write('{"ts":%s,"src":"%s","sport":"4000","method":"GET","proto":"HTTP/2.0",'
+                         '"host":"shop.example","uri":"%s","status":"200","bytes_in":50,"bytes_out":900,"rt":0.0,'
+                         '"ua":"%s","tls":"TLSv1.3","fetch_site":"","fetch_dest":"","referer":""}\n' % (when, src, uri, ua))
+
+    def looked(self, **settings):
+        with open(self.profile, "w") as handle:
+            json.dump(settings, handle)
+        asked = []
+        watcher = watch.Watcher(self.access, from_start=True)
+        self.addCleanup(watcher.close)
+        cli.watch_round(watcher, cli.open_gate(self.profile, self.access), lambda text: None, look=asked.append)
+        return asked
+
+    def test_a_finding_of_medium_confidence_with_no_action_goes_to_the_agent(self):
+        self.log()
+        self.assertEqual(self.looked(), ["203.0.113.9"])
+
+    def test_a_finding_the_playbook_acts_on_does_not(self):
+        self.log(uri="/.env")
+        self.assertEqual(self.looked(), [])
+
+    def test_a_finding_whose_row_the_profile_switched_off_does(self):
+        self.log(uri="/.env", ua="curl/8.5.0")
+        self.assertEqual(self.looked(playbook={"secret-file": "none"}), ["203.0.113.9"])
+
+    def test_a_request_that_a_page_caused_does_not(self):
+        with open(self.access, "a") as handle:
+            handle.write('{"ts":2000000000,"src":"203.0.113.9","sport":"4000","method":"GET","proto":"HTTP/2.0",'
+                         '"host":"shop.example","uri":"/.env","status":"404","bytes_in":50,"bytes_out":900,"rt":0.0,'
+                         '"ua":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) '
+                         'Chrome/161.0.0.0 Safari/537.36","tls":"TLSv1.3","fetch_site":"cross-site",'
+                         '"fetch_dest":"image","referer":"https://forum.example/thread/5"}\n')
+        self.assertEqual(self.looked(), [])
+
+    def test_a_protected_address_is_not_looked_into(self):
+        self.log()
+        self.assertEqual(self.looked(protected=["203.0.113.0/24"]), [])
+
+    def test_the_watch_command_has_the_agent_look_and_passes_on_what_it_did(self):
+        api = FakeApi([call("echo 'block 203.0.113.9 came with an agent library and no browser' >> asks")],
+                      "Blocked 203.0.113.9: one fetch by an agent library.")
+        self.addCleanup(api.close)
+        self.log(when=time.time())
+        with open(self.profile, "w") as handle:
+            json.dump({"actions": "shadow", "agent": {"api": api.url, "model": "some-model", "shell": ["sh", "-c"],
+                                                      "patrol_seconds": 0}}, handle)
+        watcher = subprocess.Popen(
+            [sys.executable, "-m", "hlin", "watch", "--access-log", self.access, "--from-start",
+             "--profile", self.profile], cwd=str(REPO), stdout=subprocess.PIPE, text=True)
+        self.addCleanup(watcher.stdout.close)
+        self.addCleanup(watcher.kill)
+        seen = []
+        for line in watcher.stdout:
+            seen.append(line)
+            if "Blocked 203.0.113.9: one fetch" in line:
+                break
+        watcher.send_signal(signal.SIGTERM)
+        self.assertEqual(watcher.wait(timeout=10), 0)
+        said = "".join(seen)
+        self.assertIn("the agent, on some-model, looks into each address that raises a finding which starts no action\n", said)
+        self.assertIn("the agent looked into 203.0.113.9: the agent finished after 2 turns", said)
+        self.assertIn("    the agent asks for a block of 203.0.113.9: came with an agent library and no browser\n"
+                      "        action 1, shadow mode, nothing done: would block 203.0.113.9", said)
+        folder = os.path.join(self.folder.name, "agent")
+        self.assertEqual(len([name for name in os.listdir(folder) if name.endswith("-203.0.113.9")]), 1)
+        # The command the model was given the logs for ran on a copy with the request in it.
+        self.assertIn("norma/0.4", Path(folder, sorted(os.listdir(folder))[0], "access.log").read_text())
 
 
 if __name__ == "__main__":

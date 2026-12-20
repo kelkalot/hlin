@@ -390,12 +390,15 @@ def describe(action):
     return "action %d: %s" % (action["id"], what)
 
 
-def watch_round(watcher, the_gate, say, alert=None, findings_from=None):
+def watch_round(watcher, the_gate, say, alert=None, findings_from=None, look=None):
     """Read what is new, report each finding, and let the gate act on it.
 
     `alert` is told of each action. With `findings_from`, a confidence, it is
     also told of each finding of that confidence or above that is left with
     no action, which is every medium finding and a high one the bounds stop.
+    `look` is called with the address of each finding that the playbook has
+    no action for, which is what the agent is for. A note is no finding
+    against the address and is left out.
     """
     for session, finding in watcher.step():
         say("%s UTC  %s  %s  %s\n    %s" % (
@@ -409,6 +412,8 @@ def watch_round(watcher, the_gate, say, alert=None, findings_from=None):
             if the_gate.left_alone != gate.NO_ROW:
                 # The playbook had an action for it and a bound stopped it.
                 say("    no action: " + the_gate.left_alone)
+            elif look and finding.confidence != "note" and not the_gate.is_protected(session.src):
+                look(session.src)
             if alert and findings_from and (gate.CONFIDENCE.index(finding.confidence)
                                             >= gate.CONFIDENCE.index(findings_from)):
                 alert("%s  %s  %s\n    %s\n    no action: %s" % (
@@ -490,6 +495,30 @@ def cmd_watch(args):
         say("alerts go to the profile's webhook: each action%s" % (
             ", and each finding from %s confidence up that starts none" % findings_from if findings_from else ""))
 
+    looking = None
+    if the_gate and "agent" in the_gate.profile:
+        settings = the_gate.profile["agent"]
+
+        def task(src, folder):
+            words = [sys.executable, "-m", "hlin", "investigate"] + ([src] if src else [])
+            words += ["--profile", args.profile, "--workspace", folder]
+            words += ["--access-log"] + clients.logs_behind(args.access_log) if args.access_log else []
+            words += ["--ssl-log", args.ssl_log] if args.ssl_log else []
+            words += ["--conn-log", args.conn_log] if args.conn_log else []
+            words += ["--canary", args.canary] if args.canary else []
+            return words
+
+        def blocked(src):
+            return any(action["src"] == src and action["kind"] == "block" and action["state"] in gate.OPEN
+                       and "client" not in action for action in the_gate.actions())
+
+        looking = agent.Investigations(settings, task, str(Path(args.profile).resolve().parent / "agent"),
+                                       the_gate.audit_file, blocked=blocked)
+        say("the agent, on %s, looks into each address that raises a finding which starts no action%s"
+            % (settings["model"], ", and over the logs every %d minutes in which requests came"
+               % (settings["patrol_seconds"] // 60) if settings["patrol_seconds"] else ""))
+    held = None
+
     # A service manager stops a service with SIGTERM. The round in hand is
     # finished first, so that an action taken in it is printed and its alert
     # handed over, and then the alerts still waiting go out. Stopped in the
@@ -506,7 +535,22 @@ def cmd_watch(args):
     unread_tell_at = 0
     try:
         while not stopping:
-            watch_round(watcher, the_gate, say, notes.add if notes else None, findings_from)
+            watch_round(watcher, the_gate, say, notes.add if notes else None, findings_from,
+                        looking.want if looking else None)
+            if looking:
+                looking.saw(watcher.judged)
+                for src, noted, printed in looking.step():
+                    told = agent_said(src, noted, printed)
+                    say(told)
+                    # What it asked for is alerted like any action. That it found nothing is not.
+                    if notes and (not noted or noted["asks"] or noted["status"] != "done"):
+                        notes.add(told[:1500])
+                if looking.held != held:
+                    held = looking.held
+                    if held:
+                        say("hlin: " + held)
+                        if notes:
+                            notes.add(held)
             # A watcher that cannot read its log finds nothing and looks the
             # same as a quiet day, so it says so: at once, then once an hour.
             unread = watcher.skipped.count + watcher.skipped_connections.count
@@ -554,10 +598,29 @@ def cmd_watch(args):
         pass
     finally:
         watcher.close()
+        if looking:
+            looking.close()
         if board:
             board.close()
         if notes:
             notes.close()
+
+
+def agent_said(src, noted, printed):
+    """What the watcher passes on of a task of the agent's that has ended."""
+    about = src or "the logs"
+    if not noted:
+        return "the agent's look into %s did not finish: %s" % (about, (printed.strip().splitlines() or ["it printed nothing"])[-1])
+    lines = ["the agent looked into %s: %s" % (about, printed.strip().splitlines()[-1] if printed.strip() else noted["status"])]
+    # Its requests and what the gate did about each, as the task printed them.
+    keep = False
+    for line in printed.splitlines():
+        keep = line.startswith("the agent asks for") or (keep and line.startswith("    "))
+        if keep:
+            lines.append("    " + line)
+    if noted.get("reply"):
+        lines += ["    " + line for line in noted["reply"].splitlines()]
+    return "\n".join(lines)
 
 
 TOOLS = ("python3", "awk", "jq", "zcat")

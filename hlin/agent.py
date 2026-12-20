@@ -15,11 +15,13 @@ which the gate takes like any other finding: inside the protected list, the
 caps and shadow mode. It can ask for an action and cannot lift one.
 """
 import collections
+import contextlib
 import ipaddress
 import json
 import os
 import re
 import select
+import shutil
 import signal
 import stat
 import subprocess
@@ -59,6 +61,19 @@ DEFAULTS = {
     # Fields added to every call to the model as they are, such as
     # {"reasoning_effort": "low"}.
     "request": {},
+    # What the watcher starts by itself. It looks into an address when it
+    # raises a finding that starts no action. An address it asked nothing
+    # about is also looked into again once it has made AGAIN_REQUESTS more
+    # requests, no sooner than "again_seconds" after the look before, and
+    # each such look waits twice as long as the last. With "patrol_seconds"
+    # above 0 the logs as a whole are looked over too, that often while
+    # requests come. It starts no more than "per_hour" tasks in an hour, and
+    # none while the tasks of the last day have cost "usd_per_day", which is
+    # counted only where "usd_per_million" gives the model's prices.
+    "per_hour": 6,
+    "again_seconds": 300,
+    "patrol_seconds": 0,
+    "usd_per_day": 5.0,
 }
 NEEDED = ("api", "model", "shell")
 OPTIONAL = ("key_file", "usd_per_million")
@@ -81,6 +96,12 @@ MAX_ASKS = 10                       # addresses one investigation can ask about
 WHY_SHOWN = 300
 EMPTY_ANSWERS = 3                   # answers with neither a command nor a reply, in a row, before the task ends
 MODEL_SECONDS = 900
+QUEUE_KEPT = 20                     # addresses that wait to be looked into; one that comes while it is full is left out
+TASK_GRACE_SECONDS = 300            # a task still running this long after its own time limit is stopped
+FOLDERS_KEPT = 20                   # of the tasks' folders, each with its copy of the logs; older ones are removed
+AGAIN_REQUESTS = 20                 # requests an address has to make after a look before it is looked into again
+QUIET_SECONDS = 3600                # an address that sends nothing for this long after a look is not looked into again
+OUTPUT_SHOWN = 8000                 # characters of what a task printed that the watcher passes on
 SANDBOX_GRACE_SECONDS = 10
 MODEL_TRIES = 3
 
@@ -176,9 +197,10 @@ def check_settings(given):
             raise ValueError('"usd_per_million" in the profile\'s "agent" section is three prices in dollars for a '
                              'million tokens: input, input read from the provider\'s cache, output')
     for name in ("max_turns", "max_seconds", "max_usd", "output_chars", "command_seconds", "window_seconds",
-                 "log_bytes"):
+                 "log_bytes", "per_hour", "again_seconds", "usd_per_day", "patrol_seconds"):
         value = settings[name]
-        if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0 \
+                or (value == 0 and name != "patrol_seconds"):
             raise ValueError('"%s" in the profile\'s "agent" section has to be a number above 0' % name)
     if not isinstance(settings["request"], dict) or set(settings["request"]) & {"model", "messages", "tools"}:
         raise ValueError('"request" in the profile\'s "agent" section is an object of fields to add to each call, '
@@ -665,3 +687,172 @@ def investigate(settings, workspace, system, task, model, shell, on_ask=None, sa
     result.seconds = clock() - started
     return result
 
+
+class Investigations:
+    """Sets the agent on what the watcher cannot settle: one task at a time, each a process of its own.
+
+    A task is an address, or None for a look over the logs as a whole.
+    `command(src, folder)` gives the words that run it, and the task notes
+    its result in the audit log under that folder's name. The bounds are the
+    profile's, and they are what an attacker meets who raises findings from
+    a thousand addresses to run up the model's bill.
+    """
+
+    def __init__(self, settings, command, folder, audit_file, clock=time.time, start=subprocess.Popen,
+                 blocked=lambda src: False):
+        self._settings = settings
+        self._command = command
+        self._folder = folder
+        self._audit = audit_file
+        self._clock = clock
+        self._start = start
+        self._blocked = blocked               # whether a block is open for an address, which leaves nothing to ask for
+        self._waiting = collections.deque()
+        # The addresses it looked into and asked nothing about:
+        # address -> [requests made since, looks so far, when it last sent one]
+        self._unsettled = {}
+        self._running = None                  # (src, process, when it began, its folder, where it prints)
+        self._taken_up = {}                   # address -> when it was last taken up
+        self._began = collections.deque()     # when the tasks of the last hour began
+        # What the tasks of the last day cost, those of an earlier watcher included.
+        self._spent = collections.deque((entry["ts"], entry["usd"]) for entry in self._noted() if entry.get("usd"))
+        self._patrolled = clock()
+        self._requests_since = False
+        self.held = None                      # why a task that is due has not been started
+
+    def _noted(self, folder=None):
+        """The investigations in the audit log, or the one made in `folder`."""
+        found = []
+        try:
+            with open(self._audit) as handle:
+                for line in handle:
+                    if '"investigation"' not in line:
+                        continue
+                    try:
+                        entry = json.loads(line)
+                    except ValueError:
+                        continue
+                    if entry.get("event") == "investigation" and folder in (None, entry.get("folder")):
+                        found.append(entry)
+        except OSError:
+            pass
+        return found if folder is None else (found[-1] if found else None)
+
+    def want(self, src):
+        """Have `src` looked into: it raised a finding that started no action.
+
+        A finding is something new to look at, so this holds for an address
+        that was looked into a minute ago, and for one that is being looked
+        into now, which gets a second look after this one. An address raises
+        each kind of finding once, so that is a handful of looks at most. It
+        is left out when too many wait already.
+        """
+        if src not in self._waiting and len(self._waiting) < QUEUE_KEPT:
+            self._waiting.append(src)
+
+    def saw(self, requests):
+        """Told of the requests of each round, to know when there is something new to look at."""
+        self._requests_since = self._requests_since or bool(requests)
+        if self._unsettled:
+            now = self._clock()
+            for request in requests:
+                since = self._unsettled.get(request.src)
+                if since:
+                    since[0] += 1
+                    since[2] = now
+
+    def _again(self, now):
+        """Put the addresses in line whose turn has come round again."""
+        for src, (requests, looks, last) in list(self._unsettled.items()):
+            if now - last >= QUIET_SECONDS or self._blocked(src):
+                del self._unsettled[src]
+            elif (requests >= AGAIN_REQUESTS and src not in self._waiting and len(self._waiting) < QUEUE_KEPT
+                  and not (self._running and self._running[0] == src)
+                  and now - self._taken_up[src] >= self._settings["again_seconds"] * 2 ** (looks - 1)):
+                self._waiting.append(src)
+
+    def busy(self):
+        return self._running is not None
+
+    def step(self):
+        """Start the next task if the bounds allow. Returns the tasks that ended: [(src, what it noted or None, what it printed)]."""
+        now = self._clock()
+        ended = []
+        if self._running:
+            src, process, began, folder, printed = self._running
+            if process.poll() is None and now - began > self._settings["max_seconds"] + TASK_GRACE_SECONDS:
+                process.kill()
+                process.wait()
+            if process.poll() is not None:
+                self._running = None
+                noted = self._noted(folder)
+                if noted and noted.get("usd"):
+                    self._spent.append((now, noted["usd"]))
+                if src is not None:
+                    if noted and any(address == src for _, address, _ in noted["asks"]):
+                        self._unsettled.pop(src, None)
+                    else:
+                        self._unsettled[src] = [0, self._unsettled.get(src, [0, 0])[1] + 1, now]
+                try:
+                    with open(printed, errors="replace") as handle:
+                        said = handle.read()[-OUTPUT_SHOWN:]
+                except OSError:
+                    said = ""
+                ended.append((src, noted, said))
+        if self._running:
+            return ended
+
+        self._again(now)
+        patrol = self._settings["patrol_seconds"]
+        due = bool(patrol) and self._requests_since and now - self._patrolled >= patrol
+        if not self._waiting and not due:
+            self.held = None
+            return ended
+        while self._began and now - self._began[0] >= 3600:
+            self._began.popleft()
+        while self._spent and now - self._spent[0][0] >= 24 * 3600:
+            self._spent.popleft()
+        spent = sum(usd for _, usd in self._spent)
+        if len(self._began) >= self._settings["per_hour"]:
+            self.held = "the agent has begun %d tasks in the last hour, which is the most the profile allows" % len(self._began)
+        elif "usd_per_million" in self._settings and spent >= self._settings["usd_per_day"]:
+            self.held = ("the agent's tasks of the last day cost $%.2f, and the profile allows $%.2f a day"
+                         % (spent, self._settings["usd_per_day"]))
+        else:
+            self.held = None
+            # An address that raised a finding goes before the look over everything.
+            src = self._waiting.popleft() if self._waiting else None
+            if src is None:
+                self._patrolled, self._requests_since = now, False
+            else:
+                self._taken_up[src] = now
+            name = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now)) + "-" + (src.replace(":", "_") if src else "logs")
+            folder = os.path.join(self._folder, name)
+            os.makedirs(self._folder, mode=0o700, exist_ok=True)
+            self._remove_old()
+            with open(folder + ".out", "w") as printed:
+                process = self._start(self._command(src, folder), stdin=subprocess.DEVNULL, stdout=printed,
+                                      stderr=subprocess.STDOUT)
+            self._began.append(now)
+            self._running = (src, process, now, folder, folder + ".out")
+        return ended
+
+    def _remove_old(self):
+        """Keep the folders of the latest tasks. Their names begin with the time, so the oldest sort first."""
+        folders = sorted(name for name in os.listdir(self._folder)
+                         if re.match(r"\d{8}T\d{6}Z", name) and not name.endswith(".out"))
+        for name in folders[:-(FOLDERS_KEPT - 1)]:
+            path = os.path.join(self._folder, name)
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path, ignore_errors=True)
+            with contextlib.suppress(OSError):
+                os.unlink(path + ".out")
+
+    def close(self):
+        """Stop the task under way, if there is one."""
+        if self._running and self._running[1].poll() is None:
+            self._running[1].terminate()
+            try:
+                self._running[1].wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self._running[1].kill()

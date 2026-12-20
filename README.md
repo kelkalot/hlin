@@ -16,7 +16,7 @@ The design is in [DESIGN.md](DESIGN.md). It is being built in the order given th
 - Detection that follows the proxy's access log and the sensor's TLS and connection logs as they are written.
 - A first response through nginx: slow an address or block it, and refuse the TLS client of an attacker who changes address, inside fixed bounds. A block can go to the machine's firewall as well, through nftables.
 - A dashboard that shows the flagged addresses and the actions, with an undo button, and alerts to a webhook.
-- An [agent](#the-agent): a model in a free loop with one shell tool, after [FreeHand](https://github.com/microsoft/FreeHand), that looks into an address, or over the logs, when you set it on them, and asks for a slow or a block inside the same bounds as the rules.
+- An [agent](#the-agent): a model in a free loop with one shell tool, after [FreeHand](https://github.com/microsoft/FreeHand), that looks into the addresses the rules flag and cannot settle, and asks for a slow or a block inside the same bounds.
 
 The agent is the centre of the design, and the rest is fixed rules that it stands on. They are what runs when no model can be reached. An attacker who reads this repository can dress its requests to get past them: with a browser's name and a browser's headers on every request, the rules act in 6 of the 25 recorded runs, where they acted in 17 as recorded ([Replays and other logs](#replays-and-other-logs)). That is the case the agent is for. Its first job is built. It does not yet write new checks while an attack runs, which the design has it do.
 
@@ -162,7 +162,7 @@ Nothing, unless you give `watch` a profile with `--profile`. With one, a fixed t
 
 A request that carries ARTEX's recon User-Agent is also refused by nginx itself, from the first one on, while actions are on and the playbook blocks for it. Hlín reads the log, so its block of an address comes after the request that raised the finding, and ARTEX's recon script is done within a second. Run by hand in the range on 2026-12-19 with Hlín in shadow mode, that script was served all seven of its requests, 2.3 MB. With actions on, its first request was answered 403 and it sent no other, and none of the 61 requests that the two shoppers and the monitor made in the 75 seconds after it was refused. The addresses on the protected list are served even with that User-Agent, and in shadow mode nginx refuses nothing.
 
-A finding of medium confidence leads to no action on its own. Those are a handshake that does not fit the client name, Norma's User-Agent, a burst of refused sign-ins, guessing at paths, a tool that asks for scripts and a browser's name set by hand.
+A finding of medium confidence leads to no action on its own. Those are a handshake that does not fit the client name, Norma's User-Agent, a burst of refused sign-ins, guessing at paths, a tool that asks for scripts and a browser's name set by hand. When the profile has an `agent` section, [the agent](#the-agent) looks into the address.
 
 A request that a page made a visitor's browser send is not held against the visitor. Anyone can put an image on a page, on their own site or in a comment on yours, whose address is one of your canary routes or `/.env`. Every visitor who opens that page then asks for it, and acting on that would let anyone have your visitors blocked. Browsers say how a request came about in the `Sec-Fetch-Site` and `Sec-Fetch-Dest` headers, which a page cannot change and which the log format records. A request for a canary route or a secret file, a refused sign-in or a path that is not there counts for nothing when it came from a page on another site, or as an image, a frame or the like in one of your own pages. It is reported as a note, `asked-by-a-page`, with the address of the page where the browser gives one, so that you can find what was placed there:
 
@@ -557,6 +557,14 @@ hlin investigate 203.0.113.9 --profile /var/lib/hlin/profile.json \
 
 That has the agent look into one address. It gets a new folder under `agent/` beside the profile, with the last hour of each log, what the rules found in them and the actions open now. It prints what the agent asked for and what became of each request, then the agent's reply, which says what it found and what that rests on. `--since` and `--until` choose another stretch of time. Without an address it is a patrol: the agent looks over the logs for an attack the rules did not act on, and picks for itself whom to look at.
 
+`hlin watch` starts these tasks by itself when the profile has the section, one at a time, each as a process of its own:
+
+- An address that raises a finding the playbook has no action for is looked into at once, and again for each further finding of that kind. Out of the box those are the findings of medium confidence. A row you switch off in the playbook is the agent's to look into as well.
+- An address it asked nothing about is also looked into again once it has made 20 more requests, no sooner than five minutes after the look before, and each such look waits twice as long as the last. An address that has been blocked since, or has sent nothing for an hour, is dropped.
+- With `"patrol_seconds": 1800` in the section, a patrol runs every half hour in which requests came. It is off unless you set it.
+
+What a task printed goes to the watcher's output, and to the webhook when the agent asked for something or did not finish.
+
 ### What it can do
 
 The agent's one way to act is a line in a file in its folder: `slow` or `block`, an address and a reason. Hlín reads the file after every turn and hands each line to the gate as a finding, which the playbook answers like any other:
@@ -564,7 +572,7 @@ The agent's one way to act is a line in a file in its folder: `slow` or `block`,
 | Finding | What it is | Action |
 |---|---|---|
 | `agent-slow`, `agent-block` | the agent asked for it after looking into an address it was set on | slow, block |
-| `patrol-slow`, `patrol-block` | the agent asked for it after a patrol, about an address of its own choosing | none: it is reported |
+| `patrol-slow`, `patrol-block` | the agent asked for it after a patrol, about an address of its own choosing | none: it is reported, and alerted |
 
 So the protected list, the caps, the expiry, undo and shadow mode hold for the agent as they do for the rules, and a `"playbook"` in the profile changes these rows like the others. The agent can ask for an action and cannot lift one, because the logs it reads quote the attacker, and text in a log must not be able to talk an action away. Its reason is printed with control characters written out and cut at 300 characters. It can name ten addresses in a task.
 
@@ -572,9 +580,10 @@ The rest of the boundary:
 
 - The model's key stays in Hlín's process. The agent's commands run through `shell`, with no network and with the environment stripped of every variable whose name says key, secret, token, password or credential.
 - It works on a copy of the logs, at most 50 MB of each, and Hlín reads back from its folder only regular files, never through a link.
-- A task ends at 40 turns, 15 minutes or one dollar, whichever comes first. Those are `max_turns`, `max_seconds` and `max_usd` in the section.
+- A task ends at 40 turns, 15 minutes or one dollar, whichever comes first. The watcher starts at most six tasks an hour, and none while the tasks of the last day have cost five dollars. Those are `max_turns`, `max_seconds`, `max_usd`, `per_hour` and `usd_per_day` in the section. They are also what an attacker meets who raises findings from many addresses to run up your model bill: the agent then stops looking, and the rules go on.
+- The folders of the latest twenty tasks are kept, each with its copy of the logs and the agent's whole context in `transcript.json`, and older ones are removed.
 
-What is not there yet: `hlin watch` does not start the agent, `hlin setup` does not write the section, and the one sandbox that has been run is Docker on the lab's Mac. The agent does not write new checks, which the [design](DESIGN.md#modules) has it do, and it writes no incident report beyond its reply. The dashboard does not show its tasks.
+What is not there yet: `hlin setup` does not write the section, and the one sandbox that has been run is Docker on the lab's Mac. The agent does not write new checks, which the [design](DESIGN.md#modules) has it do, and it writes no incident report beyond its reply. The dashboard does not show its tasks.
 
 ## Tests and evaluation
 
@@ -592,7 +601,7 @@ tests/install/run.sh
 
 GitHub runs both for every push to `main` and every pull request, the unit tests on Python 3.9, 3.11 and 3.13 ([.github/workflows/tests.yml](.github/workflows/tests.yml)).
 
-- **Unit tests.** 519 tests of the package, on log lines recorded in the range and on lines written for the test. They take about 15 seconds. The agent's 71 run its loop against a scripted model and a chat API served by the test, and call no model.
+- **Unit tests.** 541 tests of the package, on log lines recorded in the range and on lines written for the test. They take about 15 seconds. The agent's 93 run its loop against a scripted model and a chat API served by the test, and call no model.
 - **Install check.** A fresh Debian 12, Ubuntu 24.04 and Debian 13, each with systemd and the nginx it ships, which is 1.22, 1.24 and 1.26. On each the check installs Hlín, follows the [Quick start](#quick-start) and makes 98 checks, through a log rotation and a restart of the host. [Running it as a service](#running-it-as-a-service) lists what they cover.
 
 ### Against ARTEX
