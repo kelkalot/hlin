@@ -686,7 +686,7 @@ def take_modules(args, the_gate, workspace, asks, since, until, say):
     fresh = tempfile.mkdtemp(prefix="logs-", dir=str(home / "agent"))
     try:
         back = min(since, until - modules.TRIED_SECONDS)
-        made, _ = agent.copy_logs(fresh, modules.logs_tried(args.access_log, back, settings["log_bytes"]),
+        made, _ = agent.copy_logs(fresh, agent.logs_back(args.access_log, back, settings["log_bytes"]),
                                   args.ssl_log, args.conn_log, back, until, settings["log_bytes"])
 
         def copied(name):
@@ -747,31 +747,32 @@ ABOUT_HLIN = ("`hlin incident ADDRESS --access-log access.log` prints everything
               "`hlin report --access-log access.log` what the fixed rules find.")
 
 
-def cmd_investigate(args):
+def agent_settings(args):
     profile = gate.load_profile(args.profile)
     if "agent" not in profile:
         raise ValueError('%s has no "agent" section, which says which model to ask and how to confine its commands'
                          % args.profile)
-    settings = profile["agent"]
-    if not args.access_log and not args.conn_log:
-        raise ValueError("give --access-log, --conn-log or both")
-    src = str(ipaddress.ip_address(args.address)) if args.address else None
-    until = moment(args.until) if args.until else time.time()
-    since = moment(args.since) if args.since else until - settings["window_seconds"]
+    return profile["agent"]
 
-    home = Path(args.profile).resolve().parent
+
+def task_folder(args, home, name):
+    """A new folder for a task of the agent's: the one named, or one in agent/ beside the profile."""
     folder = Path(args.workspace) if args.workspace else home / "agent" / (
-        datetime.fromtimestamp(time.time(), timezone.utc).strftime("%Y%m%dT%H%M%SZ") + ("-" + src.replace(":", "_")
-                                                                                         if src else ""))
+        datetime.fromtimestamp(time.time(), timezone.utc).strftime("%Y%m%dT%H%M%SZ") + name)
     # A folder of its own, so that nothing of an earlier task is taken for this one's.
     folder.mkdir(parents=True, mode=0o700)
-    files, cut = agent.copy_logs(str(folder), args.access_log, args.ssl_log, args.conn_log, since, until,
-                                 settings["log_bytes"])
+    return folder
 
+
+def lay_out(args, the_gate, home, folder, files):
+    """Put beside the copied logs what every task is given: the rules' findings, and the operator's file if there is one.
+
+    Returns the agent's workspace, its shell, what the sandbox has, the
+    sentence that tells the agent so, and whether the operator has a file.
+    """
     def copied(name):
         return [str(folder / name)] if name in files else None
 
-    the_gate = open_gate(args.profile)
     found = io.StringIO()
     with contextlib.redirect_stdout(found):
         cmd_report(argparse.Namespace(access_log=copied("access.log"), ssl_log=copied("ssl.log"),
@@ -783,14 +784,13 @@ def cmd_investigate(args):
         "Modules, which are run on what every address sends:\n%s\n"
         % (found.getvalue(), "\n".join("  " + line for line in current) or "  none",
            "\n".join("  " + line for line in there_are) or "  none"))
-    (folder / agent.ASKS).write_text("")
     # What the operator wrote about the site, if anything. It is read anew for every task.
     about = agent.site_notes(home)
     if about:
         (folder / agent.SITE).write_bytes(about)
 
     workspace = agent.Workspace(str(folder))
-    shell = agent.Shell(settings["shell"], workspace.path)
+    shell = agent.Shell(the_gate.profile["agent"]["shell"], workspace.path)
     ended, there = shell.run("for tool in %s hlin; do command -v $tool > /dev/null 2>&1 && echo $tool; done; "
                              "test -r access.log -o -r conn.log" % " ".join(TOOLS), 30)
     if ended != 0:
@@ -801,6 +801,37 @@ def cmd_investigate(args):
     tools = "The usual Unix tools are there" + (", and with them %s." % ", ".join(has) if has else ".")
     if "hlin" in there:
         tools += " " + ABOUT_HLIN
+    return workspace, shell, there, tools, bool(about)
+
+
+def ended(result):
+    """How a task of the agent's ended and what it took, as the start of a sentence."""
+    cost = ", $%.2f" % result.usd if result.usd is not None else ""
+    ends = {"done": "the agent finished", "max_turns": "stopped at the most turns a task may take",
+            "max_seconds": "stopped at the most time a task may take",
+            "max_usd": "stopped at the most a task may cost",
+            "max_context": "stopped when its context would have passed what the model reads",
+            "error": "stopped: " + result.problem}
+    return "%s after %d turns, %s tokens in and %s out%s, %d seconds" % (
+        ends[result.status], result.turns, format(result.prompt_tokens, ","),
+        format(result.completion_tokens, ","), cost, result.seconds)
+
+
+def cmd_investigate(args):
+    settings = agent_settings(args)
+    if not args.access_log and not args.conn_log:
+        raise ValueError("give --access-log, --conn-log or both")
+    src = str(ipaddress.ip_address(args.address)) if args.address else None
+    until = moment(args.until) if args.until else time.time()
+    since = moment(args.since) if args.since else until - settings["window_seconds"]
+
+    home = Path(args.profile).resolve().parent
+    folder = task_folder(args, home, "-" + src.replace(":", "_") if src else "")
+    files, cut = agent.copy_logs(str(folder), args.access_log, args.ssl_log, args.conn_log, since, until,
+                                 settings["log_bytes"])
+    the_gate = open_gate(args.profile)
+    (folder / agent.ASKS).write_text("")
+    workspace, shell, there, tools, about = lay_out(args, the_gate, home, folder, files)
     # A module needs Python in the sandbox, and requests to look at.
     writes = "python3" in there and "access.log" in files
     if writes:
@@ -808,7 +839,7 @@ def cmd_investigate(args):
         (folder / "modules").mkdir()
     system = agent.prompt(settings, files, tools,
                           "from %s to %s UTC" % (clock(since)[:16], clock(until)[:16]), cut,
-                          modules.OTHERS_NEEDED if writes else 0, bool(about), modules.TRIED_SECONDS // 86400)
+                          modules.OTHERS_NEEDED if writes else 0, about, modules.TRIED_SECONDS // 86400)
     if src:
         task = ("Look into %s. Decide whether it is attacking the site or preparing to, and ask for an action "
                 "if it is. What Hlín's rules found about it, if anything, is in findings.txt." % src)
@@ -842,23 +873,71 @@ def cmd_investigate(args):
         except (ValueError, OSError) as error:  # the task and what it cost are noted whatever becomes of its modules
             say("the modules the agent left were not tried: %s" % error)
     workspace.close()
-    cost = ", $%.2f" % result.usd if result.usd is not None else ""
-    the_gate.note("investigation", about=src or "the logs", model=settings["model"], status=result.status,
-                  problem=result.problem, turns=result.turns, prompt_tokens=result.prompt_tokens,
-                  cached_tokens=result.cached_tokens, completion_tokens=result.completion_tokens, usd=result.usd,
-                  seconds=round(result.seconds, 1), asks=result.asks, reply=result.reply[:4000], folder=str(folder),
-                  modules=left)
+    note_task(the_gate, src or "the logs", settings, result, folder, asks=result.asks, modules=left)
     if result.reply:
         say("\n" + result.reply + "\n")
-    ends = {"done": "the agent finished", "max_turns": "stopped at the most turns a task may take",
-            "max_seconds": "stopped at the most time a task may take",
-            "max_usd": "stopped at the most a task may cost",
-            "max_context": "stopped when its context would have passed what the model reads",
-            "error": "stopped: " + result.problem}
-    say("%s after %d turns, %s tokens in and %s out%s, %d seconds; it asked for %s"
-        % (ends[result.status], result.turns, format(result.prompt_tokens, ","),
-           format(result.completion_tokens, ","), cost, result.seconds,
-           ", ".join("a %s of %s" % (kind, address) for kind, address, _ in result.asks) or "no action"))
+    say("%s; it asked for %s" % (ended(result), ", ".join("a %s of %s" % (kind, address)
+                                                           for kind, address, _ in result.asks) or "no action"))
+    if result.status != "done":
+        sys.exit(1)
+
+
+def note_task(the_gate, about, settings, result, folder, **more):
+    """Put a task of the agent's into the audit log, where the watcher counts the tasks of the hour and their cost."""
+    the_gate.note("investigation", about=about, model=settings["model"], status=result.status,
+                  problem=result.problem, turns=result.turns, prompt_tokens=result.prompt_tokens,
+                  cached_tokens=result.cached_tokens, completion_tokens=result.completion_tokens, usd=result.usd,
+                  seconds=round(result.seconds, 1), reply=result.reply[:4000], folder=str(folder), **more)
+
+
+def cmd_survey(args):
+    settings = agent_settings(args)
+    until = moment(args.until) if args.until else time.time()
+    since = until - agent.SURVEY_SECONDS
+    home = Path(args.profile).resolve().parent
+    folder = task_folder(args, home, "-site")
+    files, cut = agent.copy_logs(str(folder), agent.logs_back(args.access_log, since, settings["log_bytes"]), None,
+                                 None, since, until, settings["log_bytes"], events.parse_logged)
+    first = last = ""
+    with open(folder / "access.log", errors="replace") as lines:
+        for last in lines:
+            first = first or last
+    if not first:
+        shutil.rmtree(str(folder))
+        raise ValueError("there is no request of the %d days before %s UTC in %s, so nothing to describe yet"
+                         % (agent.SURVEY_SECONDS // 86400, clock(until)[:16], " or ".join(args.access_log)))
+    # How the log reads: hlin's format, the combined one, or the second followed by the first.
+    described = agent.FILES["access.log"] if first.lstrip().startswith("{") else (
+        agent.MIXED if last.lstrip().startswith("{") else agent.COMBINED)
+    the_gate = open_gate(args.profile)
+    workspace, shell, there, tools, about = lay_out(args, the_gate, home, folder, files)
+    system = agent.survey_prompt(settings, described, tools, "from %s to %s UTC" % (
+        clock(events.parse_logged(first).start)[:16], clock(until)[:16]), cut, about)
+
+    def say(text):
+        print(text, flush=True)
+
+    say("surveying the site with %s, in %s" % (settings["model"], folder))
+    result = agent.investigate(settings, workspace, system,
+                               "Describe this site from its log, as a draft of site.txt for its operator to correct.",
+                               agent.Model(settings), shell, None, say)
+    text = workspace.read(agent.SITE_DRAFT, agent.TRANSCRIPT_BYTES)
+    workspace.close()
+    # The model's words, which may repeat an attacker's: made safe to print, and no longer than the file may be.
+    draft = agent.clean(text or "").strip().encode("utf-8")[:agent.SITE_BYTES].decode("utf-8", "ignore")
+    note_task(the_gate, "the site", settings, result, folder, asks=[], modules=[], draft=len(draft))
+    if result.reply:
+        say("\n" + result.reply + "\n")
+    say(ended(result))
+    if not draft:
+        sys.exit("hlin: the agent left no %s" % agent.SITE_DRAFT)
+    path = home / agent.SITE_DRAFT
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(draft + "\n")
+    say("\nIts draft is in %s, and below. Nothing reads that file. Correct it, answer its questions in the text, "
+        "and save what you agree with as %s, which the agent is given in every task.\n\n%s"
+        % (path, home / agent.SITE, draft))
     if result.status != "done":
         sys.exit(1)
 
@@ -1084,6 +1163,19 @@ def main():
                       help="the folder the agent works in, which must not exist yet (default: a new one in agent/ "
                            "beside the profile)")
     look.set_defaults(func=cmd_investigate)
+
+    survey = sub.add_parser("survey", help="have the agent read the last week of the site's log and draft "
+                                           "site.txt, the file that tells it about the site")
+    survey.add_argument("--profile", required=True, help='the profile; its "agent" section names the model and the sandbox')
+    survey.add_argument("--access-log", nargs="+", required=True,
+                        help="access log(s), in the hlin format or the combined one that nginx and Apache write "
+                             "unless told otherwise; what logrotate put away beside them in the last week is read too")
+    survey.add_argument("--canary", help="canary.json from the canary command, for the canary check")
+    survey.add_argument("--until", metavar="'YYYY-MM-DD HH:MM'", help="where the week ends, in UTC (default: now)")
+    survey.add_argument("--workspace", metavar="FOLDER",
+                        help="the folder the agent works in, which must not exist yet (default: a new one in agent/ "
+                             "beside the profile)")
+    survey.set_defaults(func=cmd_survey)
 
     checks = sub.add_parser("modules", help="list the modules the watcher runs, or try one on a log")
     checks.add_argument("--profile", required=True, help='the profile; the modules are in modules/ beside it')

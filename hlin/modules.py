@@ -17,7 +17,6 @@ finding unless the profile gives it one, so by itself it is reported and,
 where the watcher has the agent, looked into.
 """
 import collections
-import glob
 import json
 import os
 import re
@@ -191,39 +190,6 @@ def run(words, folder, text, lines, addresses=None, latest=False, seconds=TRY_SE
             "it ended before it had gone through the requests: %s"
             % (events.printable(output.strip()[-200:]) or "exit status %s" % ended))
     return outcome
-
-
-def logs_tried(access_logs, since, room):
-    """The access logs a module of the agent's is tried on, oldest first: those given, and before them what
-    logrotate has put away of them since `since`.
-
-    logrotate names such a file after the log, with a number or a date behind
-    a dot or a hyphen, and may compress it. The newest are taken first, until
-    the files taken hold `room` bytes.
-    """
-    given = [str(path) for path in access_logs or ()]
-    known = {os.path.realpath(path) for path in given}
-    older = []
-    held = 0
-    for path in given:
-        try:
-            held += os.path.getsize(path)
-        except OSError:
-            pass
-        for name in glob.glob(glob.escape(path) + ".*") + glob.glob(glob.escape(path) + "-*"):
-            try:
-                if os.path.realpath(name) not in known and os.path.isfile(name) and os.path.getmtime(name) >= since:
-                    known.add(os.path.realpath(name))
-                    older.append((os.path.getmtime(name), os.path.getsize(name), name))
-            except OSError:
-                continue
-    taken = []
-    for _, size, name in sorted(older, reverse=True):
-        if held >= room:
-            break
-        taken.append(name)
-        held += size
-    return taken[::-1] + given
 
 
 def refusal(outcome, asked, at_fault, others, lifted=()):

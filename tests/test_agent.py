@@ -1042,6 +1042,135 @@ def look(requests):
         self.assertNotEqual(again.returncode, 0)
         self.assertIn("File exists", again.stderr)
 
+    # -- the survey: the agent drafts what the operator's file should say about the site --
+
+    SITE_DRAFT = ("A shop. Its pages ask for /rest/languages when they load.\n\n"
+             "Questions for the operator\n- Is the client that calls itself norma/0.4 yours?\n")
+
+    def draft(self, text=SITE_DRAFT):
+        return "cat > site.draft.txt <<'END'\n%sEND\n" % text
+
+    def survey(self, *words):
+        return subprocess.run([sys.executable, "-m", "hlin", "survey", "--profile", self.profile,
+                               "--access-log", self.access, "--until", "2033-05-18 04:00"] + list(words),
+                              cwd=str(REPO), capture_output=True, text=True)
+
+    def test_what_the_agent_drafts_is_put_beside_the_profile_for_the_operator_and_read_by_nothing(self):
+        api = self.api([call(self.draft())], "Drafted from one request.")
+        self.write_profile(api, actions="shadow")
+        done = self.survey()
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        draft = Path(self.folder.name).resolve() / "site.draft.txt"
+        self.assertEqual(draft.read_text(), self.SITE_DRAFT)
+        self.assertEqual(draft.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(Path(self.folder.name, "site.txt").exists())
+        self.assertIn("Its draft is in %s, and below. Nothing reads that file." % draft, done.stdout)
+        self.assertIn("save what you agree with as %s" % draft.with_name("site.txt"), done.stdout)
+        self.assertIn("- Is the client that calls itself norma/0.4 yours?", done.stdout)
+        system, task = (message["content"] for message in api.got[0]["messages"][:2])
+        self.assertTrue(system.startswith("You are the investigating agent of Hlín"))
+        self.assertIn("This task judges no address.", system)
+        self.assertIn("Write the draft to `site.draft.txt`: plain text, 20,000 characters at most. Begin the file "
+                      "early", system)
+        self.assertIn("a copy of the site's logs, from 2033-05-18 03:33 to 2033-05-18 04:00 UTC", system)
+        self.assertIn("what `site.draft.txt` holds by then is all the operator is given.", system)
+        self.assertNotIn("`asks`", system)
+        self.assertNotIn("modules/NAME.py", system)
+        self.assertNotIn("The operator has written a site.txt already", system)
+        self.assertTrue(task.startswith("Describe this site from its log"))
+        noted, = [entry for entry in self.audit() if entry["event"] == "investigation"]
+        self.assertEqual((noted["about"], noted["status"], noted["asks"], noted["draft"]),
+                         ("the site", "done", [], len(self.SITE_DRAFT.strip())))
+        # The task that looks into an address is not given the draft.
+        api.answers.append("Nothing.")
+        self.investigate(self.ATTACKER)
+        self.assertNotIn("site.txt", api.got[-1]["messages"][0]["content"])
+
+    def test_it_reads_the_week_before_and_what_logrotate_put_away(self):
+        self.earlier(".1", "203.0.113.30", 2000000000 - 2 * self.DAY)
+        self.earlier(".2.gz", "203.0.113.31", 2000000000 - 6 * self.DAY)
+        self.earlier(".3.gz", "203.0.113.32", 2000000000 - 8 * self.DAY, written=2000000000 - 6 * self.DAY)
+        api = self.api([call("cut -d'\"' -f6 access.log | tr '\\n' ' '; " + self.draft())], "Done.")
+        self.write_profile(api, actions="shadow")
+        self.assertEqual(self.survey().returncode, 0)
+        self.assertIn("203.0.113.31 203.0.113.30 %s " % self.ATTACKER, api.got[1]["messages"][3]["content"])
+        self.assertIn("logs, from 2033-05-12 03:33 to 2033-05-18 04:00 UTC", api.got[0]["messages"][0]["content"])
+
+    def test_it_takes_a_log_the_web_server_wrote_before_hlin_was_set_up(self):
+        with open(self.access, "w") as handle:
+            handle.write('203.0.113.40 - - [18/May/2033:03:20:00 +0000] "GET /basket HTTP/1.1" 200 512 "-" "curl/8.5.0"\n')
+        api = self.api([call("cat access.log findings.txt; " + self.draft())], "Done.")
+        self.write_profile(api, actions="shadow")
+        done = self.survey()
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        system = api.got[0]["messages"][0]["content"]
+        self.assertIn("one a line, in the combined format of nginx and Apache", system)
+        self.assertNotIn("Its later lines are JSON objects", system)
+        self.assertIn('"GET /basket HTTP/1.1" 200 512', api.got[1]["messages"][3]["content"])
+        with open(self.access, "a") as handle:
+            handle.write('{"ts":2000000000,"src":"203.0.113.40","sport":"4000","method":"GET","host":"shop.example",'
+                         '"uri":"/","status":"200","bytes_in":50,"bytes_out":900,"rt":0.0,"ua":"curl/8.5.0"}\n')
+        api.answers += [[call(self.draft())], "Done."]
+        self.assertEqual(self.survey("--workspace", os.path.join(self.folder.name, "second")).returncode, 0)
+        self.assertIn("Its later lines are JSON objects instead", api.got[-2]["messages"][0]["content"])
+
+    def test_where_the_operator_has_a_file_the_draft_starts_from_it_and_the_file_stays(self):
+        Path(self.folder.name, "site.txt").write_text("We sell juice.\n")
+        api = self.api([call("cat site.txt; " + self.draft())], "Done.")
+        self.write_profile(api, actions="shadow")
+        self.assertEqual(self.survey().returncode, 0)
+        self.assertIn("The operator has written a site.txt already. Start the draft from it",
+                      api.got[0]["messages"][0]["content"])
+        self.assertIn("We sell juice.", api.got[1]["messages"][3]["content"])
+        self.assertEqual(Path(self.folder.name, "site.txt").read_text(), "We sell juice.\n")
+
+    def test_a_log_with_nothing_of_the_week_in_it_is_not_surveyed(self):
+        api = self.api("Not asked.")
+        self.write_profile(api, actions="shadow")
+        done = subprocess.run([sys.executable, "-m", "hlin", "survey", "--profile", self.profile,
+                               "--access-log", self.access, "--until", "2033-06-18 04:00"],
+                              cwd=str(REPO), capture_output=True, text=True)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("there is no request of the 7 days before 2033-06-18 04:00 UTC in %s" % self.access, done.stderr)
+        self.assertEqual(api.got, [])
+        self.assertEqual(os.listdir(os.path.join(self.folder.name, "agent")), [])
+
+    def test_a_task_that_leaves_no_draft_says_so(self):
+        api = self.api("There is too little here to describe.")
+        self.write_profile(api, actions="shadow")
+        done = self.survey()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("the agent left no site.draft.txt", done.stderr)
+        self.assertFalse(Path(self.folder.name, "site.draft.txt").exists())
+
+    def test_the_draft_is_made_safe_to_print_and_cut_at_what_the_file_may_hold(self):
+        api = self.api([call("printf 'A shop.\\033[2J\\n' > site.draft.txt; "
+                             "head -c 30000 /dev/zero | tr '\\0' x >> site.draft.txt")], "Done.")
+        self.write_profile(api, actions="shadow")
+        done = self.survey()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        draft = Path(self.folder.name, "site.draft.txt").read_text()
+        self.assertTrue(draft.startswith("A shop.\\x1b[2J\nxxx"))
+        self.assertEqual(len(draft), 20001)
+        self.assertNotIn("\x1b", done.stdout)
+
+    def test_what_a_survey_writes_into_the_file_of_requests_starts_no_action(self):
+        api = self.api([call(self.ASK + "; " + self.draft())], "Done.")
+        self.write_profile(api, actions="on", nginx={"map_file": self.map_file, "reload": ["true"]})
+        done = self.survey()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([entry["event"] for entry in self.audit()], ["investigation"])
+        self.assertNotIn("action 1", done.stdout)
+
+    def test_a_draft_that_is_a_link_is_not_followed(self):
+        secret = Path(self.folder.name, "secret")
+        secret.write_text("the key\n")
+        api = self.api([call("ln -s %s site.draft.txt" % secret)], "Done.")
+        self.write_profile(api, actions="shadow")
+        done = self.survey()
+        self.assertEqual(done.returncode, 1)
+        self.assertNotIn("the key", done.stdout)
+
 
 class FakeProcess:
     def __init__(self):

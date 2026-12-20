@@ -331,6 +331,9 @@ class AnAgent(Machine):
         notes = self.folder / "state" / "site.txt"
         todo = self.setup(agent_api=self.API, agent_model="some-model")
         self.assertIn("In %s you can tell it what the site is" % notes, self.said[-1])
+        self.assertIn("It can draft that file for you from a week of a log", self.said[-1])
+        self.assertTrue(self.said[-1].endswith("        hlin survey --profile %s --access-log /var/log/nginx/hlin.log"
+                                               % (self.folder / "state" / "profile.json")))
         self.assertFalse(any("site.txt" in step for step in todo))
         notes.write_text("\n")
         self.setup()

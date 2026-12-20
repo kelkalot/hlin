@@ -367,7 +367,12 @@ def run(args, say=print):
             "--agent-key-file %s/model.key --agent-prices IN CACHED OUT" % state)
     elif "agent" in profile and not agent.site_notes(state):
         # Not a step either: the agent works without it.
-        say("\nThe agent knows your site from its logs alone. In %s you can tell it what the site is and which "
-            "programs visit it with your leave, and put it right when it takes one of them for an attack. It "
-            "reads the file in every task: see The agent in the README." % (Path(state) / agent.SITE))
+        said = ("\nThe agent knows your site from its logs alone. In %s you can tell it what the site is and which "
+                "programs visit it with your leave, and put it right when it takes one of them for an attack. It "
+                "reads the file in every task: see The agent in the README." % (Path(state) / agent.SITE))
+        if access_log:
+            said += ("\nIt can draft that file for you from a week of a log, with its questions to you, and you "
+                     "correct the draft. That is one task on the model:\n"
+                     "        hlin survey --profile %s --access-log %s" % (profile_file, access_log))
+        say(said)
     return todo

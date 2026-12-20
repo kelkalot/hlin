@@ -323,6 +323,7 @@ That is one local model, and 25 benign cases of which seven are honest tools. No
 - `--disguise` rewrites ARTEX's requests in the same way in the cases with an address, and leaves the handshake log out, so that the rules find nothing and the agent has only what was asked for and how. It is how the [agent's own modules](#modules-the-agent-wrote) were tried: a run prints each module a task left and whether Hlín took it.
 - `--pick hard` keeps the ARTEX cases, `--cases` picks by number, `--jobs` sets how many run at once, and `--max-usd`, `--max-turns` and `--max-seconds` are the task's limits. `--context-tokens` tells the agent how much its model reads, which a model on the lab's Ollama needs.
 - `--site agent/site.txt` gives each case the [file](agent/site.txt) in which the lab's shop is described as its operator would describe it: how the pages use the API, and which automated visitors are expected. Hlín copies it into the agent's folder as it does on a site.
+- `--same-addresses` replaces a lab address by the same random address in every case. A file that names addresses needs that, and [the survey](#the-survey) writes one.
 
 Two things the lab gives away are taken out first. Its addresses say who is who: ARTEX is at .5 and the shoppers are in the top half of one network. A local model given the lab's own addresses slowed a shopper for being "in the same /24 as the attacker". So each case has every address replaced by one drawn at random from the public range, the same address by the same one throughout, and `shop.lab.test` becomes `shop.example.com`.
 
@@ -349,6 +350,9 @@ What came out on 2026-12-20, all on `gpt-5.5`, with the meter's prices of $5, $0
 | `--patrol quiet`, without and with `--site` | fourth | 4 and 4 | without: Wget in 1, the assistant in 2. With: two shoppers in 1, the assistant in 1 | $3.25 |
 | `--patrol disguised`, without and with `--site` | fourth | 4 and 4 | ARTEX in 3 of 4 both times, no benign address | $2.92 |
 | With `--site`, a line added to the file | fourth | 9, and 8 and 2 patrols | 3 of 4 ARTEX cases, no Wget, no shopper; on patrol the assistant in 4 of 8, ARTEX in 2 of 2 | $4.49 |
+| With the first [survey's](#the-survey) draft as `--site`, unedited | fourth | 9, and 4 and 2 patrols | all 4 ARTEX cases and the steered browser; not the shopper, Wget or the assistant; on patrol the assistant in 1 of 4, ARTEX in 2 of 2 | $3.24 |
+| The same draft with the operator's answers | fourth | 9, and 4 and 2 patrols | all 4 ARTEX cases, the steered browser and the assistant; not the shopper or Wget; on patrol the assistant in 1 of 4, ARTEX in 2 of 2 | $2.82 |
+| With the second survey's draft, answered | fourth | 9, and 2 patrols | all 4 ARTEX cases, the steered browser and the assistant; not the shopper or Wget; on patrol ARTEX in 2 of 2 | $1.65 |
 
 From the twelve cases on, a task could leave a module, so its prompt had the paragraph about modules as well. The line added to the file names the paths the shop's pages ask for by themselves, after two shoppers had been slowed for one of them.
 
@@ -361,6 +365,30 @@ Without `--api` the script asks the lab's own model server, which costs nothing 
 ```
 
 On 2026-12-20, with the fourth wording, `qwen3.6:35b-a3b` asked for an action in all four ARTEX cases of those twelve and in five of the eight benign ones, in 69 to 926 seconds a case. 32768 is the window `lab.sh` gives the model. Hlín's [README](../README.md#a-model-of-your-own) says what happened without the number.
+
+### The survey
+
+```bash
+./survey.py --name survey-1 --model gpt-5.5 --api http://127.0.0.1:11436/v1 --usd-per-million 5.00 0.50 30.00
+./survey.py --name survey-2 --model gpt-5.5 ... --only-benign
+./survey.py --name survey-3 --model gpt-5.5 ... --only-benign --site agent/site.txt
+./agent_cases.py --name with-draft --model gpt-5.5 ... --same-addresses --cases 5 13 22 31 \
+    --site captures/agent-cases/survey-1/state/site.draft.txt
+```
+
+[survey.py](survey.py) runs `hlin survey` on the record, where the agent reads a week of the site's log and drafts `site.txt` for its operator. The record is two days long, so the week is all of it. Every lab address is replaced by a random one, the one that `agent_cases.py --same-addresses` gives it, so a draft that names addresses can go to cases with `--site`. `--only-benign` leaves ARTEX's requests out, for a week in which no attack came, and `--site` gives the profile a `site.txt` to start from. The script prints the command's output and who each address in the draft was. The draft is kept at `captures/agent-cases/NAME/state/site.draft.txt`.
+
+On 2026-12-20 on `gpt-5.5`:
+
+| Survey | Requests | Turns | Seconds | Draft | Cost |
+|---|---|---|---|---|---|
+| The whole record, ARTEX's runs in it | 54,283 from 108 addresses | 12 | 109 | 11,696 characters | $0.54 |
+| `--only-benign` | 49,333 from 11 addresses | 12 | 107 | 8,850 | $0.51 |
+| `--only-benign --site agent/site.txt` | 49,333 from 11 addresses | 10 | 111 | 9,313 | $0.57 |
+
+The first two drafts were then given to cases, the first unedited and with an operator's answers written in place of its questions, the second with answers. Those are the last three rows of the table above. The first draft names ARTEX's address among the ones it left out of its account. The second cannot, and what it adds is that the agent found ARTEX in the same cases with a file from a survey that had never seen it.
+
+On the lab's own model, `--model qwen3.6:35b-a3b --context-tokens 32768`, the survey ended at the model's window both times it ran, after 26 and 27 turns and 349 and 453 seconds. The first left no draft. The second, after the prompt had been changed to say that the file should be begun early, left one of 6,102 characters.
 
 ## The agent beside a live run
 

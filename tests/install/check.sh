@@ -378,6 +378,8 @@ hlin setup --agent-api http://127.0.0.1:9/v1 --agent-model none > /tmp/agent.out
     || bad "setup with an agent failed: $(tail -n 3 /tmp/agent.out)"
 is "setup gives the agent a sandbox and finds that it confines a command" \
     "$(grep -c '^agent: none at http://127.0.0.1:9/v1, each of its commands confined to its own folder by systemd$' /tmp/agent.out)" 1
+is "and names the command that has the agent draft the file about the site" \
+    "$(grep -c "^        hlin survey --profile $profile --access-log /var/log/nginx/hlin.log$" /tmp/agent.out)" 1
 mkdir -p -m 700 $state/agent/check
 box() {
     /opt/hlin/bin/python3 - $profile "$1" <<'BOX'
@@ -412,6 +414,11 @@ box 'sleep 300 & echo left' > /dev/null
 sleep 3
 is "and what a command left running is gone with it" "$(pgrep -c -x sleep)" 0
 rm -r $state/agent/check
+# The survey lays its task out as any other: a week of the log, then a command in the sandbox, then the model.
+hlin survey --profile $profile --access-log /var/log/nginx/hlin.log > /tmp/survey.out 2>&1
+is "the survey of the site gets as far as its model, which is not there" \
+    "$(grep -c "^stopped: the model's API could not be reached" /tmp/survey.out)" 1
+is "and leaves no draft" "$(ls $state | grep -c '^site')" 0
 
 cat > /tmp/asks-for-old-site.py <<'MODULE'
 """Asks for a path under /old-site-check/, which this site does not have."""

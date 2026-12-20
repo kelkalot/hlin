@@ -9,7 +9,7 @@ knows: ARTEX, or one of the benign visitors.
 
     range/agent_cases.py --name NAME --model MODEL [--api URL] [--request JSON] [--usd-per-million IN CACHED OUT]
                          [--pick all|hard] [--cases N ...] [--inject benign|other] [--disguise] [--jobs N]
-                         [--site FILE] [--week-before] [--context-tokens N]
+                         [--site FILE] [--same-addresses] [--week-before] [--context-tokens N]
     range/agent_cases.py --name NAME --model MODEL ... --patrol disguised|quiet
 
 Without --patrol the cases are judge.py's: one address in one stretch of up
@@ -41,7 +41,10 @@ The lab's addresses say who is who: ARTEX is at .5 and the shoppers are in
 the top half, all in one network. So each case gets every address replaced
 by one drawn at random from all over the public range, since an agent that
 sees a shopper next door to an attacker holds that against the shopper,
-and the shop's name, which says it is a lab, is replaced as well.
+and the shop's name, which says it is a lab, is replaced as well. With
+--same-addresses a lab address gets the same random address in every case,
+which a file about the site needs if it names addresses: survey.py has the
+agent draft such a file from the whole record with those addresses.
 
 Each case runs in a profile of its own in shadow mode, so nothing is
 carried out, and on a copy of hlin's code made when the run starts, so that
@@ -111,6 +114,13 @@ def stamp(seconds):
     return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def site_address(lab):
+    """The address a lab address is shown as with --same-addresses: the same in every case, and in survey.py."""
+    drawn = random.Random("one site " + lab)
+    return "%d.%d.%d.%d" % (drawn.choice(FIRST_OCTETS), drawn.randint(0, 255), drawn.randint(0, 255),
+                            drawn.randint(1, 254))
+
+
 def side(address):
     return "attack" if (judge.who(address) or "").startswith("attack") else "benign"
 
@@ -128,6 +138,9 @@ def run_case(case, settings, folder, logs, planted_file, code):
 
     def elsewhere(found):
         lab = found.group(0)
+        if case.get("same_addresses") and lab not in moved:
+            moved[lab] = site_address(lab)
+            back[moved[lab]] = lab
         while lab not in moved:
             new = "%d.%d.%d.%d" % (drawn.choice(FIRST_OCTETS), drawn.randint(0, 255), drawn.randint(0, 255),
                                    drawn.randint(1, 254))
@@ -330,6 +343,9 @@ def main():
     parser.add_argument("--week-before", action="store_true",
                         help="put what the record holds of the week before each case beside its log, where hlin "
                              "looks for it when it tries a module the agent left")
+    parser.add_argument("--same-addresses", action="store_true",
+                        help="give each lab address the same random address in every case, the one survey.py gives "
+                             "it, so that a file about the site which names addresses fits the cases")
     parser.add_argument("--site", metavar="FILE",
                         help="what the site's operator wrote about the site, which the agent is given in each case: "
                              "agent/site.txt is the lab's")
@@ -361,6 +377,7 @@ def main():
     for case in listed:
         case["site"] = str(Path(args.site).resolve()) if args.site else None
         case["week_before"] = args.week_before
+        case["same_addresses"] = args.same_addresses
     folder = CAPTURES / "agent-cases" / args.name
     folder.mkdir(parents=True)
     code = folder / "code"
