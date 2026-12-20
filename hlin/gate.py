@@ -18,7 +18,7 @@ import subprocess
 import time
 from contextlib import contextmanager
 
-from . import artex, clients
+from . import agent, artex, clients
 from .alerts import check as check_webhook
 from .sessions import SIGNALS
 
@@ -41,8 +41,17 @@ PLAYBOOK = {
     # A port scan of a machine. Carried out at the firewall, where the
     # profile has an "nftables" section.
     "port-sweep": "block",
+    # What the agent asked for after looking into an address that a check had
+    # flagged (agent.py). It is given what it asks, inside the same bounds as
+    # every other row.
+    "agent-slow": "slow",
+    "agent-block": "block",
 }
 STRENGTH = {"slow": 1, "block": 2}
+# Every finding a playbook can have a row for: the checks' and the agent's.
+# What the agent asks for after a patrol has no row unless a profile gives it
+# one. In the range it asked for shoppers to be blocked, so it is reported.
+ROWS = SIGNALS + tuple(agent.SIGNALS.values()) + tuple(agent.PATROL_SIGNALS.values())
 # The one finding a User-Agent settles by itself: a mark that ARTEX's own
 # tools carry and nothing else does.
 MARKED = "artex-user-agent"
@@ -113,7 +122,7 @@ def load_profile(path):
 
 def check_profile(given):
     """The profile as the gate uses it, with the defaults filled in. Raises ValueError for one it cannot use."""
-    unknown = set(given) - set(DEFAULTS) - {"nginx", "nftables", "alerts"}
+    unknown = set(given) - set(DEFAULTS) - {"nginx", "nftables", "alerts", "agent"}
     if unknown:
         raise ValueError("unknown profile settings: %s" % ", ".join(sorted(unknown)))
     profile = dict(DEFAULTS, **given)
@@ -126,8 +135,8 @@ def check_profile(given):
     if profile["moving_client"] not in ("block", "none"):
         raise ValueError('profile "moving_client" must be "block" or "none"')
     for signal, kind in profile["playbook"].items():
-        if signal not in SIGNALS:
-            raise ValueError('the profile\'s "playbook" names "%s"; the signals are %s' % (signal, ", ".join(SIGNALS)))
+        if signal not in ROWS:
+            raise ValueError('the profile\'s "playbook" names "%s"; the signals are %s' % (signal, ", ".join(ROWS)))
         if kind not in ("slow", "block", "none"):
             raise ValueError('the profile\'s "playbook" can map a signal to "slow", "block" or "none", not "%s"' % kind)
     if "alerts" in profile:
@@ -148,6 +157,8 @@ def check_profile(given):
                 and isinstance(command, list) and command and all(isinstance(word, str) for word in command)):
             raise ValueError('the profile\'s "nginx" section needs "map_file", a path, '
                              'and "reload", a command as a list of words')
+    if "agent" in profile:
+        profile["agent"] = agent.check_settings(profile["agent"])
     if "nftables" in profile:
         settings = profile["nftables"]
         command = settings.get("command", ["nft"]) if isinstance(settings, dict) else None
@@ -240,7 +251,7 @@ class Gate:
         kind = self._playbook.get(finding.signal, "none")
         shadow = self.profile["actions"] == "shadow"
         self.left_alone = self.also = self.client_left_alone = self.refused_as = None
-        if kind != "none" and not self._is_protected(src):
+        if kind != "none" and not self.is_protected(src):
             # An address that comes with a refused client is kept out already.
             # An action of its own would use up the cap on an address that
             # the attacker has most likely left by now.
@@ -250,13 +261,13 @@ class Gate:
             if self.refused_as:
                 return None
         action = self._act_on_address(src, finding, kind, shadow)
-        if kind == "block" and not self._is_protected(src):
+        if kind == "block" and not self.is_protected(src):
             self.also = self._act_on_client(src, finding, shadow)
         if action or self.also:
             self.sync()
         return action
 
-    def _is_protected(self, src):
+    def is_protected(self, src):
         return any(ipaddress.ip_address(src) in network for network in self._protected)
 
     def _act_on_address(self, src, finding, kind, shadow):
@@ -267,7 +278,7 @@ class Gate:
                 self.left_alone = NO_ROW
             return None
         now = self._clock()
-        if self._is_protected(src):
+        if self.is_protected(src):
             self.left_alone = "the address is on the protected list"
             self._audit("skipped", src=src, signal=finding.signal, why="address is on the protected list")
             return None
@@ -332,7 +343,7 @@ class Gate:
         if not self._refused or self.profile["moving_client"] == "none" or self.regulars is None:
             return []
         arrivals = [r for r in requests if r.ciphers not in self._refused and clients.usable(r.ciphers)
-                    and not self._is_protected(r.src)]
+                    and not self.is_protected(r.src)]
         if not arrivals:
             return []
         try:

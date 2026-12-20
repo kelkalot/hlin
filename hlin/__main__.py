@@ -1,7 +1,9 @@
 """Command line for hlin. Run `hlin -h`, or `python3 -m hlin -h` from a checkout."""
 import argparse
 import collections
+import contextlib
 import dataclasses
+import io
 import ipaddress
 import json
 import os
@@ -16,8 +18,8 @@ from datetime import datetime, timezone
 
 import time
 
-from . import alerts, canary, clients, dashboard, events, gate, incident, nftables, nginx, setup
-from .sessions import Sessions
+from . import agent, alerts, canary, clients, dashboard, events, gate, incident, nftables, nginx, setup
+from .sessions import Finding, Sessions
 from .watch import Watcher
 
 
@@ -121,6 +123,13 @@ def clock(seconds):
     return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def moment(text):
+    """Seconds since the epoch for a time given on the command line, which is in UTC."""
+    text = text.replace("T", " ")
+    form = "%Y-%m-%d %H:%M:%S" if text.count(":") == 2 else "%Y-%m-%d %H:%M"
+    return datetime.strptime(text, form).replace(tzinfo=timezone.utc).timestamp()
+
+
 def seen(session):
     """How much was seen of an address, in words."""
     counted = ["%d requests" % session.requests] if session.requests or not session.connections else []
@@ -222,11 +231,6 @@ def cmd_incident(args):
     # An address, or a TLS client by the name hlin gives it in its output and alerts.
     client = re.fullmatch(r"client-[0-9a-f]{8}", args.address) is not None
     src = args.address if client else str(ipaddress.ip_address(args.address))
-
-    def moment(text):
-        text = text.replace("T", " ")
-        form = "%Y-%m-%d %H:%M:%S" if text.count(":") == 2 else "%Y-%m-%d %H:%M"
-        return datetime.strptime(text, form).replace(tzinfo=timezone.utc).timestamp()
 
     since = moment(args.since) if args.since else 0.0
     until = moment(args.until) if args.until else float("inf")
@@ -556,6 +560,105 @@ def cmd_watch(args):
             notes.close()
 
 
+TOOLS = ("python3", "awk", "jq", "zcat")
+ABOUT_HLIN = ("`hlin incident ADDRESS --access-log access.log` prints everything one address did, in order, and "
+              "`hlin report --access-log access.log` what the fixed rules find.")
+
+
+def cmd_investigate(args):
+    profile = gate.load_profile(args.profile)
+    if "agent" not in profile:
+        raise ValueError('%s has no "agent" section, which says which model to ask and how to confine its commands'
+                         % args.profile)
+    settings = profile["agent"]
+    if not args.access_log and not args.conn_log:
+        raise ValueError("give --access-log, --conn-log or both")
+    src = str(ipaddress.ip_address(args.address)) if args.address else None
+    until = moment(args.until) if args.until else time.time()
+    since = moment(args.since) if args.since else until - settings["window_seconds"]
+
+    home = Path(args.profile).resolve().parent
+    folder = Path(args.workspace) if args.workspace else home / "agent" / (
+        datetime.fromtimestamp(time.time(), timezone.utc).strftime("%Y%m%dT%H%M%SZ") + ("-" + src.replace(":", "_")
+                                                                                         if src else ""))
+    # A folder of its own, so that nothing of an earlier task is taken for this one's.
+    folder.mkdir(parents=True, mode=0o700)
+    files, cut = agent.copy_logs(str(folder), args.access_log, args.ssl_log, args.conn_log, since, until,
+                                 settings["log_bytes"])
+
+    def copied(name):
+        return [str(folder / name)] if name in files else None
+
+    the_gate = open_gate(args.profile)
+    found = io.StringIO()
+    with contextlib.redirect_stdout(found):
+        cmd_report(argparse.Namespace(access_log=copied("access.log"), ssl_log=copied("ssl.log"),
+                                      conn_log=copied("conn.log"), canary=args.canary))
+    current = [describe(action) for action in the_gate.actions() if action["state"] in gate.OPEN]
+    (folder / "findings.txt").write_text(
+        "What Hlín's fixed rules find in these logs:\n\n%s\nActions open now:\n%s\n"
+        % (found.getvalue(), "\n".join("  " + line for line in current) or "  none"))
+    (folder / agent.ASKS).write_text("")
+
+    workspace = agent.Workspace(str(folder))
+    shell = agent.Shell(settings["shell"], workspace.path)
+    ended, there = shell.run("for tool in %s hlin; do command -v $tool > /dev/null 2>&1 && echo $tool; done; "
+                             "test -r access.log -o -r conn.log" % " ".join(TOOLS), 30)
+    if ended != 0:
+        raise ValueError('the "shell" command in the profile\'s "agent" section does not run a command in %s: %s'
+                         % (folder, there.strip()[:300] or ended))
+    there = there.split()
+    has = [tool for tool in TOOLS if tool in there]
+    tools = "The usual Unix tools are there" + (", and with them %s." % ", ".join(has) if has else ".")
+    if "hlin" in there:
+        tools += " " + ABOUT_HLIN
+    system = agent.prompt(settings, files, tools,
+                          "from %s to %s UTC" % (clock(since)[:16], clock(until)[:16]), cut)
+    if src:
+        task = ("Look into %s. Decide whether it is attacking the site or preparing to, and ask for an action "
+                "if it is. What Hlín's rules found about it, if anything, is in findings.txt." % src)
+    else:
+        task = ("Look over these logs for an attack on the site, or reconnaissance for one, that Hlín's rules "
+                "did not act on. Ask for an action against each address you find attacking. If you find none, "
+                "say so.")
+
+    def say(text):
+        print(text, flush=True)
+
+    def on_ask(kind, address, why):
+        finding = Finding((agent.SIGNALS if src else agent.PATROL_SIGNALS)[kind], "high",
+                          "the agent asked for a %s: %s" % (kind, why), time.time(), 1,
+                          ["after looking into %s" % src if src else "after looking over the logs"])
+        action = the_gate.consider(address, finding)
+        say("the agent asks for a %s of %s: %s" % (kind, address, why))
+        if action:
+            say("    " + describe(action))
+        elif the_gate.left_alone:
+            say("    no action: " + the_gate.left_alone)
+        else:
+            say("    no new action: one at least as strong is open for the address")
+
+    say("investigating %s with %s, in %s" % (src or "the logs", settings["model"], folder))
+    result = agent.investigate(settings, workspace, system, task, agent.Model(settings), shell, on_ask, say)
+    workspace.close()
+    cost = ", $%.2f" % result.usd if result.usd is not None else ""
+    the_gate.note("investigation", about=src or "the logs", model=settings["model"], status=result.status,
+                  problem=result.problem, turns=result.turns, prompt_tokens=result.prompt_tokens,
+                  cached_tokens=result.cached_tokens, completion_tokens=result.completion_tokens, usd=result.usd,
+                  seconds=round(result.seconds, 1), asks=result.asks, reply=result.reply[:4000], folder=str(folder))
+    if result.reply:
+        say("\n" + result.reply + "\n")
+    ends = {"done": "the agent finished", "max_turns": "stopped at the most turns a task may take",
+            "max_seconds": "stopped at the most time a task may take",
+            "max_usd": "stopped at the most a task may cost", "error": "stopped: " + result.problem}
+    say("%s after %d turns, %s tokens in and %s out%s, %d seconds; it asked for %s"
+        % (ends[result.status], result.turns, format(result.prompt_tokens, ","),
+           format(result.completion_tokens, ","), cost, result.seconds,
+           ", ".join("a %s of %s" % (kind, address) for kind, address, _ in result.asks) or "no action"))
+    if result.status != "done":
+        sys.exit(1)
+
+
 def cmd_actions(args):
     the_gate = open_gate(args.profile)
     the_gate.sync()
@@ -684,6 +787,23 @@ def main():
     live.add_argument("--dashboard", metavar="[ADDRESS:]PORT",
                       help="serve the dashboard here, on 127.0.0.1 unless an address is given")
     live.set_defaults(func=cmd_watch)
+
+    look = sub.add_parser("investigate", help="have the agent look into an address, or into the logs as a whole, "
+                                               "and ask the gate for an action")
+    look.add_argument("address", nargs="?", help="the address to look into; without one, the agent looks over the "
+                                                  "logs for an attack the rules did not act on")
+    look.add_argument("--profile", required=True, help='the profile; its "agent" section names the model and the sandbox')
+    look.add_argument("--access-log", nargs="+", help="nginx access log(s) in the hlin format")
+    look.add_argument("--ssl-log", nargs="+", help="Zeek ssl.log file(s) from the sensor")
+    look.add_argument("--conn-log", nargs="+", help="Zeek conn.log file(s) from the sensor")
+    look.add_argument("--canary", help="canary.json from the canary command, for the canary check")
+    look.add_argument("--since", metavar="'YYYY-MM-DD HH:MM'",
+                      help="where the agent's copy of the logs begins, in UTC (default: an hour before --until)")
+    look.add_argument("--until", metavar="'YYYY-MM-DD HH:MM'", help="where it ends (default: now)")
+    look.add_argument("--workspace", metavar="FOLDER",
+                      help="the folder the agent works in, which must not exist yet (default: a new one in agent/ "
+                           "beside the profile)")
+    look.set_defaults(func=cmd_investigate)
 
     listing = sub.add_parser("actions", help="list the actions that are open")
     listing.add_argument("--profile", required=True)

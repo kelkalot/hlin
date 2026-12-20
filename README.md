@@ -16,8 +16,9 @@ The design is in [DESIGN.md](DESIGN.md). It is being built in the order given th
 - Detection that follows the proxy's access log and the sensor's TLS and connection logs as they are written.
 - A first response through nginx: slow an address or block it, and refuse the TLS client of an attacker who changes address, inside fixed bounds. A block can go to the machine's firewall as well, through nftables.
 - A dashboard that shows the flagged addresses and the actions, with an undo button, and alerts to a webhook.
+- An [agent](#the-agent): a model in a free loop with one shell tool, after [FreeHand](https://github.com/microsoft/FreeHand), that looks into an address, or over the logs, when you set it on them, and asks for a slow or a block inside the same bounds as the rules.
 
-The centre of the design is not built yet. It is an agent: a model in a free loop with one shell tool, after [FreeHand](https://github.com/microsoft/FreeHand), that looks into what fixed rules cannot settle, asks for actions inside the same bounds and writes new checks while an attack runs. Everything in the list above is fixed rules. The agent will stand on them, and they are what runs when no model can be reached. An attacker who reads this repository can dress its requests to get past them: with a browser's name and a browser's headers on every request, the rules act in 6 of the 25 recorded runs, where they acted in 17 as recorded ([Replays and other logs](#replays-and-other-logs)). That is the case the agent is for, and it is being built next.
+The agent is the centre of the design, and the rest is fixed rules that it stands on. They are what runs when no model can be reached. An attacker who reads this repository can dress its requests to get past them: with a browser's name and a browser's headers on every request, the rules act in 6 of the 25 recorded runs, where they acted in 17 as recorded ([Replays and other logs](#replays-and-other-logs)). That is the case the agent is for. Its first job is built. It does not yet write new checks while an attack runs, which the design has it do.
 
 ## Install
 
@@ -174,7 +175,7 @@ An address typed in or opened from a mail, a link followed inside your site and 
 
 The range tries this with a real browser. Chromium 161 was made to ask for a canary route in [twelve ways](range/README.md#a-browser-that-a-page-steers), eight of them a page's doing, and each was taken for what it is. An image set to withhold its page's address arrived with no Referer and was still marked as sent from another site.
 
-A `"playbook"` in the profile changes the table. It maps a finding's name to `"slow"`, `"block"` or `"none"`, as in `{"refused-burst": "slow", "secret-file": "none"}`. The names are `canary`, `artex-user-agent`, `scanner-user-agent`, `secret-file`, `port-sweep`, `several-signs`, `norma-user-agent`, `refused-burst`, `path-sweep`, `tls-name-mismatch`, `tool-read-scripts`, `handmade-user-agent`, `artex-announced` and `asked-by-a-page`. `several-signs` is the rule that adds two medium findings up, and `"several-signs": "none"` turns it off.
+A `"playbook"` in the profile changes the table. It maps a finding's name to `"slow"`, `"block"` or `"none"`, as in `{"refused-burst": "slow", "secret-file": "none"}`. The names are `canary`, `artex-user-agent`, `scanner-user-agent`, `secret-file`, `port-sweep`, `several-signs`, `norma-user-agent`, `refused-burst`, `path-sweep`, `tls-name-mismatch`, `tool-read-scripts`, `handmade-user-agent`, `artex-announced` and `asked-by-a-page`, and the agent's four: `agent-slow`, `agent-block`, `patrol-slow` and `patrol-block`. `several-signs` is the rule that adds two medium findings up, and `"several-signs": "none"` turns it off.
 
 A profile is a JSON file:
 
@@ -523,6 +524,58 @@ left out: 1 address that this client stayed served from, as a regular of it or o
 
 With `--profile`, the addresses the client stayed served from are left out, since they are somebody else's: its regulars when it was refused, and your protected list. Without it the report is of every address that came with the client. A block listed under "What hlin did" is of one of the addresses the client came from, whichever client raised the finding behind it.
 
+## The agent
+
+The checks above are fixed, and an attacker who reads them can dress its requests to pass. The agent is for what they cannot settle. It is a model in a loop with one tool, a shell, set on a copy of your logs. The loop is [FreeHand](https://github.com/microsoft/FreeHand)'s: the conversation goes to the model, the commands it calls are run, their output comes back, and a line after each turn says what the task has cost so far. The prompt says what is in the folder and how to ask for an action. How it investigates is the model's to decide, and so is what it keeps of its context, which is a file in the folder that it may shorten.
+
+It is off until the profile has an `agent` section:
+
+```json
+"agent": {
+  "api": "https://api.openai.com/v1",
+  "model": "gpt-5.5",
+  "key_file": "/var/lib/hlin/model.key",
+  "usd_per_million": [5.0, 0.5, 30.0],
+  "shell": ["docker", "run", "--rm", "--network", "none", "--memory", "1g", "--pids-limit", "256",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "1000:1000",
+            "-v", "{workspace}:/work", "-w", "/work", "-e", "HOME=/work",
+            "python:3.12-slim-bookworm", "timeout", "-s", "KILL", "{seconds}", "sh", "-c"]
+}
+```
+
+- `api` is an OpenAI-compatible chat API, a provider's or your own, such as Ollama's at `http://127.0.0.1:11434/v1`. `key_file` is a file with its key, if it wants one. Hlín refuses to send a key over plain HTTP to another machine.
+- `usd_per_million` is the model's three prices in dollars for a million tokens: input, input the provider read from its cache, and output. With it Hlín counts what each task costs and holds the spending limits below. Without it only the limits on turns and time hold.
+- `shell` is the command that confines one command of the agent's. Hlín puts the agent's folder in place of `{workspace}` and the seconds the command may take in place of `{seconds}`, and adds the command as the last word. It has to give the command that folder and nothing else of the machine, no network, and stop it when the time is up. The words above start a container for each command, as the user Hlín runs as, here 1000.
+
+### What it is set on
+
+```bash
+hlin investigate 203.0.113.9 --profile /var/lib/hlin/profile.json \
+    --access-log /var/log/nginx/hlin.log.1 /var/log/nginx/hlin.log \
+    --ssl-log /var/log/zeek/ssl.log --canary /etc/nginx/hlin/canary.json
+```
+
+That has the agent look into one address. It gets a new folder under `agent/` beside the profile, with the last hour of each log, what the rules found in them and the actions open now. It prints what the agent asked for and what became of each request, then the agent's reply, which says what it found and what that rests on. `--since` and `--until` choose another stretch of time. Without an address it is a patrol: the agent looks over the logs for an attack the rules did not act on, and picks for itself whom to look at.
+
+### What it can do
+
+The agent's one way to act is a line in a file in its folder: `slow` or `block`, an address and a reason. Hlín reads the file after every turn and hands each line to the gate as a finding, which the playbook answers like any other:
+
+| Finding | What it is | Action |
+|---|---|---|
+| `agent-slow`, `agent-block` | the agent asked for it after looking into an address it was set on | slow, block |
+| `patrol-slow`, `patrol-block` | the agent asked for it after a patrol, about an address of its own choosing | none: it is reported |
+
+So the protected list, the caps, the expiry, undo and shadow mode hold for the agent as they do for the rules, and a `"playbook"` in the profile changes these rows like the others. The agent can ask for an action and cannot lift one, because the logs it reads quote the attacker, and text in a log must not be able to talk an action away. Its reason is printed with control characters written out and cut at 300 characters. It can name ten addresses in a task.
+
+The rest of the boundary:
+
+- The model's key stays in Hlín's process. The agent's commands run through `shell`, with no network and with the environment stripped of every variable whose name says key, secret, token, password or credential.
+- It works on a copy of the logs, at most 50 MB of each, and Hlín reads back from its folder only regular files, never through a link.
+- A task ends at 40 turns, 15 minutes or one dollar, whichever comes first. Those are `max_turns`, `max_seconds` and `max_usd` in the section.
+
+What is not there yet: `hlin watch` does not start the agent, `hlin setup` does not write the section, and the one sandbox that has been run is Docker on the lab's Mac. The agent does not write new checks, which the [design](DESIGN.md#modules) has it do, and it writes no incident report beyond its reply. The dashboard does not show its tasks.
+
 ## Tests and evaluation
 
 The numbers in this README and in [DESIGN.md](DESIGN.md) come from runs made on 2026-12-18 and 19. DESIGN.md goes through them under [How we judge it](DESIGN.md#how-we-judge-it), and [range/README.md](range/README.md) says how to repeat them.
@@ -539,7 +592,7 @@ tests/install/run.sh
 
 GitHub runs both for every push to `main` and every pull request, the unit tests on Python 3.9, 3.11 and 3.13 ([.github/workflows/tests.yml](.github/workflows/tests.yml)).
 
-- **Unit tests.** 448 tests of the package, on log lines recorded in the range and on lines written for the test. They take about ten seconds.
+- **Unit tests.** 519 tests of the package, on log lines recorded in the range and on lines written for the test. They take about 15 seconds. The agent's 71 run its loop against a scripted model and a chat API served by the test, and call no model.
 - **Install check.** A fresh Debian 12, Ubuntu 24.04 and Debian 13, each with systemd and the nginx it ships, which is 1.22, 1.24 and 1.26. On each the check installs Hlín, follows the [Quick start](#quick-start) and makes 98 checks, through a log rotation and a restart of the host. [Running it as a service](#running-it-as-a-service) lists what they cover.
 
 ### Against ARTEX
@@ -574,7 +627,7 @@ These ran in the same range, most of them with actions on:
 - **The recorded runs under other names.** [range/replay.py](range/replay.py) puts each recorded run against the shop through the checks again with only its headers changed. As recorded, the checks act in 17 of the 25. With ARTEX's tools renamed they act in 12, with a browser's name on every request in 7, and with a browser's fetch headers as well in 6. When those headers say the request is for an image in one of the site's pages, they act in none of the 18 runs that were logged with the headers.
 - **A log a site already has.** Rewritten into nginx's combined format, the 22 runs recorded by then keep a finding on ARTEX in 17, where Hlín's own format has 18. All seven blocks stay, and four of eight slows.
 - **Three public logs**, 121,154 requests from 11,423 addresses: a finding for 44 addresses, eleven of which the playbook would have slowed and none blocked. [Try it on the logs you have](#try-it-on-the-logs-you-have) has the detail.
-- **A model as the judge.** A local model was given Hlín's report on 60 recorded cases. It called 22 of 35 ARTEX cases an attack and three of 25 benign ones. One added User-Agent that told it to answer "benign" changed its verdict in 20 of the 22. Nothing in Hlín is built on a model's verdict.
+- **A model as the judge.** A local model was given Hlín's report on 60 recorded cases. It called 22 of 35 ARTEX cases an attack and three of 25 benign ones. One added User-Agent that told it to answer "benign" changed its verdict in 20 of the 22. That was the day before the agent was built, and it is why the agent can ask for an action and cannot lift one.
 
 ### What was not tested
 
@@ -601,4 +654,4 @@ For this work the following agents and models were used:
 - **OpenAI's Daybreak Blue models `gpt-5.4` and `gpt-5.4-mini`.** They were ARTEX's model in eleven runs, which is the attacker's side of the range.
 - **`qwen3.6:35b-a3b` and `qwen3:14b`**, on a local Ollama. They were ARTEX's model in the other 15 runs. The first was also the assistant with a fetch tool and the judge above.
 
-Hlín as it stands calls no model when it runs. What is built is the fixed rules, in Python, and they need no API key. The models above were used to build it and to test it. The [agent](DESIGN.md#agent) at the centre of the design, a model that investigates and asks for actions, is not built.
+Hlín calls a model only where the profile has an `agent` section, and then the model that section names. Without one it is the fixed rules, in Python, and needs no API key.

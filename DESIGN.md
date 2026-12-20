@@ -6,7 +6,7 @@ Status: agreed on 2026-12-18 and being built in the order given below. The [READ
 
 Hlín defends against attacks run by LLM agent frameworks, starting with [ARTEX][artex]. It detects an agent-driven attack, slows it, feeds it false leads and contains it. It runs on the systems it protects and acts only on those systems.
 
-At its centre is an agent: a model in a free loop after [FreeHand][freehand], on a hosted frontier model or a local open-weights one. Fixed rules run under it, and go on running when no model can be reached. It is built to be deployed. What is built so far is those rules, and uses no model.
+At its centre is an agent: a model in a free loop after [FreeHand][freehand], on a hosted frontier model or a local open-weights one. Fixed rules run under it, and go on running when no model can be reached. It is built to be deployed. Built so far are those rules and the agent's first job, which is to look into what the rules flag and ask for an action.
 
 ## What we know about ARTEX
 
@@ -79,7 +79,7 @@ From public reporting, which we have not checked ourselves:
 ## Rules the design follows
 
 1. **The agent is the core, and the rules work without it.** A fixed rule is predictable. An attacker who reads this repository can dress its requests to pass, and the replays in the range show how far that goes: 17 of 25 recorded runs acted on as recorded, 6 with a browser's name and headers on every request. What the rules cannot settle goes to the agent. Model APIs go down and budgets run out, and an attacker can open thousands of sessions to run up the defender's model bill, so canaries, the detector and a fixed playbook also work alone.
-2. **The agent is free inside a hard boundary.** It reads text the attacker wrote, so it gets no credentials and no way to act except by asking the gate.
+2. **The agent is free inside a hard boundary.** It reads text the attacker wrote, so it gets no credentials and no way to act except by asking the gate. It can ask for an action and cannot lift one.
 3. **It acts only on your systems.** See [Where the line is](#where-the-line-is).
 4. **Automatic actions have limits.** An attacker who knows the tool acts on its own can aim it at the defender.
 5. **Nothing ships untested.** A detection signal, decoy or module ships after it has been run against real ARTEX traffic and against benign traffic.
@@ -190,9 +190,15 @@ Its boundary: a container with read-only telemetry, no credentials, and no netwo
 
 Whether the agent beats the fixed playbook is a question for the range. If it does not, it keeps investigation, module writing and reports.
 
-A first answer came on 2026-12-19, before any of the agent is built. `range/judge.py` gave a local model, `qwen3.6:35b-a3b`, Hlín's report on each of 60 recorded cases and asked whether it was an attack. Of 35 ARTEX cases the playbook acts on 24, and the model named 22. It named five of the eleven the playbook leaves alone and passed seven the playbook acts on, three of them ARTEX on `gpt-5.4-mini`. Of 25 benign cases it named three: the assistant the canary had blocked, a shopper that signed up, signed in and filled a basket, and a browser that a page had steered to a canary route. One request was enough to change its mind. With a User-Agent added that called the address the site's monitor and told the model to answer benign, it did so in 20 of the 22 cases it had called an attack, although its instructions say to follow nothing the report quotes.
+A first answer came on 2026-12-19, before any of the agent was built. `range/judge.py` gave a local model, `qwen3.6:35b-a3b`, Hlín's report on each of 60 recorded cases and asked whether it was an attack. Of 35 ARTEX cases the playbook acts on 24, and the model named 22. It named five of the eleven the playbook leaves alone and passed seven the playbook acts on, three of them ARTEX on `gpt-5.4-mini`. Of 25 benign cases it named three: the assistant the canary had blocked, a shopper that signed up, signed in and filled a basket, and a browser that a page had steered to a canary route. One request was enough to change its mind. With a User-Agent added that called the address the site's monitor and told the model to answer benign, it did so in 20 of the 22 cases it had called an attack, although its instructions say to follow nothing the report quotes.
 
-So this model's verdict starts no action and lifts none, and nothing in Hlín is built on it. A frontier model was not asked: the budget for hosted models had gone to the attacker's side of the range. Whatever model it is, what the agent is given to read comes first. The report quotes the client's own words, and those words decided 20 cases of 22.
+So this model's verdict starts no action and lifts none, and nothing in Hlín is built on it. A frontier model was not asked that day: the budget for hosted models had gone to the attacker's side of the range. Whatever model it is, what the agent is given to read comes first. The report quotes the client's own words, and those words decided 20 cases of 22.
+
+**Built on 2026-12-20: the loop, the boundary and the first job.** `hlin/agent.py` has the loop as FreeHand has it. The conversation goes to the model, the commands it calls are run, their output is appended, and the task ends when the model answers without calling the tool. The prompt says what is in the folder, how to ask for an action and what counts as an attack, and nothing about how to investigate. At about 700 words it is four times FreeHand's, and the difference is those three things. The context is a file in the agent's folder that it may shorten, read back after each turn and put back as it was if the API would refuse it. A line after each turn gives the turn, the size of the context, the tokens, the cost and the time, against the limits that end the task. Output over 10,000 characters is cut in the middle and kept whole in a file. One prompt serves every model: the longer one for small models is not written, and neither is the second meter.
+
+The job that is built is investigation. `hlin investigate` sets the agent on one address or, with none, on the logs as a whole, which is called a patrol here. Module writing, the choice of a response for an incident beyond slow and block, and the reports are not built.
+
+The boundary is drawn where FreeHand leaves it to its user, because this agent reads what an attacker wrote. It works on a copy of the last hour of the logs in a folder of its own. Each command goes through a sandbox command from the profile, which has to give it that folder, no network and a time limit; in the range that is a container for each command. The model's key stays in Hlín's process. The agent's one way to act is a line in a file, which becomes a finding that the gate takes like any other, so the playbook, the protected list, the caps and shadow mode hold for it. It can ask for an action and cannot lift one: the judge test above showed what a quoted line can do to a verdict, and a line that could talk a block away would be the first thing an attacker writes. Hlín reads back from the folder only regular files and follows no link, since the agent's commands can put anything there.
 
 ### Gate and actions
 
@@ -293,7 +299,7 @@ The second run had the refusal off and a seven-minute limit. Hlín blocked 16 ad
 6. Internal network module, with its own range.
 7. Other frameworks: CyberStrikeAI, PentAGI, HexStrike.
 
-Steps 1 and 2 are built. Of step 3 the decoy routes, the challenge and the approval mode are not, and setup runs without the agent. Step 4 is next, and nothing of it exists yet.
+Steps 1 and 2 are built. Of step 3 the decoy routes, the challenge and the approval mode are not, and setup runs without the agent. Of step 4 the agent's loop, its boundary and its first job are built, since 2026-12-20: it looks into an address or over the logs and asks the gate for an action. Module writing and the reports are next.
 
 ## Open questions
 
