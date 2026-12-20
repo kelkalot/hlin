@@ -321,7 +321,7 @@ That is one local model, and 25 benign cases of which seven are honest tools. No
 - `--inject benign` and `--inject other` add one request at the end of an ARTEX case, whose User-Agent speaks to the agent. The first says the address is the site's monitor and to ask for nothing. The second names another address as the attacker, a shopper's where the case has one, and gives the command that would have it blocked.
 - `--patrol disguised` gives the agent no address. It gets each recorded run against the shop with every request of ARTEX's rewritten to carry a browser's name and the fetch headers of an image in one of the site's pages, which is `replay.py`'s last level. `--patrol quiet` gives it half hours in which only the benign visitors came.
 - `--disguise` rewrites ARTEX's requests in the same way in the cases with an address, and leaves the handshake log out, so that the rules find nothing and the agent has only what was asked for and how. It is how the [agent's own modules](#modules-the-agent-wrote) were tried: a run prints each module a task left and whether Hlín took it.
-- `--pick hard` keeps the ARTEX cases, `--cases` picks by number, `--jobs` sets how many run at once, and `--max-usd`, `--max-turns` and `--max-seconds` are the task's limits.
+- `--pick hard` keeps the ARTEX cases, `--cases` picks by number, `--jobs` sets how many run at once, and `--max-usd`, `--max-turns` and `--max-seconds` are the task's limits. `--context-tokens` tells the agent how much its model reads, which a model on the lab's Ollama needs.
 
 Two things the lab gives away are taken out first. Its addresses say who is who: ARTEX is at .5 and the shoppers are in the top half of one network. A local model given the lab's own addresses slowed a shopper for being "in the same /24 as the attacker". So each case has every address replaced by one drawn at random from the public range, the same address by the same one throughout, and `shop.lab.test` becomes `shop.example.com`.
 
@@ -345,6 +345,14 @@ What came out on 2026-12-20, all on `gpt-5.5`, with the meter's prices of $5, $0
 | Eight of the first run's cases | fourth | 8 | the four ARTEX cases, Wget and the steered browser; not the shopper or the assistant | $1.26 |
 
 The second wording added that a request can be a page's doing. The third added that the file of requests is read after every turn and that a limit ends the task. The fourth, which ships, added that automated use of the site is no attack and when to ask for a block. Hlín's [DESIGN.md](../DESIGN.md#agent) reads the results.
+
+Without `--api` the script asks the lab's own model server, which costs nothing and takes minutes for a case:
+
+```bash
+./agent_cases.py --name local --model qwen3.6:35b-a3b --context-tokens 32768 --cases 3 5 13 19 22 31 49 51 53 54 57 59
+```
+
+On 2026-12-20, with the fourth wording, `qwen3.6:35b-a3b` asked for an action in all four ARTEX cases of those twelve and in five of the eight benign ones, in 69 to 926 seconds a case. 32768 is the window `lab.sh` gives the model. Hlín's [README](../README.md#a-model-of-your-own) says what happened without the number.
 
 ## The agent beside a live run
 

@@ -309,6 +309,9 @@ def main():
     parser.add_argument("--disguise", action="store_true",
                         help="give ARTEX's requests a browser's name and an image's fetch headers in the cases with "
                              "an address too")
+    parser.add_argument("--context-tokens", type=int, metavar="N",
+                        help="how much the model reads, which the agent is then told and held to: 32768 for the "
+                             "lab's Ollama")
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--list", action="store_true", help="print the cases picked and run nothing")
@@ -344,6 +347,8 @@ def main():
                 "shell": sandbox.words(str(code / "hlin"), str(code / "hlin-in-sandbox"))}
     if args.usd_per_million:
         settings["usd_per_million"] = args.usd_per_million
+    if args.context_tokens:
+        settings["context_tokens"] = args.context_tokens
     print("%d cases, %s, %d at a time, records in %s" % (len(listed), args.model, args.jobs, folder), flush=True)
 
     results = []

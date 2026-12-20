@@ -50,6 +50,14 @@ class ScriptedModel:
         return dict(answer, role="assistant"), self.usage, cut_off
 
 
+class CountingModel(ScriptedModel):
+    """One that says it was sent a token for every four letters, as a model server would."""
+
+    def chat(self, messages):
+        answer, _, cut_off = super().chat(messages)
+        return answer, (sum(len(json.dumps(message)) for message in messages) // 4, 0, 10), cut_off
+
+
 class Settings(unittest.TestCase):
     def test_the_three_it_needs_are_enough_and_the_rest_is_filled_in(self):
         settings = agent.check_settings(SETTINGS)
@@ -82,6 +90,19 @@ class Settings(unittest.TestCase):
     def test_a_limit_of_nothing_is_refused(self):
         with self.assertRaisesRegex(ValueError, "max_seconds"):
             agent.check_settings(dict(SETTINGS, max_seconds=0))
+
+    def test_how_much_the_model_reads_is_a_number_above_0_and_has_no_default(self):
+        self.assertNotIn("context_tokens", agent.check_settings(SETTINGS))
+        self.assertEqual(agent.check_settings(dict(SETTINGS, context_tokens=32768))["context_tokens"], 32768)
+        for wrong in (0, "32k", True):
+            with self.assertRaisesRegex(ValueError, "context_tokens"):
+                agent.check_settings(dict(SETTINGS, context_tokens=wrong))
+
+    def test_a_small_window_shows_less_of_a_commands_output_unless_the_profile_says_how_much(self):
+        self.assertEqual(agent.check_settings(SETTINGS)["output_chars"], 10000)
+        self.assertEqual(agent.check_settings(dict(SETTINGS, context_tokens=32768))["output_chars"], 4096)
+        self.assertEqual(agent.check_settings(dict(SETTINGS, context_tokens=400000))["output_chars"], 10000)
+        self.assertEqual(agent.check_settings(dict(SETTINGS, context_tokens=32768, output_chars=9000))["output_chars"], 9000)
 
 
 class Asks(unittest.TestCase):
@@ -374,6 +395,27 @@ class Loop(unittest.TestCase):
         self.assertAlmostEqual(result.usd, 0.36)
         self.assertIn("· $0.12 of $0.25 ·", model.sent[1][3]["content"])
 
+    def test_the_task_ends_when_its_context_would_pass_what_the_model_reads(self):
+        # 150 numbers with the call for them are some 200 tokens as this model counts, so two of them pass 400.
+        model = CountingModel([call("seq 1 150")], [call("seq 1 150", 2)], [call("true", 3)], "Done.")
+        result = self.run_it(model, context_tokens=400, output_chars=10000)
+        self.assertEqual((result.status, result.turns, len(model.sent)), ("max_context", 2, 2))
+        self.assertRegex(model.sent[1][3]["content"], r"\[turn 1 of 40 · context about 2\d\d of 400 tokens · ")
+
+    def test_an_agent_that_shortens_its_context_stays_below_it(self):
+        model = CountingModel([call("seq 1 150")], [call("echo '[]' > transcript.json; seq 1 150", 2)],
+                              [call("true", 3)], "Done.")
+        result = self.run_it(model, context_tokens=400, output_chars=10000)
+        self.assertEqual((result.status, result.turns), ("done", 4))
+        # The third call was sent the second command and its output, and nothing of the first.
+        self.assertEqual([message["role"] for message in model.sent[2]], ["system", "user", "assistant", "tool"])
+
+    def test_without_a_number_for_it_the_context_is_only_told(self):
+        model = CountingModel([call("seq 1 150")], [call("seq 1 150", 2)], "Done.")
+        result = self.run_it(model)
+        self.assertEqual((result.status, result.turns), ("done", 3))
+        self.assertRegex(model.sent[1][3]["content"], r"\[turn 1 of 40 · context \d+ tokens · ")
+
     def test_requests_made_before_a_limit_still_stand(self):
         model = ScriptedModel([call("echo 'block 203.0.113.9 asked for a canary' >> asks")], [call("true", 2)])
         result = self.run_it(model, max_turns=2)
@@ -538,6 +580,12 @@ class Prompt(unittest.TestCase):
         self.assertIn("if the log holds 3 or more of those", text)
         self.assertIn("at most 200 of them", text)
         self.assertIn("python3 run-module.py modules/NAME.py access.log", text)
+
+    def test_it_says_how_much_the_model_reads_only_where_the_profile_does(self):
+        self.assertNotIn("The model you run on reads", agent.prompt(agent.check_settings(SETTINGS), ["access.log"], "x", "y", False))
+        text = agent.prompt(agent.check_settings(dict(SETTINGS, context_tokens=32768)), ["access.log"], "x", "y", False)
+        self.assertIn("which the cut names.\nThe model you run on reads 32,768 tokens and no more. The task is ended "
+                      "when your context would pass that", text)
 
 
 class FakeApi:

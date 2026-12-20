@@ -94,7 +94,7 @@ class Machine(unittest.TestCase):
         args = dict(nginx_dir=self.nginx, state_dir=str(self.folder / "state"), conf_d=str(self.folder / "conf.d"),
                     unit_file=str(self.folder / "hlin.service"), protect=[], actions=None, firewall=False,
                     ssl_log=None, conn_log=None, agent_api=None, agent_model=None, agent_key_file=None,
-                    agent_prices=None)
+                    agent_prices=None, agent_context=None)
         args.update(given)
         self.said = []
         return setup.run(argparse.Namespace(**args), self.said.append)
@@ -308,10 +308,10 @@ class AnAgent(Machine):
     def test_naming_a_model_writes_the_section_with_a_sandbox_from_systemd(self):
         self.protected_site()
         self.program("systemd-run", SYSTEMD_RUN)
-        self.setup(agent_api=self.API, agent_model="some-model", agent_prices=[5.0, 0.5, 30.0])
+        self.setup(agent_api=self.API, agent_model="some-model", agent_prices=[5.0, 0.5, 30.0], agent_context=32768)
         section = self.profile()["agent"]
-        self.assertEqual((section["api"], section["model"], section["usd_per_million"]),
-                         (self.API, "some-model", [5.0, 0.5, 30.0]))
+        self.assertEqual((section["api"], section["model"], section["usd_per_million"], section["context_tokens"]),
+                         (self.API, "some-model", [5.0, 0.5, 30.0], 32768))
         words = section["shell"]
         self.assertEqual((words[0], words[-6:]), ("systemd-run", ["timeout", "-s", "KILL", "{seconds}", "sh", "-c"]))
         self.assertIn("BindPaths={workspace}:/work", words)

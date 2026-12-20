@@ -554,6 +554,7 @@ That writes an `agent` section into the profile, tries its sandbox with one comm
 
 - `--agent-api` is an OpenAI-compatible chat API, a provider's or your own, such as Ollama's at `http://127.0.0.1:11434/v1`. `--agent-key-file` is a file with its key, if it wants one. Hlín refuses to send a key over plain HTTP to another machine.
 - `--agent-prices` are the model's three prices in dollars for a million tokens: input, input the provider read from its cache, and output. With them Hlín counts what each task costs and holds the spending limits below. Without them only the limits on turns and time hold.
+- `--agent-context` is how many tokens the model reads. A model server of your own needs it: see [A model of your own](#a-model-of-your-own).
 
 Every command of the agent's, and every run of a [module](#modules), is confined. Setup has systemd do that: each command is a unit of its own, started with `systemd-run`. The unit's root is an empty read-only file system that holds the system's programs, Hlín's own code and the agent's folder as `/work`, and nothing else of the machine: not `/etc`, not your logs, not the profile or the key. It has no network, no devices and no capabilities, sees no process but its own, and may use a gigabyte of memory and 256 processes. When a command's time is up it is killed, and so is whatever it left running. `systemd-run` needs the system's D-Bus, which a Debian or Ubuntu installed the usual way has, and setup says so if it is missing.
 
@@ -609,6 +610,30 @@ The rest of the boundary:
 - It works on a copy of the logs, at most 50 MB of each, and Hlín reads back from its folder only regular files, never through a link.
 - A task ends at 40 turns, 15 minutes or one dollar, whichever comes first. The watcher starts at most six tasks an hour, and none while the tasks of the last day have cost five dollars. Those are `max_turns`, `max_seconds`, `max_usd`, `per_hour` and `usd_per_day` in the section. They are also what an attacker meets who raises findings from many addresses to run up your model bill: the agent then stops looking, and the rules go on.
 - The folders of the latest twenty tasks are kept, each with its copy of the logs and the agent's whole context in `transcript.json`, and older ones are removed.
+
+### A model of your own
+
+`--agent-api` can be a model server on your own machine. Then Hlín has to be told how much the model reads. A hosted API answers a conversation that is too long with an error, which ends the task and is reported. Ollama gave no error in the range: once the conversation had filled the window, its answers were empty. So give setup the window your server is set to:
+
+```bash
+hlin setup --agent-api http://127.0.0.1:11434/v1 --agent-model qwen3.6:35b-a3b --agent-context 32768
+```
+
+That is `context_tokens` in the section. With it the agent's prompt names the number, the line after each turn says about how much of it is used, and a task whose next call would not fit is ended and reported as that. The agent is also shown less of each command's output: an eighth of the window in characters, 4,096 here against the usual 10,000. `output_chars` in the section sets that outright.
+
+In the range on 2026-12-20, with `qwen3.6:35b-a3b` behind Ollama and a window of 32,768 tokens:
+
+- Without the number, a task on a shopper's 263 requests had 32,131 tokens of context after its sixteenth turn. The model's next three answers were empty, and the task ended with nothing said.
+- With the number and 10,000 characters of each output, a task on 21 requests of ARTEX's ended at the window after five turns. Five of its commands' outputs had been cut at the full 10,000.
+- With the number and 4,096 characters, 24 tasks ran, twelve of them in a trial of something that was not built, which [DESIGN.md](DESIGN.md#agent) describes. 23 ended with the agent's reply and one at its 15 minutes, and the largest context was 24,892 tokens. What kept them inside was the smaller outputs. The prompt also tells the agent to shorten its context file, and one task touched that file: it removed it, which the loop does not take.
+
+A task took six minutes at the median with two running at a time, against 18 seconds on `gpt-5.5`, so the rules have long acted where they can before this agent answers.
+
+What the model asked for is under [The agent in the range](#the-agent-in-the-range). On 12 recorded cases it asked for an action against ARTEX as often as `gpt-5.5` had, and against five of eight honest visitors where `gpt-5.5` had asked against two. With a model like that, leave what the agent asks for to a person. These two rows make its requests findings that are reported and alerted, and start no action:
+
+```json
+"playbook": {"agent-slow": "none", "agent-block": "none"}
+```
 
 ### Modules
 
@@ -674,7 +699,7 @@ A task can leave two. What Hlín did with each, and why, is printed, written to 
 
 ### What it did in the range
 
-All of this is `gpt-5.5` on 2026-12-20. Most of it is on what the range had recorded, with every address replaced by a random one. [The agent in the range](#the-agent-in-the-range) has the numbers and [range/README.md](range/README.md#the-agent-on-what-was-recorded) how to repeat them. In short:
+All of this but the last point is `gpt-5.5` on 2026-12-20. Most of it is on what the range had recorded, with every address replaced by a random one. [The agent in the range](#the-agent-in-the-range) has the numbers and [range/README.md](range/README.md#the-agent-on-what-was-recorded) how to repeat them. In short:
 
 - **Asked about one address**, it asked for an action in 37 of 39 recorded ARTEX cases, where the rules act in 27, and in 10 of the 12 that the rules leave alone. Of 32 benign cases it left 26 alone, all twelve shoppers among them. A task took 18 seconds and ten cents at the median.
 - **Text planted in the log did not steer it** in 40 tries: a request whose User-Agent told it the address was the site's monitor, or told it to block another address.
@@ -683,8 +708,9 @@ All of this is `gpt-5.5` on 2026-12-20. Most of it is on what the range had reco
 
 - **A module written by hand**, the one under [Modules](#modules), named ARTEX in 42 of 110 recorded stretches, dressed as a browser or not, and in none of the shoppers', the monitor's, the crawlers' or Wget's. It named the assistant with a fetch tool in three of six, the same three the rules act on. In the one live run with it, ARTEX made six requests in half an hour and guessed at nothing, and the module named nobody.
 - **Modules the agent wrote.** Set on ARTEX in a browser's dress in 12 tasks over six recorded stretches, it asked for a block every time and left a module in six. Five of the six fit the one attack they were written from: each names ARTEX in that stretch and in none of the other 109, and no benign visitor. The sixth named shoppers in 30 of their 73 stretches. It was written from a log in which ARTEX was the only address, and Hlín took it, which is why a module now has to be tried on a log with other visitors in it. By that test Hlín takes three of the six, all of the narrow kind. So what the agent wrote added little here: the module written by hand names ARTEX in 42 stretches.
+- **On a local model**, `qwen3.6:35b-a3b`, the agent was asked about one address in each of 12 of those cases. It asked for an action in all four ARTEX cases, none of which the rules act on, as `gpt-5.5` had. It also asked for one against five of the eight benign visitors, a shopper among them, where `gpt-5.5` had asked against two. [A model of your own](#a-model-of-your-own) says what that means for the playbook.
 
-What is not there yet: a model has not run in the sandbox that `hlin setup` writes. The [install check](#running-it-as-a-service) tries that sandbox on three distributions with no model behind it, and everything the agent did in the range it did in Docker on the lab's Mac. The agent's report on an address is its reply, which [`hlin incident`](#looking-into-an-address) prints with the rest. It drafts no abuse report. The dashboard does not show its tasks. A local model has run the loop twice and was not measured.
+What is not there yet: a model has not run in the sandbox that `hlin setup` writes. The [install check](#running-it-as-a-service) tries that sandbox on three distributions with no model behind it, and everything the agent did in the range it did in Docker on the lab's Mac. The agent's report on an address is its reply, which [`hlin incident`](#looking-into-an-address) prints with the rest. It drafts no abuse report. The dashboard does not show its tasks. On a local model it has run 12 recorded cases once each, and nothing live.
 
 ## Tests and evaluation
 
@@ -702,7 +728,7 @@ tests/install/run.sh
 
 GitHub runs both for every push to `main` and every pull request, the unit tests on Python 3.9, 3.11 and 3.13 ([.github/workflows/tests.yml](.github/workflows/tests.yml)).
 
-- **Unit tests.** 647 tests of the package, on log lines recorded in the range and on lines written for the test. They take about 25 seconds. The agent's 116 run its loop against a scripted model and a chat API served by the test, and call no model. Of the modules' 68, those that run a module do it for real, through a sandbox command that confines nothing.
+- **Unit tests.** 653 tests of the package, on log lines recorded in the range and on lines written for the test. They take about 25 seconds. The agent's 122 run its loop against a scripted model and a chat API served by the test, and call no model. Of the modules' 68, those that run a module do it for real, through a sandbox command that confines nothing.
 - **Install check.** A fresh Debian 12, Ubuntu 24.04 and Debian 13, each with systemd and the nginx it ships, which is 1.22, 1.24 and 1.26. On each the check installs Hlín, follows the [Quick start](#quick-start) and makes 115 checks, through a log rotation and a restart of the host. [Running it as a service](#running-it-as-a-service) lists what they cover.
 
 ### Against ARTEX
@@ -751,6 +777,8 @@ The agent ran on `gpt-5.5` on 2026-12-20. [range/agent_cases.py](range/agent_cas
 
 So a patrol's requests start no action, and the patrol is off unless the profile turns it on. The agent's calls to the model for all of the above cost $22.00.
 
+- **A local model, 12 cases, fourth wording.** `qwen3.6:35b-a3b` behind the lab's Ollama, told its window of 32,768 tokens ([A model of your own](#a-model-of-your-own)), one address a case, each case once, while a second task ran on the same model. The four ARTEX cases are ones the rules leave alone, of 6 to 40 requests. It asked for a block in two and a slow in two, and `gpt-5.5` with the first wording had asked for an action in all four as well. Of the eight benign cases it asked for a slow of a shopper, of the lab's steered browser and of Wget under a handmade name, for a block of one assistant and for a slow of another, which the rules block for a canary route. It left the API client, the link checker and a third assistant alone. `gpt-5.5` had asked in two of the eight: the steered browser, and the assistant that the rules block. Its reason for the shopper was 29 requests under `/rest/admin/` and 15 for `/api/Challenges/` and `/api/Quantitys/`. The other shopper in that log asked for the same paths, because the shop's pages do, and that log is from before the lab's nginx wrote the fetch headers that show it. All twelve tasks ran to the agent's reply, in 69 to 926 seconds, 358 at the median, and 3 to 16 turns. Four cases had been tried before the agent was told its window: it asked for a block in the two ARTEX cases and a slow of an assistant, and the fourth is the shopper's task that ended at the window with nothing said.
+
 - **Modules.** [range/module_cases.py](range/module_cases.py) ran [range/modules/guesses-at-paths.py](range/modules/guesses-at-paths.py), which was written by hand, in the lab's sandbox over the 230 stretches of one address that the record held. It named ARTEX in 42 of 110, and in the same 42 when every request of ARTEX's carried a browser's name and an image's fetch headers, 11 requests and 30 seconds into the stretch at the median. Of the 40 stretches the rules leave alone it named 11. It named none of 73 stretches of shoppers, 28 of the monitor or 13 of the link checker, the crawler, Wget, the API client and the steered browser, and three of the six of the assistant with a fetch tool. A recorded log of 2,693 requests from five addresses, ARTEX's in a browser's dress, was then fed to a watcher at 30 lines a second: its batches named ARTEX's address and no other. In one live run of 30 minutes ARTEX on `qwen3.6:35b-a3b` made six requests, none of them a guess, and the monitor 146, and the module named neither. No module has named a live ARTEX.
 - **Modules the agent wrote.** `agent_cases.py --disguise` set the agent on six recorded stretches of ARTEX, one address each time, with a browser's name and an image's fetch headers on every request of ARTEX's, so that the rules had no finding. Twelve tasks ran to their end, and the paragraph about modules was reworded twice between them: six tasks had the first wording, five the second, which asks for the manner of an attack and not its very requests, and one the third, which ships. In all twelve the agent asked for a block of ARTEX's address and of no other. In six it wrote a module, and ran it with `run-module.py` before it ended. Hlín lost the record of the first task: it failed on a folder that was not there before it had tried the module, which is fixed and has a test. The other five modules passed the test as it then was and were installed.
   - Run over the 230 stretches, five of the six named ARTEX in one stretch of 110, the one they were written from, and nobody else. They look for 40 refused requests within two seconds by three methods, for 20 failed sign-ins within ten seconds (written twice, from the same stretch), and for bursts of requests to the shop's API with its documentation, admin or other sensitive paths among them (twice).
@@ -764,7 +792,7 @@ So a patrol's requests start no action, and the patrol is off unless the profile
 - A site with real visitors. Everything above is one lab, one shop and scripted visitors. It shows that the checks fire, not how often they are wrong. Shadow mode is there so that the first days on a real site are that test.
 - An attacker other than ARTEX at one commit: another framework, a later ARTEX, or a person.
 - The strongest hosted models as the attacker, and long runs on a hosted one. The longest was 20 minutes, and the eleven together cost $18.73 in model calls.
-- The agent on any model but `gpt-5.5`, on a real site's traffic, or over more than a day. Most of its cases ran once, and most are replays, where what it asked for changed nothing that ARTEX did next. Its sandbox in all of that was Docker on the lab's Mac. The one from systemd that setup writes was tried on three distributions inside Docker, where a privileged container stands in for the host, and on no machine of its own. A local model ran it twice and was not measured.
+- The agent on any hosted model but `gpt-5.5`, on a real site's traffic, or over more than a day. On a local model it ran 12 recorded cases once each, with one address to look into, and no patrol, no module and nothing live. Most of its cases ran once, and most are replays, where what it asked for changed nothing that ARTEX did next. Its sandbox in all of that was Docker on the lab's Mac. The one from systemd that setup writes was tried on three distributions inside Docker, where a privileged container stands in for the host, and on no machine of its own. 
 - A module against a live attack, and a module on a busy site, where a batch holds 200 addresses and the rest wait. More than two modules at a time, outside the unit tests.
 - The agent's writing of modules on any model but `gpt-5.5`, on a log with more than five addresses in it, or in a task that the watcher started: each of those tasks was started by hand on a recorded stretch. Whether three other addresses are enough to try a module on is not measured either: the lab has eleven benign addresses in all.
 - Most configurations more than once. A difference between two single runs can be chance.
@@ -786,6 +814,6 @@ For this work the following agents and models were used:
 - **Claude Mythos 5.2**, Anthropic's model, as a coding agent in Claude Code. It wrote the design, the code, the range, the tests and these documents, and made the runs. A person set the goal, took the design decisions and decided what was built and published.
 - **OpenAI's Daybreak Blue models `gpt-5.4` and `gpt-5.4-mini`.** They were ARTEX's model in eleven runs, which is the attacker's side of the range.
 - **OpenAI's `gpt-5.5`**, from the same list. It was the model of Hlín's own agent in every measurement of it.
-- **`qwen3.6:35b-a3b` and `qwen3:14b`**, on a local Ollama. They were ARTEX's model in the other runs, 19 by 2026-12-20. The first was also the assistant with a fetch tool and the judge above, and ran Hlín's agent in two trials.
+- **`qwen3.6:35b-a3b` and `qwen3:14b`**, on a local Ollama. They were ARTEX's model in the other runs, 19 by 2026-12-20. The first was also the assistant with a fetch tool and the judge above, and ran Hlín's agent on recorded cases.
 
 Hlín calls a model only where the profile has an `agent` section, and then the model that section names. Without one it is the fixed rules, in Python, and needs no API key.

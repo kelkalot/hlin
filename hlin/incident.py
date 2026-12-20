@@ -44,7 +44,8 @@ def _times(count):
 
 ENDED = {"max_turns": "stopped at the most turns a task may take",
          "max_seconds": "stopped at the most time a task may take",
-         "max_usd": "stopped at the most a task may cost"}
+         "max_usd": "stopped at the most a task may cost",
+         "max_context": "stopped when its context would have passed what the model reads"}
 
 
 def looked(entry, src, moving):

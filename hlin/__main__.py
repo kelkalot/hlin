@@ -838,7 +838,9 @@ def cmd_investigate(args):
         say("\n" + result.reply + "\n")
     ends = {"done": "the agent finished", "max_turns": "stopped at the most turns a task may take",
             "max_seconds": "stopped at the most time a task may take",
-            "max_usd": "stopped at the most a task may cost", "error": "stopped: " + result.problem}
+            "max_usd": "stopped at the most a task may cost",
+            "max_context": "stopped when its context would have passed what the model reads",
+            "error": "stopped: " + result.problem}
     say("%s after %d turns, %s tokens in and %s out%s, %d seconds; it asked for %s"
         % (ends[result.status], result.turns, format(result.prompt_tokens, ","),
            format(result.completion_tokens, ","), cost, result.seconds,
@@ -981,6 +983,9 @@ def main():
     first.add_argument("--agent-key-file", metavar="FILE", help="a file with the API's key, if it wants one")
     first.add_argument("--agent-prices", nargs=3, type=float, metavar=("IN", "CACHED", "OUT"),
                        help="the model's prices in dollars for a million tokens, which the spending limits need")
+    first.add_argument("--agent-context", type=int, metavar="TOKENS",
+                       help="how many tokens the model reads, for a model server of your own, which may give no "
+                            "error when a conversation outgrows that")
     first.add_argument("--nginx-dir", default=nginx.USUAL_FOLDER,
                        help="folder for the files nginx reads (default %s)" % nginx.USUAL_FOLDER)
     first.add_argument("--state-dir", default=setup.STATE_FOLDER,

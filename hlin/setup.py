@@ -217,10 +217,10 @@ def run(args, say=print):
         listed += [network for network in args.protect if network not in listed]
     if args.actions:
         wanted["actions"] = args.actions
-    if args.agent_api or args.agent_model or args.agent_key_file or args.agent_prices:
+    if args.agent_api or args.agent_model or args.agent_key_file or args.agent_prices or args.agent_context:
         section = wanted.setdefault("agent", {})
         for name, value in (("api", args.agent_api), ("model", args.agent_model), ("key_file", args.agent_key_file),
-                            ("usd_per_million", args.agent_prices)):
+                            ("usd_per_million", args.agent_prices), ("context_tokens", args.agent_context)):
             if value:
                 section[name] = value
         if "api" not in section or "model" not in section:
