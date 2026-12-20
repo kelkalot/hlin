@@ -11,7 +11,7 @@ A flaw that can be turned against a site running Hlín is reported in private, a
 ## What every change needs
 
 - **All of it works.** No stubs, no options that do nothing yet, no code for a later step. If a part is not ready, leave it out and say so in DESIGN.md.
-- **Unit tests.** They need Python 3.9 or later and nothing else, and take a few seconds:
+- **Unit tests.** They need Python 3.9 or later and nothing else, and take about half a minute:
 
   ```bash
   python3 -m unittest discover -s tests -t .

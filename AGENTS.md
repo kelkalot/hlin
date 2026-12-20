@@ -16,7 +16,7 @@ Hlín detects, slows and blocks attacks run by LLM agent frameworks, starting wi
 ## Commands
 
 ```bash
-python3 -m unittest discover -s tests -t .   # a few seconds, needs only Python
+python3 -m unittest discover -s tests -t .   # about half a minute, needs only Python
 tests/install/run.sh                          # several minutes, needs Docker
 cd range && ./lab.sh check                    # the lab's isolation test, needs the lab up
 ```
