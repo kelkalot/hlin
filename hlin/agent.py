@@ -33,6 +33,7 @@ from typing import Optional
 from urllib.parse import urlsplit
 
 from . import events
+from .run_module import REQUESTS_SHOWN
 
 # The findings the agent's two requests are handed to the gate as. The
 # playbook has a row for each, which a profile can change like any other.
@@ -142,12 +143,29 @@ stretches of a log hold no attack. An action against one of them costs the site 
 the requests leave no doubt and for a slow where an attack is the likeliest reading. What you only suspect goes \
 into your reply.
 
-When you are done, reply without calling the tool. That reply ends the task and goes to the site's operator, so \
+{modules}When you are done, reply without calling the tool. That reply ends the task and goes to the site's operator, so \
 say what you found, what it rests on and what you asked for.
 
 After each turn the framework adds a line with the turn, the size of your context, the tokens{cost} and the time \
 used so far. The task is ended at {max_turns} turns{max_usd} or {max_seconds} seconds, whatever you are doing \
 then, and what you have not asked for by then is not asked."""
+
+# Added to the prompt where the sandbox has Python, which a module needs.
+MODULES = """If the attack went about it in a way that another address could repeat, and Hlín's rules did not see \
+it, you can leave a module that looks for it: a file `modules/NAME.py`, with small letters, digits and hyphens for \
+NAME. Its first line is a docstring of one line that says what it looks for. It defines look(requests), which is \
+given one address's latest requests, oldest first, at most {shown} of them and none more than an hour older than \
+the newest, each a line of access.log as a dict without src and sport. It returns a sentence that says what the \
+address did, or None. `python3 run-module.py modules/NAME.py access.log` asks it about every address in the log, \
+as the watcher will, and prints whom it names. When the task ends the framework runs it that way itself. It takes \
+the module if it names an address you asked an action for and no address that neither you nor Hlín's rules found \
+at fault, and if the log holds {others} or more of those, so that there was somebody to try it on. From then on \
+it is run on what every address sends, and an address it names is looked into. That happens to every visitor it \
+names, so write it for what the attack did and an honest visitor does not. Another attack will not send these \
+same requests: the paths, the order and the pace will differ. So have it look for the manner of the attack, and \
+name an address as early in it as honest visitors' requests allow. findings.txt lists the modules there are.
+
+"""
 
 FILES = {
     "access.log": "access.log       the web server's requests, one JSON object a line: ts (when the answer was "
@@ -366,12 +384,37 @@ class Workspace:
     def close(self):
         os.close(self._folder)
 
-    def read(self, name, limit):
-        """The file's text, or None if there is no such regular file or it is larger than `limit` bytes."""
+    def _inside(self, folder):
+        """A folder of the agent's folder, opened without following a link to it. Raises OSError if it is none."""
+        return os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=self._folder)
+
+    def listed(self, folder, ending):
+        """The names in a folder of the agent's folder that end with `ending`, in order."""
         try:
-            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self._folder)
+            inside = self._inside(folder)
+        except OSError:
+            return []
+        try:
+            return sorted(name for name in os.listdir(inside) if name.endswith(ending))
+        finally:
+            os.close(inside)
+
+    def read(self, name, limit, folder=None):
+        """The file's text, or None if there is no such regular file or it is larger than `limit` bytes.
+
+        With `folder`, the file is one in that folder of the agent's folder.
+        """
+        inside = None
+        try:
+            if folder is not None:
+                inside = self._inside(folder)
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                         dir_fd=self._folder if inside is None else inside)
         except OSError:
             return None
+        finally:
+            if inside is not None:
+                os.close(inside)
         try:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 return None
@@ -539,12 +582,18 @@ def usd(prices, prompt, cached, completion):
     return ((prompt - cached) * fresh + cached * from_cache + completion * out) / 1e6
 
 
-def prompt(settings, files, tools, window, cut):
+def prompt(settings, files, tools, window, cut, others=0):
+    """The agent's instructions.
+
+    `others` is how many other addresses a module of its own has to be
+    tried on, or 0 where it can leave none.
+    """
     priced = "usd_per_million" in settings
     listed = [FILES[name] for name in files]
     if cut and "access.log" in files:
         listed[files.index("access.log")] += ". It was too large to copy whole, and this is its latest part"
     return PROMPT.format(
+        modules=MODULES.format(shown=REQUESTS_SHOWN, others=others) if others else "",
         tools=tools, window=window, files="\n".join("  " + line for line in listed),
         transcript=TRANSCRIPT, asks=ASKS, output_chars=format(int(settings["output_chars"]), ","),
         cost=", the cost" if priced else "", max_turns=int(settings["max_turns"]),

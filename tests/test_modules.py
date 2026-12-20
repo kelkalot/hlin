@@ -184,6 +184,65 @@ class Files(unittest.TestCase):
         self.assertRegex(left_out[0][1], "the most that are run")
 
 
+class Taking(unittest.TestCase):
+    """The test a module of the agent's has to pass, and its place among the installed ones."""
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.modules = os.path.join(self.folder.name, "modules")
+
+    def named(self, *sources, **more):
+        return modules.Outcome(flagged=[(src, "did it", 50.0) for src in sources], **more)
+
+    def test_it_has_to_name_an_address_the_agent_asked_about(self):
+        self.assertIsNone(modules.refusal(self.named("a"), {"a", "b"}, set(), 3))
+        self.assertRegex(modules.refusal(self.named(), {"a"}, set(), 3), "names none of the addresses the agent asked")
+        self.assertRegex(modules.refusal(self.named("c"), {"a"}, {"c"}, 3), "names none of the addresses the agent asked")
+
+    def test_it_may_name_nobody_but_those_and_the_ones_the_rules_found_at_fault(self):
+        self.assertIsNone(modules.refusal(self.named("a", "c"), {"a"}, {"c"}, 3))
+        self.assertRegex(modules.refusal(self.named("a", "c", "d"), {"a"}, {"c"}, 3),
+                         r"also names 1 address\(es\) that neither the agent nor the rules found at fault: d$")
+
+    def test_it_has_to_have_been_tried_on_others_that_nobody_found_at_fault(self):
+        self.assertIsNone(modules.refusal(self.named("a"), {"a"}, set(), modules.OTHERS_NEEDED))
+        self.assertEqual(modules.refusal(self.named("a"), {"a"}, set(), 0),
+                         "the logs the agent was given hold 0 address(es) that nobody found at fault, and a module "
+                         "is taken once it was tried on 3 or more and named none")
+        self.assertRegex(modules.refusal(self.named("a", "d"), {"a"}, set(), 0), "also names 1 address")
+
+    def test_of_many_it_wrongly_names_five_are_shown(self):
+        said = modules.refusal(self.named("a", *["198.51.100.%d" % number for number in range(10, 30)]), {"a"}, set(), 30)
+        self.assertRegex(said, r"also names 20 address\(es\)")
+        self.assertEqual(said.count("198.51.100."), 5)
+
+    def test_a_run_that_did_not_finish_or_failed_on_an_address_is_refused(self):
+        self.assertEqual(modules.refusal(self.named("a", problem="it was still running after 300 seconds"), {"a"}, set(), 3),
+                         "it was still running after 300 seconds")
+        self.assertEqual(modules.refusal(self.named("a", errors=["KeyError: 'x'"]), {"a"}, set(), 3),
+                         "it failed on an address's requests: KeyError: 'x'")
+
+    def test_it_is_installed_for_its_owner_only(self):
+        modules.install(self.modules, modules.check("sees-admin", SEES_ADMIN))
+        path = os.path.join(self.modules, "sees-admin.py")
+        self.assertEqual(Path(path).read_text(), SEES_ADMIN)
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(self.modules).st_mode & 0o777, 0o700)
+
+    def test_one_of_the_same_name_is_not_written_over(self):
+        modules.install(self.modules, modules.check("sees-admin", SEES_ADMIN))
+        with self.assertRaisesRegex(ValueError, "no module is written over"):
+            modules.install(self.modules, modules.check("sees-admin", SEES_ADMIN + "# changed\n"))
+        self.assertEqual(Path(self.modules, "sees-admin.py").read_text(), SEES_ADMIN)
+
+    def test_no_more_are_installed_than_are_run(self):
+        for number in range(modules.MODULES_KEPT):
+            modules.install(self.modules, modules.check("module-%02d" % number, SEES_ADMIN))
+        with self.assertRaisesRegex(ValueError, "8 modules are installed, which is the most"):
+            modules.install(self.modules, modules.check("one-more", SEES_ADMIN))
+
+
 class Run(unittest.TestCase):
     """A module run for real, with a sandbox command that confines nothing."""
 

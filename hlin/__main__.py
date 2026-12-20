@@ -9,16 +9,19 @@ import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from datetime import datetime, timezone
 
 import time
 
-from . import agent, alerts, canary, clients, dashboard, events, gate, incident, modules, nftables, nginx, setup
+from . import (agent, alerts, canary, clients, dashboard, events, gate, incident, modules, nftables, nginx,
+               run_module, setup)
 from .sessions import Finding, Sessions
 from .watch import Watcher
 
@@ -575,8 +578,9 @@ def cmd_watch(args):
                 for src, noted, printed in looking.step():
                     told = agent_said(src, noted, printed)
                     say(told)
-                    # What it asked for is alerted like any action. That it found nothing is not.
-                    if notes and (not noted or noted["asks"] or noted["status"] != "done"):
+                    # What it asked for is alerted like any action, and so is a module it
+                    # left. That it found nothing is not.
+                    if notes and (not noted or noted["asks"] or noted.get("modules") or noted["status"] != "done"):
                         notes.add(told[:1500])
                 if looking.held != held:
                     held = looking.held
@@ -648,12 +652,80 @@ def agent_said(src, noted, printed):
     # Its requests and what the gate did about each, as the task printed them.
     keep = False
     for line in printed.splitlines():
-        keep = line.startswith("the agent asks for") or (keep and line.startswith("    "))
+        keep = line.startswith(("the agent asks for", "the agent left the module")) or (
+            keep and line.startswith("    "))
         if keep:
             lines.append("    " + line)
     if noted.get("reply"):
         lines += ["    " + line for line in noted["reply"].splitlines()]
     return "\n".join(lines)
+
+
+def take_modules(args, the_gate, workspace, asks, since, until, say):
+    """Try each module the agent left, and install those that pass. Returns [[name, "taken" or "refused"]].
+
+    A module is tried on the stretch of log the agent was given, and has to
+    agree there with what the agent asked for, with other addresses in
+    the log that it leaves alone (modules.refusal). The agent could change
+    its own copy of the logs, so they are copied afresh.
+    """
+    files = workspace.listed("modules", ".py")
+    if not files:
+        return []
+    home = Path(args.profile).resolve().parent
+    settings = the_gate.profile["agent"]
+    asked = {address for _, address, _ in asks}
+    left = []
+    os.makedirs(home / "agent", mode=0o700, exist_ok=True)
+    fresh = tempfile.mkdtemp(prefix="logs-", dir=str(home / "agent"))
+    try:
+        made, _ = agent.copy_logs(fresh, args.access_log, args.ssl_log, args.conn_log, since, until,
+                                  settings["log_bytes"])
+
+        def copied(name):
+            return [os.path.join(fresh, name)] if name in made else None
+
+        sessions = Sessions(canary.load(Path(args.canary).read_text()) if args.canary else None)
+        sessions.feed(logged(copied("access.log"), events.parse_request),
+                      logged(copied("ssl.log"), events.parse_handshake),
+                      logged(copied("conn.log"), events.parse_connection))
+        at_fault = {src for src, session in sessions.by_src.items()
+                    if any(finding.confidence == "high" for finding in session.findings.values())}
+        at_fault |= {action["src"] for action in the_gate.actions() if action["state"] in gate.OPEN}
+        others = len({src for src, session in sessions.by_src.items() if session.requests} - asked - at_fault)
+        for number, file in enumerate(files):
+            name, about = file[:-3], ""
+            try:
+                if number >= modules.MODULES_A_TASK:
+                    raise ValueError("a task can leave %d modules" % modules.MODULES_A_TASK)
+                text = workspace.read(file, modules.MODULE_BYTES, folder="modules")
+                if text is None:
+                    raise ValueError("it is no regular file of %d bytes or fewer" % modules.MODULE_BYTES)
+                module = modules.check(name, text)
+                about = ": " + module.summary
+                if not asked:
+                    raise ValueError("the agent asked for no action, so it named nobody for the module to find")
+                with open(os.path.join(fresh, "access.log"), errors="replace") as lines:
+                    outcome = modules.run(settings["shell"], str(home / "agent"), module.text, lines)
+                refused = modules.refusal(outcome, asked, at_fault, others)
+                if refused:
+                    raise ValueError(refused)
+                modules.install(str(home / "modules"), module)
+            except (ValueError, OSError) as error:
+                status, why = "refused", str(error)
+            else:
+                status = "taken"
+                why = ("on the logs the agent was given it names %s and none of the %d other addresses there. It "
+                       "is run on what every address sends from now on"
+                       % (", ".join(sorted(src for src, _, _ in outcome.flagged)), others))
+            the_gate.note("module", name=events.printable(name)[:80], status=status, why=why, summary=about[2:],
+                          folder=workspace.path)
+            say("the agent left the module %s%s\n    %s: %s"
+                % (events.printable(name)[:80], about, "taken" if status == "taken" else "not taken", why))
+            left.append([events.printable(name)[:80], status])
+    finally:
+        shutil.rmtree(fresh, ignore_errors=True)
+    return left
 
 
 TOOLS = ("python3", "awk", "jq", "zcat")
@@ -691,9 +763,12 @@ def cmd_investigate(args):
         cmd_report(argparse.Namespace(access_log=copied("access.log"), ssl_log=copied("ssl.log"),
                                       conn_log=copied("conn.log"), canary=args.canary))
     current = [describe(action) for action in the_gate.actions() if action["state"] in gate.OPEN]
+    there_are = ["%s: %s" % (module.name, module.summary) for module in modules.installed(str(home / "modules"))[0]]
     (folder / "findings.txt").write_text(
-        "What Hlín's fixed rules find in these logs:\n\n%s\nActions open now:\n%s\n"
-        % (found.getvalue(), "\n".join("  " + line for line in current) or "  none"))
+        "What Hlín's fixed rules find in these logs:\n\n%s\nActions open now:\n%s\n\n"
+        "Modules, which are run on what every address sends:\n%s\n"
+        % (found.getvalue(), "\n".join("  " + line for line in current) or "  none",
+           "\n".join("  " + line for line in there_are) or "  none"))
     (folder / agent.ASKS).write_text("")
 
     workspace = agent.Workspace(str(folder))
@@ -708,8 +783,14 @@ def cmd_investigate(args):
     tools = "The usual Unix tools are there" + (", and with them %s." % ", ".join(has) if has else ".")
     if "hlin" in there:
         tools += " " + ABOUT_HLIN
+    # A module needs Python in the sandbox, and requests to look at.
+    writes = "python3" in there and "access.log" in files
+    if writes:
+        shutil.copyfile(run_module.__file__, folder / "run-module.py")
+        (folder / "modules").mkdir()
     system = agent.prompt(settings, files, tools,
-                          "from %s to %s UTC" % (clock(since)[:16], clock(until)[:16]), cut)
+                          "from %s to %s UTC" % (clock(since)[:16], clock(until)[:16]), cut,
+                          modules.OTHERS_NEEDED if writes else 0)
     if src:
         task = ("Look into %s. Decide whether it is attacking the site or preparing to, and ask for an action "
                 "if it is. What Hlín's rules found about it, if anything, is in findings.txt." % src)
@@ -736,12 +817,19 @@ def cmd_investigate(args):
 
     say("investigating %s with %s, in %s" % (src or "the logs", settings["model"], folder))
     result = agent.investigate(settings, workspace, system, task, agent.Model(settings), shell, on_ask, say)
+    left = []
+    if writes:
+        try:
+            left = take_modules(args, the_gate, workspace, result.asks, since, until, say)
+        except (ValueError, OSError) as error:  # the task and what it cost are noted whatever becomes of its modules
+            say("the modules the agent left were not tried: %s" % error)
     workspace.close()
     cost = ", $%.2f" % result.usd if result.usd is not None else ""
     the_gate.note("investigation", about=src or "the logs", model=settings["model"], status=result.status,
                   problem=result.problem, turns=result.turns, prompt_tokens=result.prompt_tokens,
                   cached_tokens=result.cached_tokens, completion_tokens=result.completion_tokens, usd=result.usd,
-                  seconds=round(result.seconds, 1), asks=result.asks, reply=result.reply[:4000], folder=str(folder))
+                  seconds=round(result.seconds, 1), asks=result.asks, reply=result.reply[:4000], folder=str(folder),
+                  modules=left)
     if result.reply:
         say("\n" + result.reply + "\n")
     ends = {"done": "the agent finished", "max_turns": "stopped at the most turns a task may take",

@@ -49,6 +49,8 @@ STRIKES = 3                         # runs in a row that did not finish, after w
 FLAGS_AN_HOUR = 20                  # addresses a module may name in an hour; past that it rests
 NAMED_SECONDS = 24 * 3600           # how long a module is not asked again about an address it named
 FLAGS_READ = 1000                   # of one run
+MODULES_A_TASK = 2                  # modules one task of the agent's can leave
+OTHERS_NEEDED = 3                   # addresses nobody found at fault that a module of the agent's is tried on
 
 
 def named(text):
@@ -187,6 +189,51 @@ def run(words, folder, text, lines, addresses=None, latest=False, seconds=TRY_SE
             "it ended before it had gone through the requests: %s"
             % (events.printable(output.strip()[-200:]) or "exit status %s" % ended))
     return outcome
+
+
+def refusal(outcome, asked, at_fault, others):
+    """Why a module the agent wrote is not taken, going by its run over the logs the agent was given, or None.
+
+    `asked` are the addresses the agent asked an action for in the task,
+    and `at_fault` those the rules have a finding of high confidence on or
+    an action open against. The module has to name one of the first and
+    nobody outside the two. That is its test: the agent said who attacked in
+    this stretch of log, and a check that disagrees with it there, by missing
+    them all or by naming somebody else, is not the check it meant to write.
+
+    `others` is how many addresses outside the two sent requests in those
+    logs. Naming none of them says something only if there are some, so a
+    module tried on fewer than OTHERS_NEEDED is not taken.
+    """
+    if outcome.problem:
+        return outcome.problem
+    if outcome.errors:
+        return "it failed on an address's requests: %s" % outcome.errors[0]
+    names = {src for src, _, _ in outcome.flagged}
+    if not names & set(asked):
+        return "on the logs the agent was given it names none of the addresses the agent asked an action for"
+    wrongly = sorted(names - set(asked) - set(at_fault))
+    if wrongly:
+        return ("on the logs the agent was given it also names %d address(es) that neither the agent nor the "
+                "rules found at fault: %s" % (len(wrongly), ", ".join(wrongly[:5])))
+    if others < OTHERS_NEEDED:
+        return ("the logs the agent was given hold %d address(es) that nobody found at fault, and a module is "
+                "taken once it was tried on %d or more and named none" % (others, OTHERS_NEEDED))
+    return None
+
+
+def install(folder, module):
+    """Put a module where the watcher runs them from. Raises ValueError if it has no place there."""
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    if len(installed(folder)[0]) >= MODULES_KEPT:
+        raise ValueError("%d modules are installed, which is the most that are run" % MODULES_KEPT)
+    try:
+        fd = os.open(os.path.join(folder, module.name + ".py"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        # An operator may have read that one and given it a row in the playbook.
+        raise ValueError("a module of that name is installed, and no module is written over")
+    with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as handle:
+        handle.write(module.text)
 
 
 class Modules:

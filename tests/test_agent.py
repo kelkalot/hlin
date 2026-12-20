@@ -181,6 +181,28 @@ class Folder(unittest.TestCase):
         self.assertIsNone(self.workspace.read("asks", 1000))
         self.assertEqual(len(self.workspace.read("asks", 2000)), 2000)
 
+    def test_the_files_of_a_folder_it_made_are_listed_and_read(self):
+        os.mkdir(Path(self.inside.name) / "modules")
+        (Path(self.inside.name) / "modules" / "b.py").write_text("second")
+        (Path(self.inside.name) / "modules" / "a.py").write_text("first")
+        (Path(self.inside.name) / "modules" / "notes.txt").write_text("no module")
+        self.assertEqual(self.workspace.listed("modules", ".py"), ["a.py", "b.py"])
+        self.assertEqual(self.workspace.read("a.py", 1000, folder="modules"), "first")
+        self.assertEqual(self.workspace.listed("none", ".py"), [])
+        self.assertIsNone(self.workspace.read("a.py", 1000, folder="none"))
+
+    def test_a_link_in_a_folders_place_is_not_followed(self):
+        (Path(self.outside.name) / "secret.py").write_text("the key")
+        os.symlink(self.outside.name, Path(self.inside.name) / "modules")
+        self.assertEqual(self.workspace.listed("modules", ".py"), [])
+        self.assertIsNone(self.workspace.read("secret.py", 1000, folder="modules"))
+
+    def test_a_link_inside_such_a_folder_is_not_read(self):
+        os.mkdir(Path(self.inside.name) / "modules")
+        os.symlink(self.secret, Path(self.inside.name) / "modules" / "a.py")
+        self.assertEqual(self.workspace.listed("modules", ".py"), ["a.py"])
+        self.assertIsNone(self.workspace.read("a.py", 1000, folder="modules"))
+
 
 class Sandbox(unittest.TestCase):
     def setUp(self):
@@ -508,6 +530,15 @@ class Prompt(unittest.TestCase):
         self.assertIn("this is its latest part", priced)
         self.assertIn("  ssl.log ", priced)
 
+    def test_it_says_how_to_leave_a_module_only_where_one_can_be_run(self):
+        settings = agent.check_settings(SETTINGS)
+        self.assertNotIn("modules/NAME.py", agent.prompt(settings, ["access.log"], "x", "y", False))
+        text = agent.prompt(settings, ["access.log"], "x", "y", False, others=3)
+        self.assertIn("a file `modules/NAME.py`", text)
+        self.assertIn("if the log holds 3 or more of those", text)
+        self.assertIn("at most 200 of them", text)
+        self.assertIn("python3 run-module.py modules/NAME.py access.log", text)
+
 
 class FakeApi:
     """A chat API on this machine that answers as told, one answer a call, and keeps what it was sent."""
@@ -667,6 +698,170 @@ class TheCommand(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertTrue(api.got[0]["messages"][1]["content"].startswith("Look over these logs for an attack"))
         self.assertIn("it asked for no action", done.stdout)
+
+    # -- the modules it leaves --
+
+    MODULE = ('''"""Fetches pages with an agent library."""
+
+
+def look(requests):
+    if any(request["ua"].startswith(%s) for request in requests):
+        return "fetched %%d pages with an agent library" %% len(requests)
+''')
+    SHOPPER = "203.0.113.10"
+    OTHERS = ("203.0.113.21", "203.0.113.22", "203.0.113.23")
+
+    def leave(self, text, name="agent-library"):
+        """A command of the agent's that writes a module."""
+        return "cat > modules/%s.py <<'END'\n%sEND\n" % (name, text)
+
+    def log(self, src, uri="/", ua="Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0"):
+        with open(self.access, "a") as handle:
+            handle.write(json.dumps({"ts": 2000000100, "src": src, "sport": "4001", "method": "GET", "host": "shop.example",
+                                     "uri": uri, "status": "200", "bytes_in": 50, "bytes_out": 900, "rt": 0.0, "ua": ua,
+                                     "tls": "TLSv1.3", "fetch_site": "none", "fetch_dest": "document"}) + "\n")
+
+    def installed(self, name="agent-library"):
+        return Path(self.folder.name, "modules", name + ".py")
+
+    def left(self, *commands, address=True, words=(), others=OTHERS):
+        for other in others:    # visitors the module in these tests leaves alone
+            self.log(other, ua="Opera/9.80 (X11; Linux x86_64) Presto/2.12.388 Version/12.16")
+        api = self.api(*([[call(command, number)] for number, command in enumerate(commands, 1)] + ["Done."]))
+        self.write_profile(api, actions="shadow")
+        done = self.investigate(*([self.ATTACKER] if address else []), *words)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout, api
+
+    def test_a_module_the_agent_left_is_tried_on_its_logs_and_installed(self):
+        self.log(self.SHOPPER)
+        said, api = self.left(self.leave(self.MODULE % '"norma/"') + self.ASK)
+        self.assertIn("the agent left the module agent-library: Fetches pages with an agent library.\n"
+                      "    taken: on the logs the agent was given it names %s and none of the 4 other addresses "
+                      "there. It is run on what every address sends from now on" % self.ATTACKER, said)
+        self.assertEqual(self.installed().read_text(), self.MODULE % '"norma/"')
+        self.assertEqual(self.installed().stat().st_mode & 0o777, 0o600)
+        noted = {entry["event"]: entry for entry in self.audit()}
+        self.assertEqual((noted["module"]["name"], noted["module"]["status"], noted["module"]["summary"]),
+                         ("agent-library", "taken", "Fetches pages with an agent library."))
+        self.assertEqual(noted["investigation"]["modules"], [["agent-library", "taken"]])
+        self.assertIn("a file `modules/NAME.py`", api.got[0]["messages"][0]["content"])
+        self.assertTrue(os.path.exists(os.path.join(noted["investigation"]["folder"], "run-module.py")))
+
+    def test_the_agent_can_try_its_module_as_the_framework_will(self):
+        said, api = self.left(self.leave(self.MODULE % '"norma/"') + "python3 run-module.py modules/agent-library.py access.log")
+        shown = api.got[1]["messages"][3]["content"]
+        self.assertIn('{"flag": "%s", "why": "fetched 1 pages with an agent library"' % self.ATTACKER, shown)
+        self.assertIn('"done": true', shown)
+
+    def test_a_module_that_names_none_of_those_the_agent_asked_about_is_not_taken(self):
+        said, _ = self.left(self.leave(self.MODULE % '"curl/"') + self.ASK)
+        self.assertIn("    not taken: on the logs the agent was given it names none of the addresses the agent asked "
+                      "an action for", said)
+        self.assertFalse(self.installed().exists())
+        self.assertEqual([entry["status"] for entry in self.audit() if entry["event"] == "module"], ["refused"])
+
+    def test_a_module_that_also_names_somebody_nobody_found_at_fault_is_not_taken(self):
+        self.log(self.SHOPPER)
+        said, _ = self.left(self.leave(self.MODULE % '("norma/", "Mozilla/")') + self.ASK)
+        self.assertIn("    not taken: on the logs the agent was given it also names 1 address(es) that neither the "
+                      "agent nor the rules found at fault: %s" % self.SHOPPER, said)
+        self.assertFalse(self.installed().exists())
+
+    def test_changing_its_own_copy_of_the_logs_does_not_get_such_a_module_taken(self):
+        self.log(self.SHOPPER)
+        said, _ = self.left(self.leave(self.MODULE % '("norma/", "Mozilla/")') + self.ASK,
+                            "grep -v %s access.log > kept; mv kept access.log" % self.SHOPPER)
+        self.assertIn("not taken: on the logs the agent was given it also names 1 address(es)", said)
+
+    def test_it_may_name_an_address_the_rules_found_at_fault(self):
+        self.log("203.0.113.11", uri="/.env")
+        said, _ = self.left(self.leave(self.MODULE % '("norma/", "Mozilla/")') + self.ASK)
+        self.assertIn("    taken: on the logs the agent was given it names 203.0.113.11, %s and none of the 3 other "
+                      "addresses there." % self.ATTACKER, said)
+
+    def test_a_module_is_not_taken_from_a_task_that_asked_for_nothing(self):
+        said, _ = self.left(self.leave(self.MODULE % '"norma/"'))
+        self.assertIn("not taken: the agent asked for no action, so it named nobody for the module to find", said)
+        self.assertFalse(self.installed().exists())
+
+    def test_a_module_is_taken_from_a_look_over_the_logs_too(self):
+        said, _ = self.left(self.leave(self.MODULE % '"norma/"') + self.ASK, address=False)
+        self.assertIn("    taken: on the logs the agent was given it names %s and none of" % self.ATTACKER, said)
+
+    def test_a_module_tried_on_too_few_other_addresses_is_not_taken(self):
+        said, _ = self.left(self.leave(self.MODULE % '"norma/"') + self.ASK, others=self.OTHERS[:2])
+        self.assertIn("    not taken: the logs the agent was given hold 2 address(es) that nobody found at fault, and a "
+                      "module is taken once it was tried on 3 or more and named none", said)
+        self.assertFalse(self.installed().exists())
+
+    def test_an_address_the_rules_found_at_fault_is_none_of_the_others_it_is_tried_on(self):
+        self.log("203.0.113.11", uri="/.env")
+        said, _ = self.left(self.leave(self.MODULE % '"norma/"') + self.ASK, others=self.OTHERS[:2])
+        self.assertIn("    not taken: the logs the agent was given hold 2 address(es)", said)
+
+    def test_an_installed_module_is_never_written_over(self):
+        os.mkdir(os.path.join(self.folder.name, "modules"))
+        self.installed().write_text('"""The operator has read this one."""\n')
+        said, _ = self.left(self.leave(self.MODULE % '"norma/"') + self.ASK)
+        self.assertIn("not taken: a module of that name is installed, and no module is written over", said)
+        self.assertEqual(self.installed().read_text(), '"""The operator has read this one."""\n')
+
+    def test_a_file_that_is_no_module_is_not_taken_and_the_reason_is_said(self):
+        said, _ = self.left(self.leave("def look(requests):\n    return True\n") + self.leave("x = 1\n", "Bad_Name") + self.ASK)
+        self.assertIn("the agent left the module Bad_Name\n    not taken: a module's name is", said)
+        self.assertIn("the agent left the module agent-library\n    not taken: its first line has to be a docstring", said)
+
+    def test_a_task_can_leave_two_modules_and_no_more(self):
+        said, _ = self.left("".join(self.leave(self.MODULE % '"norma/"', name) for name in ("first", "second", "third"))
+                            + self.ASK)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.folder.name, "modules"))), ["first.py", "second.py"])
+        self.assertIn("the agent left the module third\n    not taken: a task can leave 2 modules", said)
+
+    def test_a_link_where_the_modules_go_is_not_followed(self):
+        elsewhere = os.path.join(self.folder.name, "elsewhere")
+        os.mkdir(elsewhere)
+        Path(elsewhere, "agent-library.py").write_text(self.MODULE % '"norma/"')
+        said, _ = self.left("rmdir modules && ln -s %s modules; %s" % (elsewhere, self.ASK))
+        self.assertNotIn("the agent left the module", said)
+        self.assertFalse(self.installed().exists())
+
+    def test_a_module_is_taken_from_a_folder_given_by_name_before_any_task_made_the_usual_one(self):
+        elsewhere = tempfile.TemporaryDirectory()
+        self.addCleanup(elsewhere.cleanup)
+        said, _ = self.left(self.leave(self.MODULE % '"norma/"') + self.ASK,
+                            words=("--workspace", os.path.join(elsewhere.name, "task")))
+        self.assertIn("the agent left the module agent-library: Fetches pages with an agent library.\n    taken: ", said)
+        self.assertTrue(self.installed().exists())
+        self.assertEqual(os.listdir(os.path.join(self.folder.name, "agent")), [])
+
+    def test_a_task_is_noted_with_what_it_cost_when_its_modules_cannot_be_tried(self):
+        elsewhere = tempfile.TemporaryDirectory()
+        self.addCleanup(elsewhere.cleanup)
+        in_the_way = os.path.join(self.folder.name, "agent")
+        said, _ = self.left(": > %s\n" % in_the_way + self.leave(self.MODULE % '"norma/"') + self.ASK,
+                            words=("--workspace", os.path.join(elsewhere.name, "task")))
+        self.assertIn("the modules the agent left were not tried: ", said)
+        self.assertFalse(self.installed().exists())
+        noted = [entry for entry in self.audit() if entry["event"] == "investigation"]
+        self.assertEqual([(entry["status"], entry["modules"]) for entry in noted], [("done", [])])
+        self.assertEqual(noted[0]["asks"][0][:2], ["block", self.ATTACKER])
+
+    def test_the_next_task_is_told_which_modules_there_are(self):
+        self.left(self.leave(self.MODULE % '"norma/"') + self.ASK)
+        _, api = self.left("cat findings.txt", words=("--workspace", os.path.join(self.folder.name, "second")))
+        shown = api.got[1]["messages"][3]["content"]
+        self.assertIn("Modules, which are run on what every address sends:\n"
+                      "  agent-library: Fetches pages with an agent library.", shown)
+
+    def test_where_the_sandbox_has_no_python_no_module_is_offered(self):
+        api = self.api("Nothing.")
+        self.write_profile(api, actions="shadow",
+                           agent={"api": api.url, "model": "m", "shell": ["env", "PATH=/nonexistent", "/bin/sh", "-c"]})
+        done = self.investigate(self.ATTACKER)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("modules/NAME.py", api.got[0]["messages"][0]["content"])
+        self.assertFalse(os.path.exists(os.path.join(self.audit()[-1]["folder"], "modules")))
 
     def test_a_profile_without_the_section_says_what_is_missing(self):
         with open(self.profile, "w") as handle:
@@ -1003,6 +1198,25 @@ class TheWatcher(unittest.TestCase):
         self.addCleanup(watcher.close)
         cli.watch_round(watcher, cli.open_gate(self.profile, self.access), lambda text: None, look=asked.append)
         return asked
+
+    def test_what_a_task_asked_for_and_the_module_it_left_are_passed_on(self):
+        printed = ("investigating 203.0.113.9 with some-model, in /var/lib/hlin/agent/x\n"
+                   "  $ cat findings.txt\n"
+                   "the agent asks for a block of 203.0.113.9: guessed at paths\n"
+                   "    action 1: block 203.0.113.9 until 2033-05-19 03:33:20 UTC\n"
+                   "the agent left the module guesses: Guesses at paths.\n"
+                   "    taken: on the logs the agent was given it names 203.0.113.9.\n"
+                   "\nIt guessed at paths.\n\n"
+                   "the agent finished after 2 turns, 2,000 tokens in and 200 out, 9 seconds; it asked for a block "
+                   "of 203.0.113.9\n")
+        told = cli.agent_said("203.0.113.9", {"status": "done", "reply": "It guessed at paths."}, printed)
+        self.assertEqual(told, "the agent looked into 203.0.113.9: the agent finished after 2 turns, 2,000 tokens in "
+                               "and 200 out, 9 seconds; it asked for a block of 203.0.113.9\n"
+                               "    the agent asks for a block of 203.0.113.9: guessed at paths\n"
+                               "        action 1: block 203.0.113.9 until 2033-05-19 03:33:20 UTC\n"
+                               "    the agent left the module guesses: Guesses at paths.\n"
+                               "        taken: on the logs the agent was given it names 203.0.113.9.\n"
+                               "    It guessed at paths.")
 
     def test_a_finding_of_medium_confidence_with_no_action_goes_to_the_agent(self):
         self.log()
