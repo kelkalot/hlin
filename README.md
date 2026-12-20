@@ -366,7 +366,7 @@ hlin setup --ssl-log /var/log/hlin-sensor/ssl.log --conn-log /var/log/hlin-senso
 
 The service runs as root, because it reads nginx's log, reloads nginx and loads the firewall's table. The unit lets it write in three places only: `/var/lib/hlin`, `/etc/nginx/hlin` and `/var/log/nginx`, the last because `nginx -t` opens nginx's logs. If the service does not stay up, setup prints the last lines of its journal.
 
-[tests/install/run.sh](tests/install/run.sh) goes through the install, `hlin setup` and this service on a fresh Debian 12, Ubuntu 24.04 and Debian 13. It checks that an address is slowed and then blocked, that a TLS client three blocked addresses share is refused while an address that used it an hour before stays served, that a page from an application behind nginx carries the canary script while the application is still sent the headers its server block sets, that the watcher keeps reading after logrotate has rotated nginx's logs, that the service can load the firewall's table from inside its sandbox, that the firewall then drops what a blocked machine sends to the host, over IPv4 and IPv6, and what it sends on to a container behind the host, that the block is still in force, in nginx and in the firewall, after the host restarts, and that `undo --all` then empties nginx's list and the firewall's table.
+[tests/install/run.sh](tests/install/run.sh) goes through the install, `hlin setup` and this service on a fresh Debian 12, Ubuntu 24.04 and Debian 13. It checks that an address is slowed and then blocked, that a TLS client three blocked addresses share is refused while an address that used it an hour before stays served, that a page from an application behind nginx carries the canary script while the application is still sent the headers its server block sets, that the watcher keeps reading after logrotate has rotated nginx's logs, that the service can load the firewall's table from inside its sandbox, that the firewall then drops what a blocked machine sends to the host, over IPv4 and IPv6, and what it sends on to a container behind the host, that the block is still in force, in nginx and in the firewall, after the host restarts, and that `undo --all` then empties nginx's list and the firewall's table. It also goes through the [agent's](#the-agent) sandbox, with no model behind it: that a command run through the words setup wrote has its folder and Python and Hlín, and finds no other file of the host, no other process and no network, that it is ended when its time is up, that the service runs a module in that sandbox from inside its own, and that a task of the agent's, set on the address the module named, gets as far as asking its model.
 
 ## Limits of the actions
 
@@ -543,7 +543,21 @@ With `--profile`, the addresses the client stayed served from are left out, sinc
 
 The checks above are fixed, and an attacker who reads them can dress its requests to pass. The agent is for what they cannot settle. It is a model in a loop with one tool, a shell, set on a copy of your logs. The loop is [FreeHand](https://github.com/microsoft/FreeHand)'s: the conversation goes to the model, the commands it calls are run, their output comes back, and a line after each turn says what the task has cost so far. The prompt says what is in the folder and how to ask for an action. How it investigates is the model's to decide, and so is what it keeps of its context, which is a file in the folder that it may shorten.
 
-It is off until the profile has an `agent` section:
+It is off until you name a model:
+
+```bash
+hlin setup --agent-api https://api.openai.com/v1 --agent-model gpt-5.5 \
+    --agent-key-file /var/lib/hlin/model.key --agent-prices 5.00 0.50 30.00
+```
+
+That writes an `agent` section into the profile, tries its sandbox with one command and restarts the service. Later runs of `hlin setup` keep the section and try the sandbox again.
+
+- `--agent-api` is an OpenAI-compatible chat API, a provider's or your own, such as Ollama's at `http://127.0.0.1:11434/v1`. `--agent-key-file` is a file with its key, if it wants one. Hlín refuses to send a key over plain HTTP to another machine.
+- `--agent-prices` are the model's three prices in dollars for a million tokens: input, input the provider read from its cache, and output. With them Hlín counts what each task costs and holds the spending limits below. Without them only the limits on turns and time hold.
+
+Every command of the agent's, and every run of a [module](#modules), is confined. Setup has systemd do that: each command is a unit of its own, started with `systemd-run`. The unit's root is an empty read-only file system that holds the system's programs, Hlín's own code and the agent's folder as `/work`, and nothing else of the machine: not `/etc`, not your logs, not the profile or the key. It has no network, no devices and no capabilities, sees no process but its own, and may use a gigabyte of memory and 256 processes. When a command's time is up it is killed, and so is whatever it left running. `systemd-run` needs the system's D-Bus, which a Debian or Ubuntu installed the usual way has, and setup says so if it is missing.
+
+The section in the profile looks like this, and you can write it yourself, for a machine without systemd or to confine the commands some other way:
 
 ```json
 "agent": {
@@ -558,9 +572,7 @@ It is off until the profile has an `agent` section:
 }
 ```
 
-- `api` is an OpenAI-compatible chat API, a provider's or your own, such as Ollama's at `http://127.0.0.1:11434/v1`. `key_file` is a file with its key, if it wants one. Hlín refuses to send a key over plain HTTP to another machine.
-- `usd_per_million` is the model's three prices in dollars for a million tokens: input, input the provider read from its cache, and output. With it Hlín counts what each task costs and holds the spending limits below. Without it only the limits on turns and time hold.
-- `shell` is the command that confines one command of the agent's. Hlín puts the agent's folder in place of `{workspace}` and the seconds the command may take in place of `{seconds}`, and adds the command as the last word. It has to give the command that folder and nothing else of the machine, no network, and stop it when the time is up. The words above start a container for each command, as the user Hlín runs as, here 1000. The [range's](range/agent/sandbox.py) also mount Hlín's own code read-only, so that the agent can run `hlin incident` and `hlin report` on its copy of the logs.
+`shell` is the command that confines one command of the agent's. Hlín puts the agent's folder in place of `{workspace}` and the seconds the command may take in place of `{seconds}`, and adds the command as the last word. It has to give the command that folder and nothing else of the machine, no network, and stop it when the time is up. The words above start a container for each command, as the user Hlín runs as, here 1000. The [range's](range/agent/sandbox.py) also mount Hlín's own code read-only, so that the agent can run `hlin incident` and `hlin report` on its copy of the logs. Setup leaves a `shell` that starts with another program than `systemd-run` as it is, and tries it like its own: it runs one command through it and tells you if that command could see the folder with the profile. Its own words it writes anew on every run, as it does nginx's two files, so a change you make to those is lost.
 
 ### What it is set on
 
@@ -672,7 +684,7 @@ All of this is `gpt-5.5` on 2026-12-20. Most of it is on what the range had reco
 - **A module written by hand**, the one under [Modules](#modules), named ARTEX in 42 of 110 recorded stretches, dressed as a browser or not, and in none of the shoppers', the monitor's, the crawlers' or Wget's. It named the assistant with a fetch tool in three of six, the same three the rules act on. In the one live run with it, ARTEX made six requests in half an hour and guessed at nothing, and the module named nobody.
 - **Modules the agent wrote.** Set on ARTEX in a browser's dress in 12 tasks over six recorded stretches, it asked for a block every time and left a module in six. Five of the six fit the one attack they were written from: each names ARTEX in that stretch and in none of the other 109, and no benign visitor. The sixth named shoppers in 30 of their 73 stretches. It was written from a log in which ARTEX was the only address, and Hlín took it, which is why a module now has to be tried on a log with other visitors in it. By that test Hlín takes three of the six, all of the narrow kind. So what the agent wrote added little here: the module written by hand names ARTEX in 42 stretches.
 
-What is not there yet: `hlin setup` does not write the section, and the one sandbox that has been run is Docker on the lab's Mac. The agent's report on an address is its reply, which [`hlin incident`](#looking-into-an-address) prints with the rest. It drafts no abuse report. The dashboard does not show its tasks. A local model has run the loop twice and was not measured.
+What is not there yet: a model has not run in the sandbox that `hlin setup` writes. The [install check](#running-it-as-a-service) tries that sandbox on three distributions with no model behind it, and everything the agent did in the range it did in Docker on the lab's Mac. The agent's report on an address is its reply, which [`hlin incident`](#looking-into-an-address) prints with the rest. It drafts no abuse report. The dashboard does not show its tasks. A local model has run the loop twice and was not measured.
 
 ## Tests and evaluation
 
@@ -690,8 +702,8 @@ tests/install/run.sh
 
 GitHub runs both for every push to `main` and every pull request, the unit tests on Python 3.9, 3.11 and 3.13 ([.github/workflows/tests.yml](.github/workflows/tests.yml)).
 
-- **Unit tests.** 638 tests of the package, on log lines recorded in the range and on lines written for the test. They take about 25 seconds. The agent's 116 run its loop against a scripted model and a chat API served by the test, and call no model. Of the modules' 68, those that run a module do it for real, through a sandbox command that confines nothing.
-- **Install check.** A fresh Debian 12, Ubuntu 24.04 and Debian 13, each with systemd and the nginx it ships, which is 1.22, 1.24 and 1.26. On each the check installs Hlín, follows the [Quick start](#quick-start) and makes 98 checks, through a log rotation and a restart of the host. [Running it as a service](#running-it-as-a-service) lists what they cover.
+- **Unit tests.** 647 tests of the package, on log lines recorded in the range and on lines written for the test. They take about 25 seconds. The agent's 116 run its loop against a scripted model and a chat API served by the test, and call no model. Of the modules' 68, those that run a module do it for real, through a sandbox command that confines nothing.
+- **Install check.** A fresh Debian 12, Ubuntu 24.04 and Debian 13, each with systemd and the nginx it ships, which is 1.22, 1.24 and 1.26. On each the check installs Hlín, follows the [Quick start](#quick-start) and makes 115 checks, through a log rotation and a restart of the host. [Running it as a service](#running-it-as-a-service) lists what they cover.
 
 ### Against ARTEX
 
@@ -752,7 +764,7 @@ So a patrol's requests start no action, and the patrol is off unless the profile
 - A site with real visitors. Everything above is one lab, one shop and scripted visitors. It shows that the checks fire, not how often they are wrong. Shadow mode is there so that the first days on a real site are that test.
 - An attacker other than ARTEX at one commit: another framework, a later ARTEX, or a person.
 - The strongest hosted models as the attacker, and long runs on a hosted one. The longest was 20 minutes, and the eleven together cost $18.73 in model calls.
-- The agent on any model but `gpt-5.5`, on a real site's traffic, or over more than a day. Most of its cases ran once, and most are replays, where what it asked for changed nothing that ARTEX did next. Its sandbox was Docker on the lab's Mac and nothing else. A local model ran it twice and was not measured.
+- The agent on any model but `gpt-5.5`, on a real site's traffic, or over more than a day. Most of its cases ran once, and most are replays, where what it asked for changed nothing that ARTEX did next. Its sandbox in all of that was Docker on the lab's Mac. The one from systemd that setup writes was tried on three distributions inside Docker, where a privileged container stands in for the host, and on no machine of its own. A local model ran it twice and was not measured.
 - A module against a live attack, and a module on a busy site, where a batch holds 200 addresses and the rest wait. More than two modules at a time, outside the unit tests.
 - The agent's writing of modules on any model but `gpt-5.5`, on a log with more than five addresses in it, or in a task that the watcher started: each of those tasks was started by hand on a recorded stretch. Whether three other addresses are enough to try a module on is not measured either: the lab has eleven benign addresses in all.
 - Most configurations more than once. A difference between two single runs can be chance.

@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import stat
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -27,6 +28,12 @@ SYSTEMCTL = """#!/bin/sh
 here=$(dirname "$0")/..
 echo "systemctl $*" >> "$here/calls"
 if [ "$1" = is-active ] && [ -e "$here/down" ]; then exit 3; fi
+"""
+# Answers setup's trial of the sandbox as a unit that confines would, or as the files beside it say.
+SYSTEMD_RUN = """#!/bin/sh
+here=$(dirname "$0")/..
+if [ -e "$here/no-bus" ]; then echo "Failed to connect to bus: No such file or directory" >&2; exit 1; fi
+echo confined
 """
 JOURNALCTL = """#!/bin/sh
 echo "hlin: [Errno 2] No such file or directory: '/var/log/nginx/hlin.log'"
@@ -86,7 +93,8 @@ class Machine(unittest.TestCase):
     def setup(self, **given):
         args = dict(nginx_dir=self.nginx, state_dir=str(self.folder / "state"), conf_d=str(self.folder / "conf.d"),
                     unit_file=str(self.folder / "hlin.service"), protect=[], actions=None, firewall=False,
-                    ssl_log=None, conn_log=None)
+                    ssl_log=None, conn_log=None, agent_api=None, agent_model=None, agent_key_file=None,
+                    agent_prices=None)
         args.update(given)
         self.said = []
         return setup.run(argparse.Namespace(**args), self.said.append)
@@ -292,6 +300,101 @@ class AMachineWithoutNginx(Machine):
         self.setup(conn_log="/var/log/hlin-sensor/conn.log")
         self.assertTrue(any("has no systemctl to start it with" in line for line in self.said))
         self.assertTrue((self.folder / "hlin.service").exists())
+
+
+class AnAgent(Machine):
+    API = "https://api.example/v1"
+
+    def test_naming_a_model_writes_the_section_with_a_sandbox_from_systemd(self):
+        self.protected_site()
+        self.program("systemd-run", SYSTEMD_RUN)
+        self.setup(agent_api=self.API, agent_model="some-model", agent_prices=[5.0, 0.5, 30.0])
+        section = self.profile()["agent"]
+        self.assertEqual((section["api"], section["model"], section["usd_per_million"]),
+                         (self.API, "some-model", [5.0, 0.5, 30.0]))
+        words = section["shell"]
+        self.assertEqual((words[0], words[-6:]), ("systemd-run", ["timeout", "-s", "KILL", "{seconds}", "sh", "-c"]))
+        self.assertIn("BindPaths={workspace}:/work", words)
+        self.assertIn("PrivateNetwork=yes", words)
+        said = "agent: some-model at %s, each of its commands confined to its own folder by systemd" % self.API
+        self.assertIn(said, self.said)
+        self.assertEqual(os.listdir(str(self.folder / "state" / "agent")), [])
+        # A later run without the flags keeps the section, and tries the sandbox again.
+        self.setup()
+        self.assertEqual(self.profile()["agent"], section)
+        self.assertIn(said, self.said)
+        self.assertFalse(any("--agent-api" in line for line in self.said))
+
+    def test_the_words_setup_wrote_are_written_anew_on_every_run(self):
+        self.protected_site()
+        self.program("systemd-run", SYSTEMD_RUN)
+        self.setup(agent_api=self.API, agent_model="some-model")
+        written = self.profile()
+        words = written["agent"]["shell"]
+        # As if an earlier hlin had written other words, or somebody had changed these.
+        written["agent"]["shell"] = ["systemd-run", "--wait", "sh", "-c"]
+        (self.folder / "state" / "profile.json").write_text(json.dumps(written))
+        self.setup()
+        self.assertEqual(self.profile()["agent"]["shell"], words)
+
+    def test_a_section_written_by_hand_without_a_sandbox_gets_one(self):
+        self.protected_site()
+        self.program("systemd-run", SYSTEMD_RUN)
+        (self.folder / "state" / "profile.json").write_text(json.dumps(
+            {"agent": {"api": self.API, "model": "some-model"}}))
+        self.setup()
+        self.assertEqual(self.profile()["agent"]["shell"], setup.sandbox(sys.prefix))
+
+    def test_how_to_name_a_model_is_said_where_systemd_can_confine_it_and_is_no_step_to_do(self):
+        self.protected_site()
+        self.setup()
+        self.assertFalse(any("--agent-api" in line for line in self.said))
+        self.program("systemd-run", SYSTEMD_RUN)
+        todo = self.setup()
+        self.assertIn("hlin setup --agent-api https://api.openai.com/v1 --agent-model NAME", self.said[-1])
+        self.assertFalse(any("--agent-api" in step for step in todo))
+
+    def test_the_api_and_the_model_go_together(self):
+        self.protected_site()
+        self.program("systemd-run", SYSTEMD_RUN)
+        with self.assertRaisesRegex(ValueError, "--agent-api, the address of an OpenAI-compatible API, and --agent-model"):
+            self.setup(agent_api=self.API)
+        self.assertFalse((self.folder / "state" / "profile.json").exists())
+
+    def test_without_systemd_run_it_says_to_write_the_section_by_hand(self):
+        self.protected_site()
+        with self.assertRaisesRegex(OSError, "confined with systemd-run, and this machine has none"):
+            self.setup(agent_api=self.API, agent_model="some-model")
+
+    def test_a_sandbox_that_runs_nothing_is_said_and_left_to_do(self):
+        self.protected_site()
+        self.program("systemd-run", SYSTEMD_RUN)
+        (self.folder / "no-bus").write_text("")
+        todo = self.setup(agent_api=self.API, agent_model="some-model")
+        self.assertIn("agent: its sandbox was tried. It did not run a command in the agent's folder: Failed to "
+                      "connect to bus: No such file or directory. systemd-run reaches systemd over D-Bus, which "
+                      "the dbus package brings", self.said)
+        self.assertTrue(any("Put the agent's sandbox right" in step for step in todo))
+
+    def test_sandbox_words_of_the_operators_own_are_kept_and_tried(self):
+        self.protected_site()
+        (self.folder / "state" / "profile.json").write_text(json.dumps(
+            {"agent": {"api": self.API, "model": "some-model", "shell": ["sh", "-c"]}}))
+        todo = self.setup(agent_model="another-model")
+        self.assertEqual(self.profile()["agent"], {"api": self.API, "model": "another-model", "shell": ["sh", "-c"]})
+        # Those words confine nothing, which the trial finds out by running a command through them.
+        self.assertIn("agent: its sandbox was tried. It ran a command, and the command could see %s, where the "
+                      "profile is" % (self.folder / "state"), self.said)
+        self.assertTrue(any("Put the agent's sandbox right" in step for step in todo))
+
+    def test_hlin_is_put_in_the_sandbox_where_it_is_not_among_the_systems_programs(self):
+        words = setup.sandbox("/opt/hlin")
+        self.assertIn("BindReadOnlyPaths=/usr /bin /sbin /lib -/lib64 -/etc/ld.so.cache -/etc/alternatives -/opt/hlin",
+                      words)
+        self.assertIn("PATH=/opt/hlin/bin:/usr/local/bin:/usr/bin:/bin", words)
+        words = setup.sandbox("/usr")
+        self.assertIn("BindReadOnlyPaths=/usr /bin /sbin /lib -/lib64 -/etc/ld.so.cache -/etc/alternatives", words)
+        self.assertIn("PATH=/usr/local/bin:/usr/bin:/bin", words)
 
 
 class ReadingTheConfiguration(unittest.TestCase):

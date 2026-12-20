@@ -370,6 +370,89 @@ is "nor over IPv6" "$(outsider 'http://[fd00:1::1]/shop/')" 000
 is "and what it sends to the container behind this host is not passed on" "$(outsider http://10.9.0.2:8090/)" 000
 is "the container still answers this host" "$(status -m 4 http://10.9.0.2:8090/)" 200
 
+echo "== the agent, confined by systemd"
+# No model answers at this address. What is checked is the sandbox: setup
+# tries it, a module runs in it, and a task of the agent's needs it before it
+# asks its model anything.
+hlin setup --agent-api http://127.0.0.1:9/v1 --agent-model none > /tmp/agent.out 2>&1 \
+    || bad "setup with an agent failed: $(tail -n 3 /tmp/agent.out)"
+is "setup gives the agent a sandbox and finds that it confines a command" \
+    "$(grep -c '^agent: none at http://127.0.0.1:9/v1, each of its commands confined to its own folder by systemd$' /tmp/agent.out)" 1
+mkdir -p -m 700 $state/agent/check
+box() {
+    /opt/hlin/bin/python3 - $profile "$1" <<'BOX'
+import json, sys
+from hlin import agent
+words = json.load(open(sys.argv[1]))["agent"]["shell"]
+ended, said = agent.Shell(words, "/var/lib/hlin/agent/check").run(sys.argv[2], 5)
+print(" ".join(said.split()) + ("" if ended == 0 else " [%s]" % ended))
+BOX
+}
+is "a command of the agent's runs in its folder" "$(box 'pwd; echo made > made; ls')" "/work made"
+is "and what it writes is in that folder on the host" "$(cat $state/agent/check/made)" made
+is "it finds neither hlin's folder nor nginx's configuration" "$(box 'ls /var/lib/hlin /etc/nginx 2> /dev/null | wc -l')" 0
+is "nor a process of the host's" "$(box 'test -e /proc/1/cmdline && echo seen || echo hidden')" hidden
+is "it cannot write outside its folder" "$(box '(echo x > /usr/x) 2> /dev/null || echo refused')" refused
+is "it has no network: nginx on this host does not answer it" "$(box 'python3 -c "
+import socket
+try:
+    socket.create_connection((\"127.0.0.1\", 80), 2)
+    print(\"answered\")
+except OSError:
+    print(\"none\")"')" none
+is "it has Python and hlin" "$(box 'command -v python3; command -v hlin')" "/opt/hlin/bin/python3 /opt/hlin/bin/hlin"
+is "its status comes back" "$(box 'exit 7')" " [7]"
+started=$(date +%s)
+case "$(box 'trap "" TERM; sleep 30; echo survived')" in
+    *survived*) bad "a command that ignores a signal outlived its 5 seconds" ;;
+    *) if [ $(( $(date +%s) - started )) -le 10 ]; then ok "a command that ignores a signal is ended when its 5 seconds are up"
+       else bad "a command over its 5 seconds was ended after $(( $(date +%s) - started ))"; fi ;;
+esac
+box 'sleep 300 & echo left' > /dev/null
+sleep 3
+is "and what a command left running is gone with it" "$(pgrep -c -x sleep)" 0
+rm -r $state/agent/check
+
+cat > /tmp/asks-for-old-site.py <<'MODULE'
+"""Asks for a path under /old-site-check/, which this site does not have."""
+
+
+def look(requests):
+    if any(request["uri"].startswith("/old-site-check/") for request in requests):
+        return "asked for a path under /old-site-check/"
+MODULE
+status --interface 127.0.0.71 http://127.0.0.1/old-site-check/index.php > /dev/null
+sleep 1
+hlin modules --profile $profile --try /tmp/asks-for-old-site.py --access-log /var/log/nginx/hlin.log > /tmp/module.out 2>&1
+is "a module tried in the sandbox names the address that did what it looks for" \
+    "$(grep -c '^  127.0.0.71  at .* UTC  asked for a path under /old-site-check/$' /tmp/module.out)" 1
+is "and no other" "$(grep -c ' and names 1$' /tmp/module.out)" 1
+mkdir -p -m 700 $state/modules
+install -m 600 /tmp/asks-for-old-site.py $state/modules/asks-for-old-site.py
+status --interface 127.0.0.72 http://127.0.0.1/old-site-check/index.php > /dev/null
+journal() { journalctl -u hlin --no-pager -o cat; }
+for try in $(seq 60); do
+    if journal | grep -q "^the agent looked into 127.0.0.72: "; then break; fi
+    sleep 1
+done
+is "installed, it is run by the service, which names the next address that does it" \
+    "$(journal | grep -c '  127.0.0.72  MEDIUM  the module asks-for-old-site named this address: asked for a path')" 1
+is "hlin modules counts the address" "$(hlin modules --profile $profile | grep -c 'has named 1 addresses')" 1
+# The task's first step is a command in the sandbox, and only then does it ask the model.
+is "the service sets the agent on that address, and the task gets as far as its model, which is not there" \
+    "$(journal | grep -c "^the agent looked into 127.0.0.72: stopped: the model's API could not be reached")" 1
+# The rest of the check, and the one after the restart, run without an agent as before.
+python3 - $profile <<'PROFILE'
+import json, sys
+profile = json.load(open(sys.argv[1]))
+del profile["agent"]
+json.dump(profile, open(sys.argv[1], "w"), indent=2)
+PROFILE
+rm -r $state/modules
+hlin setup > /dev/null 2>&1
+sleep 1
+is "without the section the service runs on" "$(systemctl is-active hlin)" active
+
 echo "== files"
 is "audit.log is private" "$(stat -c %a $state/audit.log)" 600
 is "actions.json is private" "$(stat -c %a $state/actions.json)" 600

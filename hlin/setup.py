@@ -17,7 +17,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import gate, nginx
+from . import agent, gate, nginx
 
 STATE_FOLDER = "/var/lib/hlin"
 UNIT_FILE = "/etc/systemd/system/hlin.service"
@@ -63,6 +63,69 @@ ProtectControlGroups=yes
 [Install]
 WantedBy=multi-user.target
 """
+
+
+SANDBOX = "systemd-run"
+
+
+def sandbox(prefix):
+    """The "shell" words for the agent's section: each command of the agent's as a unit of its own under systemd.
+
+    The unit's root is an empty read-only file system with the system's
+    programs in it, read-only, and the agent's folder as /work. It has no
+    network, no devices, no capabilities, and in /proc only itself. A
+    gigabyte of memory and 256 processes are its bounds. `timeout` ends the
+    command when its time is up, and systemd then stops whatever the command
+    left running. `prefix` is where hlin is installed, which is put in the
+    unit too, read-only, so that the agent can run `hlin incident` and
+    `hlin report` on its copy of the logs.
+
+    The unit runs as root, since the folder is root's, and a root without
+    capabilities in a file system it cannot write to is what is left of it.
+    """
+    path = "/usr/local/bin:/usr/bin:/bin"
+    programs = "/usr /bin /sbin /lib -/lib64 -/etc/ld.so.cache -/etc/alternatives"
+    if not (prefix + "/").startswith("/usr/"):
+        programs += " -" + prefix
+        path = "%s/bin:%s" % (prefix, path)
+    properties = [
+        "TemporaryFileSystem=/:ro", "BindReadOnlyPaths=" + programs, "BindPaths={workspace}:/work",
+        "WorkingDirectory=/work", "InaccessiblePaths=-/sys",
+        "PrivateNetwork=yes", "PrivateDevices=yes", "PrivateTmp=yes", "PrivateIPC=yes",
+        "ProtectProc=ptraceable", "ProcSubset=pid", "NoNewPrivileges=yes", "CapabilityBoundingSet=",
+        "ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectKernelLogs=yes",
+        "ProtectControlGroups=yes", "ProtectClock=yes", "ProtectHostname=yes",
+        "RestrictNamespaces=yes", "RestrictSUIDSGID=yes", "LockPersonality=yes",
+        "SystemCallFilter=@system-service", "SystemCallArchitectures=native",
+        "MemoryMax=1G", "MemorySwapMax=0", "TasksMax=256", "TimeoutStopSec=2"]
+    words = [SANDBOX, "--quiet", "--wait", "--collect", "--pipe"]
+    for one in properties:
+        words += ["-p", one]
+    return words + ["-E", "HOME=/work", "-E", "PATH=" + path, "timeout", "-s", "KILL", "{seconds}", "sh", "-c"]
+
+
+def try_sandbox(words, state):
+    """Run one command through the agent's sandbox. Returns why the sandbox cannot be used, or None.
+
+    The command has to find itself in the folder it was given, and must not
+    find `state`, the folder with the profile, which may name a key's file.
+    """
+    work = Path(state) / "agent" / "setup-check"
+    work.mkdir(parents=True, mode=0o700, exist_ok=True)
+    try:
+        (work / "inside").write_text("")
+        ended, said = agent.Shell(words, str(work)).run(
+            "test -e inside || exit 9; test -e %s && echo open || echo confined" % shlex.quote(str(state)), 20)
+    finally:
+        shutil.rmtree(str(work), ignore_errors=True)
+    said = said.strip()
+    if ended == 0 and said == "confined":
+        return None
+    if ended == 0 and said == "open":
+        return "it ran a command, and the command could see %s, where the profile is" % state
+    if "connect to bus" in said:
+        said += ". systemd-run reaches systemd over D-Bus, which the dbus package brings"
+    return "it did not run a command in the agent's folder: %s" % (said[-400:] or "it ended with %s" % ended)
 
 
 def ask(command):
@@ -154,6 +217,25 @@ def run(args, say=print):
         listed += [network for network in args.protect if network not in listed]
     if args.actions:
         wanted["actions"] = args.actions
+    if args.agent_api or args.agent_model or args.agent_key_file or args.agent_prices:
+        section = wanted.setdefault("agent", {})
+        for name, value in (("api", args.agent_api), ("model", args.agent_model), ("key_file", args.agent_key_file),
+                            ("usd_per_million", args.agent_prices)):
+            if value:
+                section[name] = value
+        if "api" not in section or "model" not in section:
+            raise ValueError("the agent needs --agent-api, the address of an OpenAI-compatible API, and "
+                             "--agent-model, the model's name")
+    section = wanted.get("agent")
+    if isinstance(section, dict) and (section.get("shell") or [SANDBOX])[0] == SANDBOX:
+        # Sandbox words that start with another program are the operator's and stay. The ones from here are
+        # written anew on every run, like nginx's files, so that a change to them reaches a host that has them.
+        if shutil.which(SANDBOX):
+            section["shell"] = sandbox(sys.prefix)
+        elif not section.get("shell"):
+            raise OSError('the agent\'s commands are confined with systemd-run, and this machine has none. '
+                          'Write the "agent" section of %s by hand, with a "shell" of your own: see The agent '
+                          'in the README' % profile_file)
     profile = gate.check_profile(wanted)
 
     # nginx, if this machine has one.
@@ -206,6 +288,16 @@ def run(args, say=print):
         # The profile may come to hold a webhook's secret address.
         write_if_changed(profile_file, json.dumps(wanted, indent=2) + "\n", 0o600)
     say("profile: %s, %s" % (profile_file, "actions on" if profile["actions"] == "on" else "shadow mode"))
+    if "agent" in profile:
+        wrong = try_sandbox(profile["agent"]["shell"], str(state))
+        if wrong:
+            say("agent: its sandbox was tried. %s" % (wrong[0].upper() + wrong[1:]))
+            todo.append('Put the agent\'s sandbox right, which is "shell" in the "agent" section of %s. What '
+                        'came of trying it is above.' % profile_file)
+        else:
+            say("agent: %s at %s, each of its commands confined to its own folder%s"
+                % (profile["agent"]["model"], profile["agent"]["api"],
+                   " by systemd" if profile["agent"]["shell"][0] == SANDBOX else ""))
 
     # The service.
     earlier = sensor_logs(unit_file.read_text()) if unit_file.exists() else {}
@@ -267,4 +359,10 @@ def run(args, say=print):
             say("  %d. %s" % (number, what))
     else:
         say("\nNothing is left to do.")
+    if "agent" not in profile and access_log and shutil.which(SANDBOX):
+        # Not a step: hlin's rules run without it, and a model costs money.
+        say("\nIf you want a model to look into what the rules cannot settle, name one. Its API is one that speaks "
+            "OpenAI's chat protocol, a provider's or your own:\n"
+            "        hlin setup --agent-api https://api.openai.com/v1 --agent-model NAME "
+            "--agent-key-file %s/model.key --agent-prices IN CACHED OUT" % state)
     return todo

@@ -974,6 +974,13 @@ def main():
     first.add_argument("--ssl-log", metavar="FILE",
                        help="Zeek's ssl.log from the sensor, for the handshake check; kept on later runs, "
                             "and '' drops it")
+    first.add_argument("--agent-api", metavar="URL",
+                       help="give hlin an agent: the address of an OpenAI-compatible chat API, a provider's or "
+                            "your own; kept on later runs, like the three below")
+    first.add_argument("--agent-model", metavar="NAME", help="the model the agent runs on")
+    first.add_argument("--agent-key-file", metavar="FILE", help="a file with the API's key, if it wants one")
+    first.add_argument("--agent-prices", nargs=3, type=float, metavar=("IN", "CACHED", "OUT"),
+                       help="the model's prices in dollars for a million tokens, which the spending limits need")
     first.add_argument("--nginx-dir", default=nginx.USUAL_FOLDER,
                        help="folder for the files nginx reads (default %s)" % nginx.USUAL_FOLDER)
     first.add_argument("--state-dir", default=setup.STATE_FOLDER,
