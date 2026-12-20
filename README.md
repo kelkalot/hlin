@@ -17,6 +17,8 @@ The design is in [DESIGN.md](DESIGN.md). It is being built in the order given th
 - A first response through nginx: slow an address or block it, and refuse the TLS client of an attacker who changes address, inside fixed bounds. A block can go to the machine's firewall as well, through nftables.
 - A dashboard that shows the flagged addresses and the actions, with an undo button, and alerts to a webhook.
 
+The centre of the design is not built yet. It is an agent: a model in a free loop with one shell tool, after [FreeHand](https://github.com/microsoft/FreeHand), that looks into what fixed rules cannot settle, asks for actions inside the same bounds and writes new checks while an attack runs. Everything in the list above is fixed rules. The agent will stand on them, and they are what runs when no model can be reached. An attacker who reads this repository can dress its requests to get past them: with a browser's name and a browser's headers on every request, the rules act in 6 of the 25 recorded runs, where they acted in 17 as recorded ([Replays and other logs](#replays-and-other-logs)). That is the case the agent is for, and it is being built next.
+
 ## Install
 
 From a clone of this repository, as root:
@@ -599,4 +601,4 @@ For this work the following agents and models were used:
 - **OpenAI's Daybreak Blue models `gpt-5.4` and `gpt-5.4-mini`.** They were ARTEX's model in eleven runs, which is the attacker's side of the range.
 - **`qwen3.6:35b-a3b` and `qwen3:14b`**, on a local Ollama. They were ARTEX's model in the other 15 runs. The first was also the assistant with a fetch tool and the judge above.
 
-Hlín itself calls no model when it runs. Its checks and its playbook are fixed rules in Python, and it needs no API key. The models above were used to build it and to test it. The design also has an [agent](DESIGN.md#agent), a model that looks into what the rules flag, and that part is not built.
+Hlín as it stands calls no model when it runs. What is built is the fixed rules, in Python, and they need no API key. The models above were used to build it and to test it. The [agent](DESIGN.md#agent) at the centre of the design, a model that investigates and asks for actions, is not built.

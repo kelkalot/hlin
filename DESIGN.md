@@ -6,7 +6,7 @@ Status: agreed on 2026-12-18 and being built in the order given below. The [READ
 
 Hlín defends against attacks run by LLM agent frameworks, starting with [ARTEX][artex]. It detects an agent-driven attack, slows it, feeds it false leads and contains it. It runs on the systems it protects and acts only on those systems.
 
-It is built to be deployed. The design has it run with a hosted frontier model, with a local open-weights model, or with no model at all. What is built so far uses no model.
+At its centre is an agent: a model in a free loop after [FreeHand][freehand], on a hosted frontier model or a local open-weights one. Fixed rules run under it, and go on running when no model can be reached. It is built to be deployed. What is built so far is those rules, and uses no model.
 
 ## What we know about ARTEX
 
@@ -78,7 +78,7 @@ From public reporting, which we have not checked ourselves:
 
 ## Rules the design follows
 
-1. **It works with the model off.** Model APIs go down and budgets run out, and an attacker can open thousands of sessions to run up the defender's model bill. Canaries, the detector and a fixed playbook work alone. The agent adds to them.
+1. **The agent is the core, and the rules work without it.** A fixed rule is predictable. An attacker who reads this repository can dress its requests to pass, and the replays in the range show how far that goes: 17 of 25 recorded runs acted on as recorded, 6 with a browser's name and headers on every request. What the rules cannot settle goes to the agent. Model APIs go down and budgets run out, and an attacker can open thousands of sessions to run up the defender's model bill, so canaries, the detector and a fixed playbook also work alone.
 2. **The agent is free inside a hard boundary.** It reads text the attacker wrote, so it gets no credentials and no way to act except by asking the gate.
 3. **It acts only on your systems.** See [Where the line is](#where-the-line-is).
 4. **Automatic actions have limits.** An attacker who knows the tool acts on its own can aim it at the defender.
@@ -292,6 +292,8 @@ The second run had the refusal off and a seven-minute limit. Hlín blocked 16 ad
 5. Cloud accounts module, with its own range.
 6. Internal network module, with its own range.
 7. Other frameworks: CyberStrikeAI, PentAGI, HexStrike.
+
+Steps 1 and 2 are built. Of step 3 the decoy routes, the challenge and the approval mode are not, and setup runs without the agent. Step 4 is next, and nothing of it exists yet.
 
 ## Open questions
 
