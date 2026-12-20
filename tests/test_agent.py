@@ -1549,6 +1549,35 @@ class TheWatcher(unittest.TestCase):
         # The command the model was given the logs for ran on a copy with the request in it.
         self.assertIn("norma/0.4", Path(folder, sorted(os.listdir(folder))[0], "access.log").read_text())
 
+    def test_what_the_operator_writes_about_the_site_while_it_runs_is_in_the_next_task(self):
+        api = FakeApi([call("ls")], "The first is done.", [call("cat site.txt")], "The second is done.")
+        self.addCleanup(api.close)
+        self.log(when=time.time())
+        with open(self.profile, "w") as handle:
+            json.dump({"actions": "shadow", "agent": {"api": api.url, "model": "some-model", "shell": ["sh", "-c"],
+                                                      "patrol_seconds": 0}}, handle)
+        watcher = subprocess.Popen(
+            [sys.executable, "-m", "hlin", "watch", "--access-log", self.access, "--from-start",
+             "--profile", self.profile], cwd=str(REPO), stdout=subprocess.PIPE, text=True)
+        self.addCleanup(watcher.stdout.close)
+        self.addCleanup(watcher.kill)
+        for line in watcher.stdout:
+            if "The first is done." in line:
+                Path(self.folder.name, "site.txt").write_text("203.0.113.10 is our monitor.\n")
+                self.log(src="203.0.113.10", when=time.time())
+            if "The second is done." in line:
+                break
+        watcher.send_signal(signal.SIGTERM)
+        self.assertEqual(watcher.wait(timeout=10), 0)
+        self.assertNotIn("site.txt", api.got[0]["messages"][0]["content"])
+        self.assertIn("  site.txt   ", api.got[2]["messages"][0]["content"])
+        self.assertIn("203.0.113.10 is our monitor.", api.got[3]["messages"][-1]["content"])
+        folder = os.path.join(self.folder.name, "agent")
+        first, = [name for name in os.listdir(folder) if name.endswith("-203.0.113.9")]
+        second, = [name for name in os.listdir(folder) if name.endswith("-203.0.113.10")]
+        self.assertFalse(os.path.exists(os.path.join(folder, first, "site.txt")))
+        self.assertEqual(Path(folder, second, "site.txt").read_text(), "203.0.113.10 is our monitor.\n")
+
     def test_the_dashboard_shows_what_the_agent_did_and_the_modules_there_are(self):
         api = FakeApi([call("echo 'slow 203.0.113.9 came with an agent library' >> asks")], "Slowed 203.0.113.9.")
         self.addCleanup(api.close)
