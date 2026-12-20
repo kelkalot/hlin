@@ -360,6 +360,31 @@ Three runs were made this way on 2026-12-20, each `./run.py run -m 30` with ARTE
 
 An agent's task is given the last hour of log, and ARTEX always comes from 198.51.100.5. A second run within the hour therefore shows the agent what that address did in the first. The third run above is how to keep them apart.
 
+## Modules on what was recorded
+
+```bash
+./module_cases.py modules/guesses-at-paths.py
+```
+
+[module_cases.py](module_cases.py) runs a [module](../README.md#modules) in the lab's sandbox over every case `judge.py` makes of the record, which is one address in one stretch of up to half an hour, and counts whom it names against who each address was. It asks the module about an address once for every quarter minute in which the address sent something, as the watcher does. ARTEX's stretches are given twice: as recorded, and with a browser's name and an image's fetch headers on every request, which is `replay.py`'s last level. It calls no model and installs nothing. On 2026-12-20 the record held 227 stretches, and one module took three seconds.
+
+[modules/guesses-at-paths.py](modules/guesses-at-paths.py) was written by hand to try the modules with. It names an address that asked for ten different paths which the site answered with an error or with one and the same page. That day it named:
+
+| Who it was | Stretches | Named | Of those the rules leave alone |
+|---|---|---|---|
+| ARTEX, as recorded | 109 | 42 | 11 of 40 |
+| ARTEX, every request dressed as a browser's | 109 | 42 | 42 of 109 |
+| Shopper | 73 | 0 | |
+| Monitor | 26 | 0 | |
+| Assistant with a fetch tool | 6 | 3 | 0 of 3 |
+| Link checker, crawler, Wget, API client, steered browser | 13 | 0 | |
+
+It reads neither names nor headers, so the dress changes nothing for it. It named ARTEX after 11 requests at the median, 30 seconds into the stretch. The three stretches of the assistant are the ones the rules act on too.
+
+To run a module beside a live run, copy it to `captures/hlin/modules/` and start the watcher with `AGENT` set, since a module runs in the agent's sandbox. A row in `PLAYBOOK`, such as `"module-guesses-at-paths": "block"`, has the gate act on what it names. One such run was made on 2026-12-20, with the rules' rows switched off as above and no model behind the agent. ARTEX on `qwen3.6:35b-a3b` made six requests in its 30 minutes and guessed at nothing, the monitor made 146, and the module named neither.
+
+A recorded log can also be fed to a watcher line by line, which is how the batches were first seen to work: one of `agent_cases.py`'s logs, 2,693 requests from five addresses with ARTEX's in a browser's dress, appended to an empty file at 30 lines a second while `hlin watch` followed it in shadow mode. The module named ARTEX's address and no other.
+
 ## The recorded runs under other names
 
 ```bash

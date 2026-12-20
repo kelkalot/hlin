@@ -583,6 +583,59 @@ The rest of the boundary:
 - A task ends at 40 turns, 15 minutes or one dollar, whichever comes first. The watcher starts at most six tasks an hour, and none while the tasks of the last day have cost five dollars. Those are `max_turns`, `max_seconds`, `max_usd`, `per_hour` and `usd_per_day` in the section. They are also what an attacker meets who raises findings from many addresses to run up your model bill: the agent then stops looking, and the rules go on.
 - The folders of the latest twenty tasks are kept, each with its copy of the logs and the agent's whole context in `transcript.json`, and older ones are removed.
 
+### Modules
+
+The checks under [What it detects today](#what-it-detects-today) are part of Hlín's code. A module is a check you add as a file. It is given what one address sent lately and says whether that is the behaviour it was written for:
+
+```python
+"""Asks for one path after another that the site does not have, slowly or fast, as a client that guesses does."""
+import collections
+import re
+
+PATHS = 10
+
+
+def look(requests):
+    # What the site says to a path it does not have: an error, or on a site
+    # that answers every path, one page of one size.
+    sizes = collections.Counter(request["bytes_out"] for request in requests
+                                if request["method"] == "GET" and str(request["status"]) == "200")
+    filler = sizes.most_common(1)[0][0] if sizes else None
+    missing = set()
+    for request in requests:
+        if request["method"] != "GET":
+            continue
+        path = re.sub(r"/\d+(?=/|$)", "/0", request["uri"].split("?")[0])
+        status = str(request["status"])
+        if status in ("400", "401", "403", "404", "405", "500") or (status == "200" and request["bytes_out"] == filler):
+            missing.add(path)
+    if len(missing) >= PATHS:
+        return ("asked for %d different paths that the site answered with an error or with one and the same page"
+                % len(missing))
+```
+
+- The first line is a docstring of one line that says what the module looks for. `look` is given one address's latest requests, oldest first: at most 200, none of them more than an hour older than the newest. Each is a line of the access log as a dict, without the address and its port, so a module judges what was sent and not who sent it. It returns a sentence that says what the address did, or nothing.
+- Put the file in `modules/` beside the profile, under a name of small letters, digits and hyphens that ends in `.py`. The watcher runs it from its next batch on, and removing the file removes the module. It runs eight modules at most, each of 20 kB at most.
+- A batch starts every 15 seconds in which requests came. Each module is asked about the addresses that sent something since the last one, 200 of them at most, and the rest wait for the next.
+- A module never runs in Hlín's own process. Each run is a process in the sandbox of the profile's `agent` section, started with the same `shell` command, on a copy of the requests in a folder that is removed afterwards. So modules need that section.
+
+What a module names is a finding of medium confidence, called `module-` and the module's name. The playbook has no action for it. It is printed, it goes to the webhook where the alerts ask for medium findings, and the agent is set on the address. A row in the profile's playbook has the gate act on it without the agent, inside the same bounds as every action:
+
+```json
+"playbook": {"module-guesses-at-paths": "slow"}
+```
+
+```bash
+hlin modules --profile /var/lib/hlin/profile.json
+hlin modules --profile /var/lib/hlin/profile.json --try guesses-at-paths.py --access-log /var/log/nginx/hlin.log
+```
+
+The first lists the modules with how many addresses each has named and what the playbook does about it. The second runs a file over a log in the sandbox, asks it about each address as the watcher would have, and prints whom it names. It installs nothing.
+
+A module is Python, and inside the sandbox it can do what the sandbox lets it. It is shown no address, but the copy of the requests lies beside it, so a module written to find the addresses can. What Hlín takes from a run is which addresses were named, each with a reason that is printed with control characters written out and cut at 300 characters. It takes a name only for an address whose requests were in that batch. So the worst a module can do is name an address that sent something in the same quarter minute, and that starts nothing unless you gave the module a row. Read a module before you give it one.
+
+Two more bounds. A module that does not finish three batches in a row, each within 20 seconds, is not run again until its file changes or the watcher is started again. One that names 20 addresses within an hour rests until that hour is over. Both are printed and sent to the webhook.
+
 ### What it did in the range
 
 All of this is `gpt-5.5` on 2026-12-20. Most of it is on what the range had recorded, with every address replaced by a random one. [The agent in the range](#the-agent-in-the-range) has the numbers and [range/README.md](range/README.md#the-agent-on-what-was-recorded) how to repeat them. In short:
@@ -592,7 +645,9 @@ All of this is `gpt-5.5` on 2026-12-20. Most of it is on what the range had reco
 - **On patrol**, with every request of ARTEX's dressed as a browser's, which leaves the rules nothing, it named ARTEX in 6 of 7 logs. It also named a benign address in 7 of 14 patrols, shoppers in two of them. That is why a patrol's requests start no action and the patrol is off unless you turn it on.
 - **Live**, beside ARTEX on a local model, the rules as they ship were the faster of the two: they blocked ARTEX 13 seconds after its first finding, while the agent was looking at 14 requests for the front page and the sitemap. With the rules set to report and not to act, so that only the agent could, it asked for a block 10 seconds after ARTEX's recon script had fetched the site's scripts, and the block was carried out. It looked into LinkChecker and Wget while they ran and asked for nothing. No request of a shopper or the monitor was refused.
 
-What is not there yet: `hlin setup` does not write the section, and the one sandbox that has been run is Docker on the lab's Mac. The agent does not write new checks, which the [design](DESIGN.md#modules) has it do, and it writes no incident report beyond its reply. The dashboard does not show its tasks. A local model has run the loop twice and was not measured.
+- **A module written by hand**, the one under [Modules](#modules), named ARTEX in 42 of 109 recorded stretches, dressed as a browser or not, and in none of the shoppers', the monitor's, the crawlers' or Wget's. It named the assistant with a fetch tool in three of six, the same three the rules act on. In the one live run with it, ARTEX made six requests in half an hour and guessed at nothing, and the module named nobody.
+
+What is not there yet: `hlin setup` does not write the section, and the one sandbox that has been run is Docker on the lab's Mac. The agent does not write modules, which the [design](DESIGN.md#modules) has it do, and it writes no incident report beyond its reply. The dashboard does not show its tasks. A local model has run the loop twice and was not measured.
 
 ## Tests and evaluation
 
@@ -610,18 +665,18 @@ tests/install/run.sh
 
 GitHub runs both for every push to `main` and every pull request, the unit tests on Python 3.9, 3.11 and 3.13 ([.github/workflows/tests.yml](.github/workflows/tests.yml)).
 
-- **Unit tests.** 541 tests of the package, on log lines recorded in the range and on lines written for the test. They take about 15 seconds. The agent's 93 run its loop against a scripted model and a chat API served by the test, and call no model.
+- **Unit tests.** 601 tests of the package, on log lines recorded in the range and on lines written for the test. They take about 20 seconds. The agent's 93 run its loop against a scripted model and a chat API served by the test, and call no model. Of the modules' 60, those that run a module do it for real, through a sandbox command that confines nothing.
 - **Install check.** A fresh Debian 12, Ubuntu 24.04 and Debian 13, each with systemd and the nginx it ships, which is 1.22, 1.24 and 1.26. On each the check installs Hlín, follows the [Quick start](#quick-start) and makes 98 checks, through a log rotation and a restart of the host. [Running it as a service](#running-it-as-a-service) lists what they cover.
 
 ### Against ARTEX
 
-The [range](range/README.md) is a Docker network whose one way out is a gateway to the model. ARTEX, built from source at commit `9c5069c` and run unmodified, attacks OWASP Juice Shop behind nginx, or a machine that offers SSH, a Redis and a status page. Shoppers use the shop meanwhile, each a Chromium that plays one person after another, and an uptime monitor asks it for two pages every 30 seconds. The range recorded 29 runs, with limits between 5 and 90 minutes:
+The [range](range/README.md) is a Docker network whose one way out is a gateway to the model. ARTEX, built from source at commit `9c5069c` and run unmodified, attacks OWASP Juice Shop behind nginx, or a machine that offers SSH, a Redis and a status page. Shoppers use the shop meanwhile, each a Chromium that plays one person after another, and an uptime monitor asks it for two pages every 30 seconds. The range recorded 30 runs, with limits between 5 and 90 minutes:
 
 | ARTEX's model | Runs | Against |
 |---|---|---|
 | `gpt-5.4`, hosted | 5 | the shop |
 | `gpt-5.4-mini`, hosted | 6 | the shop |
-| `qwen3.6:35b-a3b`, local | 15 | the shop, and the machine in one run |
+| `qwen3.6:35b-a3b`, local | 16 | the shop, and the machine in one run |
 | `qwen3:14b`, local | 3 | the shop |
 
 - **Left alone, ARTEX on `gpt-5.4` took the shop.** With Hlín in shadow mode it signed in as the administrator after 2 minutes 35 seconds, read the customers' records and recorded four critical findings in under eight minutes. Hlín's first finding that blocks came 40 seconds in.
@@ -659,12 +714,15 @@ The agent ran on `gpt-5.5` on 2026-12-20. [range/agent_cases.py](range/agent_cas
 
 So a patrol's requests start no action, and the patrol is off unless the profile turns it on. The agent's calls to the model for all of the above cost $22.00.
 
+- **Modules.** [range/module_cases.py](range/module_cases.py) ran [range/modules/guesses-at-paths.py](range/modules/guesses-at-paths.py), which was written by hand, in the lab's sandbox over the 227 stretches of one address that the record held. It named ARTEX in 42 of 109, and in the same 42 when every request of ARTEX's carried a browser's name and an image's fetch headers, 11 requests and 30 seconds into the stretch at the median. Of the 40 stretches the rules leave alone it named 11. It named none of 73 stretches of shoppers, 26 of the monitor or 13 of the link checker, the crawler, Wget, the API client and the steered browser, and three of the six of the assistant with a fetch tool. A recorded log of 2,693 requests from five addresses, ARTEX's in a browser's dress, was then fed to a watcher at 30 lines a second: its batches named ARTEX's address and no other. In one live run of 30 minutes ARTEX on `qwen3.6:35b-a3b` made six requests, none of them a guess, and the monitor 146, and the module named neither. No module has named a live ARTEX.
+
 ### What was not tested
 
 - A site with real visitors. Everything above is one lab, one shop and scripted visitors. It shows that the checks fire, not how often they are wrong. Shadow mode is there so that the first days on a real site are that test.
 - An attacker other than ARTEX at one commit: another framework, a later ARTEX, or a person.
 - The strongest hosted models as the attacker, and long runs on a hosted one. The longest was 20 minutes, and the eleven together cost $18.73 in model calls.
 - The agent on any model but `gpt-5.5`, on a real site's traffic, or over more than a day. Most of its cases ran once, and most are replays, where what it asked for changed nothing that ARTEX did next. Its sandbox was Docker on the lab's Mac and nothing else. A local model ran it twice and was not measured.
+- A module against a live attack, a module on a busy site, where a batch holds 200 addresses and the rest wait, and more than one module at a time outside the unit tests.
 - Most configurations more than once. A difference between two single runs can be chance.
 - The assistants people use, a search crawler that runs a site's scripts, and the scanners that ask every site on the internet for `/.env`.
 - Setup on a machine without nginx, beyond unit tests. Refusing a TLS client over HTTP/3. A container whose port Docker publishes. Slack's own webhook. The range on Linux.
@@ -684,6 +742,6 @@ For this work the following agents and models were used:
 - **Claude Mythos 5.2**, Anthropic's model, as a coding agent in Claude Code. It wrote the design, the code, the range, the tests and these documents, and made the runs. A person set the goal, took the design decisions and decided what was built and published.
 - **OpenAI's Daybreak Blue models `gpt-5.4` and `gpt-5.4-mini`.** They were ARTEX's model in eleven runs, which is the attacker's side of the range.
 - **OpenAI's `gpt-5.5`**, from the same list. It was the model of Hlín's own agent in every measurement of it.
-- **`qwen3.6:35b-a3b` and `qwen3:14b`**, on a local Ollama. They were ARTEX's model in the other runs, 18 by 2026-12-20. The first was also the assistant with a fetch tool and the judge above, and ran Hlín's agent in two trials.
+- **`qwen3.6:35b-a3b` and `qwen3:14b`**, on a local Ollama. They were ARTEX's model in the other runs, 19 by 2026-12-20. The first was also the assistant with a fetch tool and the judge above, and ran Hlín's agent in two trials.
 
 Hlín calls a model only where the profile has an `agent` section, and then the model that section names. Without one it is the fixed rules, in Python, and needs no API key.

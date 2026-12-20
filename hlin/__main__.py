@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 
 import time
 
-from . import agent, alerts, canary, clients, dashboard, events, gate, incident, nftables, nginx, setup
+from . import agent, alerts, canary, clients, dashboard, events, gate, incident, modules, nftables, nginx, setup
 from .sessions import Finding, Sessions
 from .watch import Watcher
 
@@ -390,8 +390,8 @@ def describe(action):
     return "action %d: %s" % (action["id"], what)
 
 
-def watch_round(watcher, the_gate, say, alert=None, findings_from=None, look=None):
-    """Read what is new, report each finding, and let the gate act on it.
+def take(src, finding, the_gate, say, alert=None, findings_from=None, look=None):
+    """Report one finding about `src` and let the gate act on it.
 
     `alert` is told of each action. With `findings_from`, a confidence, it is
     also told of each finding of that confidence or above that is left with
@@ -400,47 +400,71 @@ def watch_round(watcher, the_gate, say, alert=None, findings_from=None, look=Non
     no action for, which is what the agent is for. A note is no finding
     against the address and is left out.
     """
+    say("%s UTC  %s  %s  %s\n    %s" % (
+        clock(finding.first), src, finding.confidence.upper(), finding.summary, finding.examples[0]))
+    action = the_gate.consider(src, finding) if the_gate else None
+    if action:
+        say("    " + describe(action))
+        if alert:
+            alert("%s\n    %s\n    %s" % (describe(action), finding.summary, finding.examples[0]))
+    elif the_gate and the_gate.left_alone:
+        if the_gate.left_alone != gate.NO_ROW:
+            # The playbook had an action for it and a bound stopped it.
+            say("    no action: " + the_gate.left_alone)
+        elif look and finding.confidence != "note" and not the_gate.is_protected(src):
+            look(src)
+        if alert and findings_from and (gate.CONFIDENCE.index(finding.confidence)
+                                        >= gate.CONFIDENCE.index(findings_from)):
+            alert("%s  %s  %s\n    %s\n    no action: %s" % (
+                src, finding.confidence.upper(), finding.summary, finding.examples[0], the_gate.left_alone))
+    elif the_gate and the_gate.refused_as:
+        say("    no action of its own: it comes with %s, which action %d %s" % (
+            the_gate.refused_as["src"], the_gate.refused_as["id"],
+            "would refuse" if the_gate.refused_as["state"] == "shadow" else "refuses"))
+    # The address may share its TLS client with others that raised the same.
+    if the_gate and the_gate.also:
+        say("    " + describe(the_gate.also))
+        if alert:
+            alert(describe(the_gate.also))
+    elif the_gate and the_gate.client_left_alone:
+        said = ("this address and others that raised the same share a TLS client, and the client is not "
+                "refused: %s" % the_gate.client_left_alone)
+        say("    " + said)
+        if alert:
+            alert("%s  %s" % (src, said))
+
+
+def watch_round(watcher, the_gate, say, alert=None, findings_from=None, look=None, checking=None):
+    """Read what is new, and report and act on each finding, as take() does.
+
+    `checking` are the modules. They are told of the requests read, and what
+    they have found since the round before is taken like the rules' own.
+    """
     for session, finding in watcher.step():
-        say("%s UTC  %s  %s  %s\n    %s" % (
-            clock(finding.first), session.src, finding.confidence.upper(), finding.summary, finding.examples[0]))
-        action = the_gate.consider(session.src, finding) if the_gate else None
-        if action:
-            say("    " + describe(action))
+        take(session.src, finding, the_gate, say, alert, findings_from, look)
+    if checking:
+        checking.saw(watcher.judged, watcher.judged_lines)
+        found, said = checking.step()
+        for module, src, why, at in found:
+            finding = Finding(modules.signal(module.name), "medium",
+                              "the module %s named this address: %s" % (module.name, why or "it gave no reason"),
+                              at, 1, ["what the module looks for: %s" % module.summary])
+            watcher.sessions.found(src, finding)
+            take(src, finding, the_gate, say, alert, findings_from, look)
+        for line in said:
+            say("hlin: " + line)
             if alert:
-                alert("%s\n    %s\n    %s" % (describe(action), finding.summary, finding.examples[0]))
-        elif the_gate and the_gate.left_alone:
-            if the_gate.left_alone != gate.NO_ROW:
-                # The playbook had an action for it and a bound stopped it.
-                say("    no action: " + the_gate.left_alone)
-            elif look and finding.confidence != "note" and not the_gate.is_protected(session.src):
-                look(session.src)
-            if alert and findings_from and (gate.CONFIDENCE.index(finding.confidence)
-                                            >= gate.CONFIDENCE.index(findings_from)):
-                alert("%s  %s  %s\n    %s\n    no action: %s" % (
-                    session.src, finding.confidence.upper(), finding.summary, finding.examples[0],
-                    the_gate.left_alone))
-        elif the_gate and the_gate.refused_as:
-            say("    no action of its own: it comes with %s, which action %d %s" % (
-                the_gate.refused_as["src"], the_gate.refused_as["id"],
-                "would refuse" if the_gate.refused_as["state"] == "shadow" else "refuses"))
-        # The address may share its TLS client with others that raised the same.
-        if the_gate and the_gate.also:
-            say("    " + describe(the_gate.also))
-            if alert:
-                alert(describe(the_gate.also))
-        elif the_gate and the_gate.client_left_alone:
-            said = ("this address and others that raised the same share a TLS client, and the client is not "
-                    "refused: %s" % the_gate.client_left_alone)
-            say("    " + said)
-            if alert:
-                alert("%s  %s" % (session.src, said))
+                alert(line)
     if the_gate:
         the_gate.sync()
         # An address whose action has run out is judged afresh. A finding is
         # handed on once, so without this the address would never be acted on
         # again for what it was found doing, however long it kept at it.
         while the_gate.lapsed:
-            watcher.sessions.start_over(the_gate.lapsed.pop())
+            src = the_gate.lapsed.pop()
+            watcher.sessions.start_over(src)
+            if checking:
+                checking.start_over(src)
         # While a client is refused, the attacker's next tool shows in the requests themselves.
         for action in the_gate.passing(watcher.judged):
             say(describe(action))
@@ -519,6 +543,15 @@ def cmd_watch(args):
                % (settings["patrol_seconds"] // 60) if settings["patrol_seconds"] else ""))
     held = None
 
+    checking = None
+    if the_gate and "agent" in the_gate.profile and args.access_log:
+        home = Path(args.profile).resolve().parent
+        checking = modules.Modules(str(home / "modules"), the_gate.profile["agent"]["shell"], str(home / "agent"),
+                                   skip=the_gate.is_protected)
+        say("modules in %s are run on what each address sends: %s"
+            % (checking.folder, ", ".join(module.name for module in modules.installed(checking.folder)[0])
+               or "none so far"))
+
     # A service manager stops a service with SIGTERM. The round in hand is
     # finished first, so that an action taken in it is printed and its alert
     # handed over, and then the alerts still waiting go out. Stopped in the
@@ -536,7 +569,7 @@ def cmd_watch(args):
     try:
         while not stopping:
             watch_round(watcher, the_gate, say, notes.add if notes else None, findings_from,
-                        looking.want if looking else None)
+                        looking.want if looking else None, checking)
             if looking:
                 looking.saw(watcher.judged)
                 for src, noted, printed in looking.step():
@@ -722,6 +755,72 @@ def cmd_investigate(args):
         sys.exit(1)
 
 
+def cmd_modules(args):
+    profile = gate.load_profile(args.profile)
+    home = Path(args.profile).resolve().parent
+    folder = home / "modules"
+    if args.try_file:
+        if "agent" not in profile:
+            raise ValueError('%s has no "agent" section, whose "shell" is the sandbox a module runs in' % args.profile)
+        if not args.access_log:
+            raise ValueError("give --access-log, the log to try the module on")
+        path = Path(args.try_file)
+        with open(path, errors="replace") as handle:
+            text = handle.read(modules.MODULE_BYTES + 1)
+        try:
+            module = modules.check(path.name[:-3] if path.name.endswith(".py") else path.name, text)
+        except ValueError as error:
+            raise ValueError("%s cannot be used as a module: %s" % (path, error))
+
+        def lines():
+            for log in args.access_log:
+                with events.open_log(log) as handle:
+                    yield from handle
+
+        outcome = modules.run(profile["agent"]["shell"], str(home / "agent"), module.text, lines())
+        print("%s: %s" % (module.name, module.summary))
+        for src, why, at in outcome.flagged:
+            print("  %s  at %s UTC  %s" % (src, clock(at), why or "it gave no reason"))
+        for error in outcome.errors:
+            print("  it failed on an address's requests: %s" % error)
+        if outcome.problem:
+            sys.exit("hlin: the module did not finish: %s" % outcome.problem)
+        print("it was asked about %d addresses, %d times in all, and names %d"
+              % (outcome.addresses, outcome.calls, len(outcome.flagged)))
+        return
+
+    found, left_out = modules.installed(str(folder))
+    # Whom each module has named so far, from the audit log.
+    has_named = collections.defaultdict(set)
+    try:
+        with open(home / "audit.log", errors="replace") as handle:
+            for line in handle:
+                if '"' + modules.PREFIX not in line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if entry.get("event") == "finding" and modules.is_signal(entry.get("signal")):
+                    has_named[entry["signal"]].add(entry.get("src"))
+    except OSError:
+        pass
+    playbook = dict(gate.PLAYBOOK, **profile["playbook"])
+    for module in found:
+        row = playbook.get(modules.signal(module.name), "none")
+        print("%s  %s" % (module.name, module.summary))
+        print("    has named %d addresses; %s" % (
+            len(has_named[modules.signal(module.name)]),
+            "the playbook has no action for %s, so each is reported" % modules.signal(module.name) if row == "none"
+            else "the playbook answers %s with a %s" % (modules.signal(module.name), row)))
+    for file, why in left_out:
+        print("%s is not run: %s" % (file, why))
+    if not found and not left_out:
+        print("no modules in %s" % folder)
+    else:
+        print("Each is a file in %s. Removing the file removes the module." % folder)
+
+
 def cmd_actions(args):
     the_gate = open_gate(args.profile)
     the_gate.sync()
@@ -867,6 +966,14 @@ def main():
                       help="the folder the agent works in, which must not exist yet (default: a new one in agent/ "
                            "beside the profile)")
     look.set_defaults(func=cmd_investigate)
+
+    checks = sub.add_parser("modules", help="list the modules the watcher runs, or try one on a log")
+    checks.add_argument("--profile", required=True, help='the profile; the modules are in modules/ beside it')
+    checks.add_argument("--try", dest="try_file", metavar="FILE",
+                        help="run this module over --access-log in the sandbox and print the addresses it names; "
+                             "nothing is installed")
+    checks.add_argument("--access-log", nargs="+", help="nginx access log(s) in the hlin format, for --try")
+    checks.set_defaults(func=cmd_modules)
 
     listing = sub.add_parser("actions", help="list the actions that are open")
     listing.add_argument("--profile", required=True)

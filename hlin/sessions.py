@@ -316,6 +316,12 @@ class Sessions:
         fresh, session.fresh = session.fresh, []
         return [(session, finding) for finding in fresh]
 
+    def found(self, src, finding):
+        """Put a finding that came from outside these rules, such as a module's, with the address's own."""
+        session = self.by_src.get(src)
+        if session is not None:
+            session.findings.setdefault(finding.signal, finding)
+
     def start_over(self, src):
         """Forget what `src` has done, so that what it does next is judged as a newcomer's is.
 

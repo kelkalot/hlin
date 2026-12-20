@@ -18,7 +18,7 @@ import subprocess
 import time
 from contextlib import contextmanager
 
-from . import agent, artex, clients
+from . import agent, artex, clients, modules
 from .alerts import check as check_webhook
 from .sessions import SIGNALS
 
@@ -48,9 +48,11 @@ PLAYBOOK = {
     "agent-block": "block",
 }
 STRENGTH = {"slow": 1, "block": 2}
-# Every finding a playbook can have a row for: the checks' and the agent's.
+# Every finding a playbook can have a row for: the checks' and the agent's,
+# and beside these what a module names, as "module-" and the module's name.
 # What the agent asks for after a patrol has no row unless a profile gives it
 # one. In the range it asked for shoppers to be blocked, so it is reported.
+# A module's finding has none either: a model wrote the module.
 ROWS = SIGNALS + tuple(agent.SIGNALS.values()) + tuple(agent.PATROL_SIGNALS.values())
 # The one finding a User-Agent settles by itself: a mark that ARTEX's own
 # tools carry and nothing else does.
@@ -135,8 +137,9 @@ def check_profile(given):
     if profile["moving_client"] not in ("block", "none"):
         raise ValueError('profile "moving_client" must be "block" or "none"')
     for signal, kind in profile["playbook"].items():
-        if signal not in ROWS:
-            raise ValueError('the profile\'s "playbook" names "%s"; the signals are %s' % (signal, ", ".join(ROWS)))
+        if signal not in ROWS and not modules.is_signal(signal):
+            raise ValueError('the profile\'s "playbook" names "%s"; the signals are %s, and "%s" with the name of '
+                             'a module' % (signal, ", ".join(ROWS), modules.PREFIX))
         if kind not in ("slow", "block", "none"):
             raise ValueError('the profile\'s "playbook" can map a signal to "slow", "block" or "none", not "%s"' % kind)
     if "alerts" in profile:
