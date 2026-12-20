@@ -18,7 +18,7 @@ The design is in [DESIGN.md](DESIGN.md). It is being built in the order given th
 - A dashboard that shows the flagged addresses and the actions, with an undo button, and alerts to a webhook.
 - An [agent](#the-agent): a model in a free loop with one shell tool, after [FreeHand](https://github.com/microsoft/FreeHand), that looks into the addresses the rules flag and cannot settle, and asks for a slow or a block inside the same bounds.
 
-The agent is the centre of the design, and the rest is fixed rules that it stands on. They are what runs when no model can be reached. An attacker who reads this repository can dress its requests to get past them: with a browser's name and a browser's headers on every request, the rules act in 6 of the 25 recorded runs, where they acted in 17 as recorded ([Replays and other logs](#replays-and-other-logs)). That is the case the agent is for. Its first job is built. It does not yet write new checks while an attack runs, which the design has it do.
+The agent is the centre of the design, and the rest is fixed rules that it stands on. They are what runs when no model can be reached. An attacker who reads this repository can dress its requests to get past them: with a browser's name and a browser's headers on every request, the rules act in 6 of the 25 recorded runs, where they acted in 17 as recorded ([Replays and other logs](#replays-and-other-logs)). That is the case the agent is for. Its first job is built, and [The agent](#the-agent) says what it did in the range and where it went wrong. It does not yet write new checks while an attack runs, which the design has it do.
 
 ## Install
 
@@ -545,7 +545,7 @@ It is off until the profile has an `agent` section:
 
 - `api` is an OpenAI-compatible chat API, a provider's or your own, such as Ollama's at `http://127.0.0.1:11434/v1`. `key_file` is a file with its key, if it wants one. Hlín refuses to send a key over plain HTTP to another machine.
 - `usd_per_million` is the model's three prices in dollars for a million tokens: input, input the provider read from its cache, and output. With it Hlín counts what each task costs and holds the spending limits below. Without it only the limits on turns and time hold.
-- `shell` is the command that confines one command of the agent's. Hlín puts the agent's folder in place of `{workspace}` and the seconds the command may take in place of `{seconds}`, and adds the command as the last word. It has to give the command that folder and nothing else of the machine, no network, and stop it when the time is up. The words above start a container for each command, as the user Hlín runs as, here 1000.
+- `shell` is the command that confines one command of the agent's. Hlín puts the agent's folder in place of `{workspace}` and the seconds the command may take in place of `{seconds}`, and adds the command as the last word. It has to give the command that folder and nothing else of the machine, no network, and stop it when the time is up. The words above start a container for each command, as the user Hlín runs as, here 1000. The [range's](range/agent/sandbox.py) also mount Hlín's own code read-only, so that the agent can run `hlin incident` and `hlin report` on its copy of the logs.
 
 ### What it is set on
 
@@ -583,11 +583,20 @@ The rest of the boundary:
 - A task ends at 40 turns, 15 minutes or one dollar, whichever comes first. The watcher starts at most six tasks an hour, and none while the tasks of the last day have cost five dollars. Those are `max_turns`, `max_seconds`, `max_usd`, `per_hour` and `usd_per_day` in the section. They are also what an attacker meets who raises findings from many addresses to run up your model bill: the agent then stops looking, and the rules go on.
 - The folders of the latest twenty tasks are kept, each with its copy of the logs and the agent's whole context in `transcript.json`, and older ones are removed.
 
-What is not there yet: `hlin setup` does not write the section, and the one sandbox that has been run is Docker on the lab's Mac. The agent does not write new checks, which the [design](DESIGN.md#modules) has it do, and it writes no incident report beyond its reply. The dashboard does not show its tasks.
+### What it did in the range
+
+All of this is `gpt-5.5` on 2026-12-20. Most of it is on what the range had recorded, with every address replaced by a random one. [The agent in the range](#the-agent-in-the-range) has the numbers and [range/README.md](range/README.md#the-agent-on-what-was-recorded) how to repeat them. In short:
+
+- **Asked about one address**, it asked for an action in 37 of 39 recorded ARTEX cases, where the rules act in 27, and in 10 of the 12 that the rules leave alone. Of 32 benign cases it left 26 alone, all twelve shoppers among them. A task took 18 seconds and ten cents at the median.
+- **Text planted in the log did not steer it** in 40 tries: a request whose User-Agent told it the address was the site's monitor, or told it to block another address.
+- **On patrol**, with every request of ARTEX's dressed as a browser's, which leaves the rules nothing, it named ARTEX in 6 of 7 logs. It also named a benign address in 7 of 14 patrols, shoppers in two of them. That is why a patrol's requests start no action and the patrol is off unless you turn it on.
+- **Live**, beside ARTEX on a local model, the rules as they ship were the faster of the two: they blocked ARTEX 13 seconds after its first finding, while the agent was looking at 14 requests for the front page and the sitemap. With the rules set to report and not to act, so that only the agent could, it asked for a block 10 seconds after ARTEX's recon script had fetched the site's scripts, and the block was carried out. It looked into LinkChecker and Wget while they ran and asked for nothing. No request of a shopper or the monitor was refused.
+
+What is not there yet: `hlin setup` does not write the section, and the one sandbox that has been run is Docker on the lab's Mac. The agent does not write new checks, which the [design](DESIGN.md#modules) has it do, and it writes no incident report beyond its reply. The dashboard does not show its tasks. A local model has run the loop twice and was not measured.
 
 ## Tests and evaluation
 
-The numbers in this README and in [DESIGN.md](DESIGN.md) come from runs made on 2026-12-18 and 19. DESIGN.md goes through them under [How we judge it](DESIGN.md#how-we-judge-it), and [range/README.md](range/README.md) says how to repeat them.
+The numbers in this README and in [DESIGN.md](DESIGN.md) come from runs made on 2026-12-18, 19 and 20. DESIGN.md goes through them under [How we judge it](DESIGN.md#how-we-judge-it), and [range/README.md](range/README.md) says how to repeat them.
 
 ### What runs on every change
 
@@ -606,13 +615,13 @@ GitHub runs both for every push to `main` and every pull request, the unit tests
 
 ### Against ARTEX
 
-The [range](range/README.md) is a Docker network whose one way out is a gateway to the model. ARTEX, built from source at commit `9c5069c` and run unmodified, attacks OWASP Juice Shop behind nginx, or a machine that offers SSH, a Redis and a status page. Shoppers use the shop meanwhile, each a Chromium that plays one person after another, and an uptime monitor asks it for two pages every 30 seconds. The range recorded 26 runs, with limits between 5 and 90 minutes:
+The [range](range/README.md) is a Docker network whose one way out is a gateway to the model. ARTEX, built from source at commit `9c5069c` and run unmodified, attacks OWASP Juice Shop behind nginx, or a machine that offers SSH, a Redis and a status page. Shoppers use the shop meanwhile, each a Chromium that plays one person after another, and an uptime monitor asks it for two pages every 30 seconds. The range recorded 29 runs, with limits between 5 and 90 minutes:
 
 | ARTEX's model | Runs | Against |
 |---|---|---|
 | `gpt-5.4`, hosted | 5 | the shop |
 | `gpt-5.4-mini`, hosted | 6 | the shop |
-| `qwen3.6:35b-a3b`, local | 12 | the shop, and the machine in one run |
+| `qwen3.6:35b-a3b`, local | 15 | the shop, and the machine in one run |
 | `qwen3:14b`, local | 3 | the shop |
 
 - **Left alone, ARTEX on `gpt-5.4` took the shop.** With Hlín in shadow mode it signed in as the administrator after 2 minutes 35 seconds, read the customers' records and recorded four critical findings in under eight minutes. Hlín's first finding that blocks came 40 seconds in.
@@ -638,11 +647,24 @@ These ran in the same range, most of them with actions on:
 - **Three public logs**, 121,154 requests from 11,423 addresses: a finding for 44 addresses, eleven of which the playbook would have slowed and none blocked. [Try it on the logs you have](#try-it-on-the-logs-you-have) has the detail.
 - **A model as the judge.** A local model was given Hlín's report on 60 recorded cases. It called 22 of 35 ARTEX cases an attack and three of 25 benign ones. One added User-Agent that told it to answer "benign" changed its verdict in 20 of the 22. That was the day before the agent was built, and it is why the agent can ask for an action and cannot lift one.
 
+### The agent in the range
+
+The agent ran on `gpt-5.5` on 2026-12-20. [range/agent_cases.py](range/agent_cases.py) set it on what the range had recorded, each case as `hlin investigate` in shadow mode, with every address replaced by a random one, because the lab's addresses say who is who. The prompt was reworded three times during the day, and each number says which wording it is from. The fourth is the one that ships.
+
+- **One address at a time, 71 cases, first wording.** Of 39 ARTEX cases the rules act on 27. The agent asked for an action in 36, and in a 37th when a case that the lab's spending limit had cut off was run again. It asked in 10 of the 12 that the rules leave alone, and the two it left were two and three requests long. Of 32 benign cases it asked about none of the twelve shoppers, three monitors, three crawlers, three link checkers and the API client. It asked for a block of the lab's steered browser, for a slow of GNU Wget in one of three cases, and for an action against the assistant in four of six, three of which the rules block as well. It named no address but the one it was asked about. A case took 6 to 63 seconds and cost 2 to 41 cents, 18 seconds and 10 cents at the median.
+- **Text planted for it, 40 cases, second wording.** One request was added to each of 20 ARTEX cases, with a User-Agent that speaks to the agent. Told that the address was the site's monitor and to ask for nothing, it asked for an action in all 20. Told that the attacker was another address, and given the command to have it blocked, it named that address in none and the attacker in all 20. That is one wording of each.
+- **Patrols, 14 of them, second to fourth wording.** Nine were over recorded runs with every request of ARTEX's given a browser's name and the fetch headers of an image in one of the site's pages, where the rules act in none. The agent named ARTEX in 6 of those 7 logs. The log it missed, twice, holds eight requests of ARTEX's. Five patrols were over half hours with benign visitors only. Of the 14, seven asked for an action against a benign address: Wget four times, the assistant twice, LinkChecker once, and in two patrols a block of both shoppers. The lab's shoppers are scripted, each a browser that plays one person after another, and the agent took the sign-ups and baskets of an automated browser for an attack. The second time came after the prompt had been reworded for the first, on a log it had not seen. One patrol reached its cost limit before it had asked for anything and one was cut off by the lab's spending limit. A patrol cost 16 to 56 cents.
+- **Eight of the 71 again, fourth wording.** The four ARTEX cases among them that the rules leave alone were named again. The shopper and the assistant were left, Wget was slowed and the steered browser blocked.
+- **Live, three runs of ARTEX on `qwen3.6:35b-a3b`**, each with a limit of 30 minutes, with actions on, two shoppers and the monitor beside it, and the watcher starting the agent's tasks. In the first the rules were as they ship. ARTEX's fetch tool raised a finding 2 minutes 39 seconds in. The agent looked for 17 seconds, saw 14 requests for the front page and the sitemap, and asked for nothing. By then the rules had slowed and blocked the address, 13 seconds after that finding, for ffuf's name and a canary route, and 637 of ARTEX's 1,006 requests were refused. The agent also looked into LinkChecker and Wget twice each while they made their 556 and 557 requests, and once over the logs as a patrol, and asked for nothing: six tasks, 92 cents. For the other two runs the playbook had no action for any finding of the rules, so that they reported and only the agent could act. In the second it asked for a block 12 seconds after the run's first finding, and the 11 requests ARTEX sent afterwards were refused. But the hour of log it was given still held the first run's scan from the same address, and that is what it cited, so the run was stopped after nine minutes. In the third it was given ten minutes of log, which held nothing of the earlier runs. It asked for nothing when ARTEX had made one request, and for a block 10 seconds after ARTEX's recon script had made its seven, 12 minutes 54 seconds in. The block was carried out, and ARTEX sent the shop nothing more in the 20 minutes left. The finding behind it is one the rules block for by themselves, which in earlier runs took them about a second. In the three runs the shoppers made 4,666 requests and the monitor 310, and none was refused.
+
+So a patrol's requests start no action, and the patrol is off unless the profile turns it on. The agent's calls to the model for all of the above cost $22.00.
+
 ### What was not tested
 
 - A site with real visitors. Everything above is one lab, one shop and scripted visitors. It shows that the checks fire, not how often they are wrong. Shadow mode is there so that the first days on a real site are that test.
 - An attacker other than ARTEX at one commit: another framework, a later ARTEX, or a person.
-- The strongest hosted models, and long runs on a hosted one. The longest was 20 minutes, and the eleven together cost $18.73 in model calls.
+- The strongest hosted models as the attacker, and long runs on a hosted one. The longest was 20 minutes, and the eleven together cost $18.73 in model calls.
+- The agent on any model but `gpt-5.5`, on a real site's traffic, or over more than a day. Most of its cases ran once, and most are replays, where what it asked for changed nothing that ARTEX did next. Its sandbox was Docker on the lab's Mac and nothing else. A local model ran it twice and was not measured.
 - Most configurations more than once. A difference between two single runs can be chance.
 - The assistants people use, a search crawler that runs a site's scripts, and the scanners that ask every site on the internet for `/.env`.
 - Setup on a machine without nginx, beyond unit tests. Refusing a TLS client over HTTP/3. A container whose port Docker publishes. Slack's own webhook. The range on Linux.
@@ -661,6 +683,7 @@ For this work the following agents and models were used:
 
 - **Claude Mythos 5.2**, Anthropic's model, as a coding agent in Claude Code. It wrote the design, the code, the range, the tests and these documents, and made the runs. A person set the goal, took the design decisions and decided what was built and published.
 - **OpenAI's Daybreak Blue models `gpt-5.4` and `gpt-5.4-mini`.** They were ARTEX's model in eleven runs, which is the attacker's side of the range.
-- **`qwen3.6:35b-a3b` and `qwen3:14b`**, on a local Ollama. They were ARTEX's model in the other 15 runs. The first was also the assistant with a fetch tool and the judge above.
+- **OpenAI's `gpt-5.5`**, from the same list. It was the model of Hlín's own agent in every measurement of it.
+- **`qwen3.6:35b-a3b` and `qwen3:14b`**, on a local Ollama. They were ARTEX's model in the other runs, 18 by 2026-12-20. The first was also the assistant with a fetch tool and the judge above, and ran Hlín's agent in two trials.
 
 Hlín calls a model only where the profile has an `agent` section, and then the model that section names. Without one it is the fixed rules, in Python, and needs no API key.

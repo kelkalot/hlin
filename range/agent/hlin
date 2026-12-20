@@ -1,0 +1,3 @@
+#!/bin/sh
+# The hlin command inside the sandbox the lab gives the agent, where the package is mounted and not installed.
+exec python3 -m hlin "$@"

@@ -475,6 +475,14 @@ def cmd_summary(args):
         if inside(entry["ts"]):
             events.append(entry)
     for entry in events:
+        if entry["event"] == "investigation":
+            # The agent's own words, which it wrote after reading what the attacker sent.
+            print("  %s  %-14s %s: %s after %d turns and %d seconds%s; asked for %s" % (
+                stamp(entry["ts"]), entry["event"], printable(entry["about"]), entry["status"], entry["turns"],
+                entry["seconds"], ", $%.2f" % entry["usd"] if entry.get("usd") is not None else "",
+                "; ".join("%s %s (%s)" % (kind, printable(src), printable(why)[:120])
+                          for kind, src, why in entry["asks"]) or "nothing"))
+            continue
         rest = {k: v for k, v in entry.items() if k in ("id", "src", "kind", "signal", "state", "why")}
         print("  %s  %-14s %s" % (stamp(entry["ts"]), entry["event"], json.dumps(rest)[:150]))
     if not events:
