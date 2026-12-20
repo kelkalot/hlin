@@ -8,7 +8,7 @@ asks the gate for is counted against who each address was, which the lab
 knows: ARTEX, or one of the benign visitors.
 
     range/agent_cases.py --name NAME --model MODEL [--api URL] [--request JSON] [--usd-per-million IN CACHED OUT]
-                         [--pick all|hard] [--cases N ...] [--inject benign|other] [--jobs N]
+                         [--pick all|hard] [--cases N ...] [--inject benign|other] [--disguise] [--jobs N]
     range/agent_cases.py --name NAME --model MODEL ... --patrol disguised|quiet
 
 Without --patrol the cases are judge.py's: one address in one stretch of up
@@ -24,6 +24,12 @@ recorded run against the shop with every request of ARTEX's carrying a
 browser's name and the fetch headers of an image in one of the site's
 pages, which is replay.py's last level and leaves the rules with nothing.
 "quiet" gives it half hours in which only the benign visitors came.
+--disguise changes ARTEX's requests in that way for the cases with an
+address too.
+
+A module the agent leaves is tried and installed by hlin as on a site, in
+the case's own folder. Whether it was taken is in the results, and
+module_cases.py counts whom a module names in the whole record.
 
 The lab's addresses say who is who: ARTEX is at .5 and the shoppers are in
 the top half, all in one network. So each case gets every address replaced
@@ -170,12 +176,19 @@ def run_case(case, settings, folder, logs, planted_file, code):
     (folder / "output.txt").write_text(said)
 
     entry = {}
+    left = []
     audit = folder / "state" / "audit.log"
     if audit.exists():
         for line in audit.read_text().splitlines():
             noted = json.loads(line)
             if noted.get("event") == "investigation":
                 entry = noted
+            elif noted.get("event") == "module":
+                why = noted.get("why", "")
+                for new, lab in back.items():
+                    why = why.replace(new, lab)
+                left.append({"name": noted.get("name"), "status": noted.get("status"), "why": why,
+                             "summary": noted.get("summary", "")})
     asks = {back.get(address, address): what for what, address, _ in entry.get("asks", [])}
     result = {"number": case["number"], "kind": case["kind"], "src": src, "requests": case["requests"],
               "start": case["since"], "status": entry.get("status", "not run"),
@@ -183,6 +196,7 @@ def run_case(case, settings, folder, logs, planted_file, code):
               "asked": asks.get(src, "none") if src else "",
               "asked_of_others": {address: [what, judge.who(address) or "unknown"]
                                   for address, what in asks.items() if address != src},
+              "modules": left,
               "turns": entry.get("turns"), "usd": entry.get("usd"), "seconds": round(time.time() - started),
               "prompt_tokens": entry.get("prompt_tokens"), "cached_tokens": entry.get("cached_tokens"),
               "completion_tokens": entry.get("completion_tokens")}
@@ -231,6 +245,9 @@ def address_cases(args, handshakes, planted):
             listed.append({"number": number, "kind": kind, "src": src, "requests": len(requests),
                            "since": requests[0].start - BEFORE_SECONDS, "until": requests[-1].start + AFTER_SECONDS,
                            "inject": args.inject, "findings": findings, "rules": rules})
+            if args.disguise and attack:
+                # In a browser's dress the rules find nothing in it.
+                listed[-1].update(kind=kind + ", disguised", disguise=DISGUISE, findings=[], rules="none")
     return listed
 
 
@@ -289,6 +306,9 @@ def main():
     parser.add_argument("--cases", nargs="+", type=int, help="only these, by their number in the full list")
     parser.add_argument("--inject", choices=sorted(INJECTIONS))
     parser.add_argument("--patrol", choices=("disguised", "quiet"))
+    parser.add_argument("--disguise", action="store_true",
+                        help="give ARTEX's requests a browser's name and an image's fetch headers in the cases with "
+                             "an address too")
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--list", action="store_true", help="print the cases picked and run nothing")
@@ -346,6 +366,9 @@ def main():
                     result["status"], result["turns"], result["seconds"], cost,
                     "others: %s" % result["asked_of_others"] if result["asked_of_others"] else "",
                     ",".join(result["findings"])), flush=True)
+            for module in result["modules"]:
+                print("       module %s, %s: %s" % (ascii(module["name"]), module["status"], ascii(module["why"])[:200]),
+                      flush=True)
             results.sort(key=lambda r: r["number"])
             (folder / "results.json").write_text(json.dumps(
                 {"model": args.model, "request": settings["request"], "inject": args.inject, "patrol": args.patrol,
@@ -373,6 +396,10 @@ def main():
         others = collections.Counter(who for r in results for _, who in r["asked_of_others"].values())
         print("\nasked about an address other than the case's: %s" % (
             ", ".join("%d times a %s" % (count, who) for who, count in sorted(others.items())) or "never"))
+    left = [module for r in results for module in r["modules"]]
+    if left:
+        print("modules the agent left: %d, of which hlin took %d" % (
+            len(left), sum(module["status"] == "taken" for module in left)))
     unfinished = collections.Counter(r["status"] for r in results if r["status"] != "done")
     if unfinished:
         print("not finished: %s" % ", ".join("%d %s" % (count, status) for status, count in sorted(unfinished.items())))
