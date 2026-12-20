@@ -1549,6 +1549,50 @@ class TheWatcher(unittest.TestCase):
         # The command the model was given the logs for ran on a copy with the request in it.
         self.assertIn("norma/0.4", Path(folder, sorted(os.listdir(folder))[0], "access.log").read_text())
 
+    def test_the_dashboard_shows_what_the_agent_did_and_the_modules_there_are(self):
+        api = FakeApi([call("echo 'slow 203.0.113.9 came with an agent library' >> asks")], "Slowed 203.0.113.9.")
+        self.addCleanup(api.close)
+        self.log(when=time.time())
+        os.mkdir(os.path.join(self.folder.name, "modules"))
+        Path(self.folder.name, "modules", "guesses.py").write_text(
+            '"""Asks for paths nothing links to."""\n\n\ndef look(requests):\n    return None\n')
+        with open(self.profile, "w") as handle:
+            json.dump({"actions": "shadow", "playbook": {"module-guesses": "slow"},
+                       "agent": {"api": api.url, "model": "some-model", "shell": ["sh", "-c"]}}, handle)
+        watcher = subprocess.Popen(
+            [sys.executable, "-m", "hlin", "watch", "--access-log", self.access, "--from-start",
+             "--profile", self.profile, "--dashboard", "0"], cwd=str(REPO), stdout=subprocess.PIPE, text=True)
+        self.addCleanup(watcher.stdout.close)
+        self.addCleanup(watcher.kill)
+        address = None
+        for line in watcher.stdout:
+            if line.startswith("dashboard: "):
+                address, _, token = line.split()[1].partition("/#")
+            if "Slowed 203.0.113.9." in line:
+                break
+
+        def state():
+            ask = urllib.request.Request(address + "/state", headers={"Authorization": "Bearer " + token})
+            with urllib.request.urlopen(ask) as answer:
+                return json.loads(answer.read())
+
+        shown = state()
+        for _ in range(50):
+            if shown["agent"]["tasks"] and not shown["agent"]["running"]:
+                break
+            time.sleep(0.1)
+            shown = state()
+        watcher.send_signal(signal.SIGTERM)
+        self.assertEqual(watcher.wait(timeout=10), 0)
+        self.assertEqual((shown["agent"]["model"], shown["agent"]["running"], shown["agent"]["waiting"],
+                          shown["agent"]["spent"]), ("some-model", None, 0, None))
+        task, = shown["agent"]["tasks"]
+        self.assertEqual((task["about"], task["status"], task["turns"], task["reply"]),
+                         ("203.0.113.9", "done", 2, "Slowed 203.0.113.9."))
+        self.assertEqual(task["asks"], [["slow", "203.0.113.9", "came with an agent library"]])
+        self.assertEqual(shown["modules"], [{"name": "guesses", "summary": "Asks for paths nothing links to.",
+                                             "not_run": "", "named": 0, "row": "slow"}])
+
 
 if __name__ == "__main__":
     unittest.main()

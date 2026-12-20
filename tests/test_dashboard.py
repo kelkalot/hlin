@@ -131,5 +131,96 @@ class Bound(unittest.TestCase):
         self.assertEqual(refused.exception.code, 403)
 
 
+class TheAgentsPart(unittest.TestCase):
+    """What the page is given of the agent's tasks and of the modules, from the audit log."""
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.audit = os.path.join(self.folder.name, "audit.log")
+        self.noted = dashboard.Noted(self.audit)
+
+    def write(self, *entries, end="\n"):
+        with open(self.audit, "a") as handle:
+            handle.write("\n".join(json.dumps(entry) for entry in entries) + end)
+
+    def task(self, about, folder, **more):
+        return dict({"ts": 1000.0, "event": "investigation", "about": about, "model": "some-model", "status": "done",
+                     "problem": "", "turns": 6, "seconds": 24.2, "usd": 0.11, "asks": [], "reply": "Nothing.",
+                     "folder": folder, "modules": []}, **more)
+
+    def test_before_there_is_a_log_there_is_nothing(self):
+        self.noted.read()
+        self.assertEqual(list(self.noted.tasks), [])
+
+    def test_a_task_is_shown_with_what_it_asked_for_and_what_became_of_its_modules(self):
+        self.write({"ts": 990.0, "event": "finding", "src": ATTACKER, "signal": "norma-user-agent"},
+                   {"ts": 999.0, "event": "module", "name": "guesses", "status": "refused", "why": "it names nobody",
+                    "summary": "Guesses at paths.", "folder": "/a/1"},
+                   self.task(ATTACKER, "/a/1", asks=[["block", ATTACKER, "guessed at " + HOSTILE]],
+                             modules=[["guesses", "refused"]], reply="It " + HOSTILE),
+                   self.task("the logs", "/a/2"))
+        self.noted.read()
+        first, second = self.noted.tasks
+        self.assertEqual((first["about"], first["status"], first["turns"], first["usd"]), (ATTACKER, "done", 6, 0.11))
+        self.assertEqual(first["asks"], [["block", ATTACKER, "guessed at " + HOSTILE]])
+        self.assertEqual(first["modules"], [{"name": "guesses", "status": "refused", "why": "it names nobody",
+                                             "summary": "Guesses at paths."}])
+        self.assertEqual(first["reply"], "It " + HOSTILE)
+        self.assertEqual((second["about"], second["asks"], second["modules"], second["draft"]), ("the logs", [], [], False))
+
+    def test_it_reads_what_was_added_since_and_waits_for_a_line_to_be_whole(self):
+        self.write(self.task(ATTACKER, "/a/1"))
+        self.noted.read()
+        whole = json.dumps(self.task("the site", "/a/2", draft=812))
+        with open(self.audit, "a") as handle:
+            handle.write(whole[:40])
+        self.noted.read()
+        self.assertEqual(len(self.noted.tasks), 1)
+        with open(self.audit, "a") as handle:
+            handle.write(whole[40:] + "\n")
+        self.noted.read()
+        self.assertEqual([(task["about"], task["draft"]) for task in self.noted.tasks],
+                         [(ATTACKER, False), ("the site", True)])
+
+    def test_it_keeps_the_latest_tasks_and_the_start_of_a_long_reply(self):
+        self.write(*[self.task("203.0.113.%d" % number, "/a/%d" % number, reply="x" * 5000) for number in range(30)])
+        self.noted.read()
+        self.assertEqual(len(self.noted.tasks), dashboard.TASKS_SHOWN)
+        self.assertEqual(self.noted.tasks[-1]["about"], "203.0.113.29")
+        self.assertEqual(len(self.noted.tasks[0]["reply"]), dashboard.REPLY_SHOWN)
+
+    def test_it_counts_the_addresses_each_module_has_named(self):
+        self.write({"ts": 1.0, "event": "finding", "src": ATTACKER, "signal": "module-guesses"},
+                   {"ts": 2.0, "event": "finding", "src": ATTACKER, "signal": "module-guesses"},
+                   {"ts": 3.0, "event": "finding", "src": "203.0.113.9", "signal": "module-guesses"},
+                   {"ts": 4.0, "event": "finding", "src": "203.0.113.9", "signal": "canary"})
+        self.noted.read()
+        self.assertEqual({signal: len(named) for signal, named in self.noted.named.items()}, {"module-guesses": 2})
+
+    def test_a_log_that_was_put_away_and_begun_anew_is_read_from_its_start(self):
+        self.write(self.task(ATTACKER, "/a/1"), self.task("the logs", "/a/2"))
+        self.noted.read()
+        os.remove(self.audit)
+        self.write(self.task("203.0.113.9", "/a/3"))
+        self.noted.read()
+        self.assertEqual([task["about"] for task in self.noted.tasks], ["203.0.113.9"])
+
+    def test_a_line_that_is_no_entry_is_passed_over(self):
+        with open(self.audit, "a") as handle:
+            handle.write('"investigation" and no JSON\n{"event": "investigation"}\n[1, "investigation"]\n')
+        self.write(self.task(ATTACKER, "/a/1"))
+        self.noted.read()
+        self.assertEqual([task["about"] for task in self.noted.tasks], ["", ATTACKER])
+
+    def test_the_state_carries_the_agents_part_as_it_was_given(self):
+        about = {"model": "some-model", "running": None, "waiting": 0, "held": None, "spent": 0.11, "tasks": []}
+        listed = [{"name": "guesses", "summary": HOSTILE, "not_run": "", "named": 2, "row": "none"}]
+        state = dashboard.view(Sessions(), [], "shadow", None, 2000.0, about, listed)
+        self.assertEqual((state["agent"], state["modules"]), (about, listed))
+        without = dashboard.view(Sessions(), [], "shadow", None, 2000.0)
+        self.assertEqual((without["agent"], without["modules"]), (None, None))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -975,6 +975,13 @@ class Investigations:
     def busy(self):
         return self._running is not None
 
+    def state(self):
+        """What it is doing now, for the dashboard."""
+        return {"running": {"about": self._running[0] or "the logs", "since": self._running[2]} if self._running
+                else None,
+                "waiting": len(self._waiting), "held": self.held,
+                "spent": round(sum(usd for _, usd in self._spent), 2) if "usd_per_million" in self._settings else None}
+
     def step(self):
         """Start the next task if the bounds allow. Returns the tasks that ended: [(src, what it noted or None, what it printed)]."""
         now = self._clock()

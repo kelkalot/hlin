@@ -1,7 +1,9 @@
-"""A small dashboard served by the watcher: who is flagged, what was done about it, and an undo button.
+"""A small dashboard served by the watcher: who is flagged, what was done about it, what the agent did, and an
+undo button.
 
-The page shows text an attacker chose, such as paths and User-Agents, and its
-undo button changes what the proxy does. So:
+The page shows text an attacker chose, such as paths and User-Agents, and
+what a model wrote after reading such text. Its undo button changes what
+the proxy does. So:
 
 - It listens on the loopback address unless told otherwise.
 - The state and the undo need a token, which is made at start and printed as
@@ -13,12 +15,16 @@ undo button changes what the proxy does. So:
 - The page's script puts every value on the page as text, never as HTML, and
   the page may run no script but its own.
 """
+import collections
 import hmac
 import json
+import os
 import secrets
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+from . import modules as checks
 
 WEB = Path(__file__).parent / "web"
 FILES = {
@@ -37,10 +43,76 @@ LOOPBACK = ("127.0.0.1", "localhost", "::1")
 ANY_ADDRESS = ("0.0.0.0", "::", "")
 FLAGGED_SHOWN = 200
 BODY_LIMIT = 1000
+TASKS_SHOWN = 20            # of the agent's tasks, the latest
+REPLY_SHOWN = 3000          # characters of what the agent replied at the end of one
 
 
-def view(sessions, actions, mode, problem, now):
-    """What the page shows, as plain data."""
+class Noted:
+    """What the audit log says of the agent: its latest tasks, and whom each module has named.
+
+    The log only grows, so each read takes what was added since the last.
+    """
+
+    def __init__(self, audit_file):
+        self._path = audit_file
+        self._at = 0
+        self._finding = b'"' + checks.PREFIX.encode()
+        self._left = collections.OrderedDict()      # a task's folder -> what became of the modules it left
+        self.tasks = collections.deque(maxlen=TASKS_SHOWN)
+        self.named = collections.defaultdict(set)   # a module's signal -> the addresses it named
+
+    def read(self):
+        try:
+            size = os.path.getsize(self._path)
+            if size < self._at:         # another file under the old name: read from its start
+                self.__init__(self._path)
+            if size == self._at:
+                return
+            with open(self._path, "rb") as handle:
+                handle.seek(self._at)
+                added = handle.read()
+        except OSError:
+            return
+        # A line still being written is left for the next read.
+        whole = added[:added.rfind(b"\n") + 1]
+        self._at += len(whole)
+        for line in whole.splitlines():
+            if b'"investigation"' not in line and b'"module"' not in line and self._finding not in line:
+                continue
+            try:
+                entry = json.loads(line.decode("utf-8", "replace"))
+                event = entry["event"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            if event == "finding" and checks.is_signal(entry.get("signal")):
+                self.named[entry["signal"]].add(entry.get("src"))
+            elif event == "module":
+                self._left.setdefault(entry.get("folder"), []).append(
+                    {name: str(entry.get(name, "")) for name in ("name", "status", "why", "summary")})
+                while len(self._left) > TASKS_SHOWN:
+                    self._left.popitem(last=False)
+            elif event == "investigation":
+                self.tasks.append({
+                    "ts": entry.get("ts"), "about": str(entry.get("about", "")), "model": str(entry.get("model", "")),
+                    "status": str(entry.get("status", "")), "problem": str(entry.get("problem", "")),
+                    "turns": entry.get("turns"), "seconds": entry.get("seconds"), "usd": entry.get("usd"),
+                    "asks": [[str(part) for part in ask[:3]] for ask in entry.get("asks") or []
+                             if isinstance(ask, list)],
+                    "modules": self._left.pop(entry.get("folder"), []),
+                    "draft": bool(entry.get("draft")),
+                    "reply": str(entry.get("reply", ""))[:REPLY_SHOWN],
+                })
+
+
+def view(sessions, actions, mode, problem, now, agent=None, modules=None):
+    """What the page shows, as plain data.
+
+    `agent` is what the watcher knows of the agent, where the profile has
+    one: its model, the task it is on, how many wait, why one is held back,
+    and its latest tasks from Noted. `modules` are the installed modules,
+    each with its name, what it looks for, how many addresses it has named
+    and what the playbook does about one.
+    """
     flagged = [s for s in sessions.by_src.values() if s.findings]
     flagged.sort(key=lambda s: max(f.first for f in s.findings.values()), reverse=True)
     return {
@@ -68,6 +140,8 @@ def view(sessions, actions, mode, problem, now):
             } for f in sorted(s.findings.values(), key=lambda f: f.first)],
         } for s in flagged[:FLAGGED_SHOWN]],
         "actions": sorted(actions, key=lambda a: a["id"], reverse=True),
+        "agent": agent,
+        "modules": modules,
     }
 
 

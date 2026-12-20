@@ -122,11 +122,85 @@ function renderFlagged(state) {
       "Showing the latest " + state.flagged.length + " of " + state.flagged_count + "." : "";
 }
 
+const ENDS = {
+  done: "finished",
+  max_turns: "stopped at the most turns a task may take",
+  max_seconds: "stopped at the most time a task may take",
+  max_usd: "stopped at the most a task may cost",
+  max_context: "stopped when its context would have passed what the model reads",
+  error: "stopped",
+};
+
+// What the agent is doing and its latest tasks. Its reply and its reasons are a model's words about text an
+// attacker wrote, and go on the page as text like everything else.
+function renderAgent(state) {
+  const agent = state.agent;
+  byId("agent").hidden = !agent;
+  if (!agent) return;
+  const now = agent.running ? "It is looking into " + agent.running.about + " since " + time(agent.running.since) + "." :
+    "It is on no task.";
+  byId("agent-note").textContent = agent.model + ". " + now +
+    (agent.waiting ? " " + agent.waiting + (agent.waiting === 1 ? " address waits." : " addresses wait.") : "") +
+    (agent.spent === null ? "" : " Its tasks of the last day cost $" + agent.spent.toFixed(2) + ".") +
+    (agent.held ? " Held back: " + agent.held + (agent.held.endsWith(".") ? "" : ".") : "") +
+    (agent.tasks.length ? "" : " No task has ended yet.");
+  const list = byId("tasks");
+  list.replaceChildren();
+  for (const task of agent.tasks) {
+    const card = el("article");
+    const head = el("h3");
+    head.append(el("span", task.about, "address"),
+                el("span", ": " + (ENDS[task.status] || task.status) + (task.problem ? ": " + task.problem : "") +
+                           ", " + counted(task.turns, "turn") + ", " + Math.round(task.seconds) + " seconds" +
+                           (task.usd === null ? "" : ", $" + task.usd.toFixed(2)) + ", " + time(task.ts)));
+    card.append(head);
+    for (const [kind, address, why] of task.asks) {
+      const line = el("p");
+      line.append(el("strong", "asked for a " + kind + " of "), el("span", address, "address"), el("span", ": " + why));
+      card.append(line);
+    }
+    if (!task.asks.length && !task.draft) card.append(el("p", "It asked for no action."));
+    if (task.draft) card.append(el("p", "It left a draft of site.txt beside the profile, for you to read."));
+    for (const module of task.modules) {
+      card.append(el("p", "It left the module " + module.name + (module.summary ? " (" + module.summary + ")" : "") +
+                          ", " + (module.status === "taken" ? "taken" : "not taken") + ": " + module.why));
+    }
+    if (task.reply) {
+      const more = el("details");
+      more.append(el("summary", "Its reply"), el("pre", task.reply));
+      card.append(more);
+    }
+    list.append(card);
+  }
+}
+
+function renderModules(state) {
+  const section = byId("modules");
+  section.hidden = !state.modules;
+  if (!state.modules) return;
+  const table = byId("modules-list");
+  const rows = table.querySelector("tbody");
+  rows.replaceChildren();
+  for (const module of state.modules) {
+    const row = el("tr", undefined, module.not_run ? "over" : "");
+    row.append(
+      el("td", module.name, "address"),
+      el("td", module.summary + (module.not_run ? " Not run now: " + module.not_run + "." : "")),
+      el("td", module.named + (module.named === 1 ? " address" : " addresses")),
+      el("td", module.row === "none" ? "reported, and looked into by the agent" : module.row),
+    );
+    rows.append(row);
+  }
+  table.hidden = state.modules.length === 0;
+  byId("modules-note").textContent = state.modules.length === 0 ? "None is installed." : "";
+}
+
 let shown = "";
+let shownAgent = "";
 
 function render(state) {
   byId("status").textContent = MODES[state.mode] + " " + seen(state) + " from " +
-    state.addresses + " addresses in the last day, " + state.flagged_count + " flagged. Updated " + time(state.now) + ".";
+    state.addresses + (state.addresses === 1 ? " address" : " addresses") + " in the last day, " + state.flagged_count + " flagged. Updated " + time(state.now) + ".";
   const problem = byId("problem");
   problem.hidden = !state.problem;
   problem.textContent = state.problem || "";
@@ -140,9 +214,21 @@ function render(state) {
   renderFlagged(state);
 }
 
+// The agent's part is kept apart from the lists above, so that a reply someone has opened stays open
+// while requests come in.
+function renderRest(state) {
+  const parts = JSON.stringify([state.agent, state.modules]);
+  if (parts === shownAgent) return;
+  shownAgent = parts;
+  renderAgent(state);
+  renderModules(state);
+}
+
 async function refresh() {
   try {
-    render(await call("/state"));
+    const state = await call("/state");
+    render(state);
+    renderRest(state);
   } catch (error) {
     byId("status").textContent = "No answer from the watcher: " + error.message;
   }

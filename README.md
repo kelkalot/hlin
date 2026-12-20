@@ -15,7 +15,7 @@ The design is in [DESIGN.md](DESIGN.md). It is being built in the order given th
 - A [sensor](sensor/README.md): Zeek with JA4 TLS fingerprints.
 - Detection that follows the proxy's access log and the sensor's TLS and connection logs as they are written.
 - A first response through nginx: slow an address or block it, and refuse the TLS client of an attacker who changes address, inside fixed bounds. A block can go to the machine's firewall as well, through nftables.
-- A dashboard that shows the flagged addresses and the actions, with an undo button, and alerts to a webhook.
+- A dashboard that shows the flagged addresses, the actions with an undo button, what the agent did and the modules, and alerts to a webhook.
 - An [agent](#the-agent): a model in a free loop with one shell tool, after [FreeHand](https://github.com/microsoft/FreeHand), that looks into the addresses the rules flag and cannot settle, and asks for a slow or a block inside the same bounds.
 - [Modules](#modules): checks in files, written by you or left by the agent, that the watcher runs in the agent's sandbox on what each address sends.
 
@@ -426,6 +426,8 @@ hlin watch --access-log access.log --profile profile.json --dashboard 8750
 
 `watch` then prints an address to open, like `http://127.0.0.1:8750/#Gq3f...`. The page lists the flagged addresses, what was found and a few of their requests, and the actions, each open one with an Undo button. It updates every two seconds.
 
+Where the profile has an [agent](#the-agent), the page also says what it is doing: its model, the task it is on, how many addresses wait, what its tasks of the last day cost, and why a task that is due has not started when the hour's or the day's limit is reached. Under that are the latest twenty tasks in the audit log, with the ones you started by hand and a survey among them. Each has what it was about, how it ended, its turns, seconds and cost, the actions it asked for with their reasons, the modules it left and whether Hlín took them, and the agent's reply, which opens at a click. A table lists the installed [modules](#modules): what each looks for, how many addresses it has named in the audit log, what the playbook does about one, and why it is not run when it rests or was stopped.
+
 The part after the `#` is a token, made anew at each start. Nothing is shown or undone without it, and a page on another site cannot use it on your behalf.
 
 The dashboard listens on 127.0.0.1 and speaks plain HTTP. To use it from another machine, forward the port over SSH. `--dashboard ADDRESS:PORT` makes it listen elsewhere, and the token then crosses that network unencrypted.
@@ -434,7 +436,7 @@ The dashboard listens on 127.0.0.1 and speaks plain HTTP. To use it from another
 ssh -L 8750:127.0.0.1:8750 you@proxy-host
 ```
 
-Paths and User-Agents are the attacker's own text. The page was tested in Chromium 161 with a path and a User-Agent made of HTML and script tags: they were shown as text and nothing ran.
+Paths and User-Agents are the attacker's own text, and the agent's reasons and replies are a model's words about that text. The page was tested in Chromium 161 with a path and a User-Agent made of HTML and script tags, and on 2026-12-20 with such tags in a reason the agent gave, in its reply and in a module's first line: they were shown as text and nothing ran.
 
 ## Looking into an address
 
@@ -775,7 +777,7 @@ tests/install/run.sh
 
 GitHub runs both for every push to `main` and every pull request, the unit tests on Python 3.9, 3.11 and 3.13 ([.github/workflows/tests.yml](.github/workflows/tests.yml)).
 
-- **Unit tests.** 673 tests of the package, on log lines recorded in the range and on lines written for the test. They take about half a minute. The agent's 139 run its loop against a scripted model and a chat API served by the test, and call no model. Of the modules' 69, those that run a module do it for real, through a sandbox command that confines nothing.
+- **Unit tests.** 682 tests of the package, on log lines recorded in the range and on lines written for the test. They take about half a minute. The agent's 140 run its loop against a scripted model and a chat API served by the test, and call no model. Of the modules' 69, those that run a module do it for real, through a sandbox command that confines nothing.
 - **Install check.** A fresh Debian 12, Ubuntu 24.04 and Debian 13, each with systemd and the nginx it ships, which is 1.22, 1.24 and 1.26. On each the check installs Hlín, follows the [Quick start](#quick-start) and makes 118 checks, through a log rotation and a restart of the host. [Running it as a service](#running-it-as-a-service) lists what they cover.
 
 ### Against ARTEX

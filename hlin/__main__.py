@@ -479,6 +479,9 @@ def watch_round(watcher, the_gate, say, alert=None, findings_from=None, look=Non
                 alert(describe(action))
 
 
+MODULES_LISTED_SECONDS = 5
+
+
 def cmd_watch(args):
     planted = canary.load(Path(args.canary).read_text()) if args.canary else None
     if not args.access_log and not args.conn_log:
@@ -566,6 +569,11 @@ def cmd_watch(args):
     stopping = []
     signal.signal(signal.SIGTERM, lambda signum, frame: stopping.append(signum))
 
+    # What the dashboard shows of the agent and the modules. The modules' files are looked at every few seconds.
+    past = dashboard.Noted(the_gate.audit_file) if board and looking else None
+    playbook = dict(gate.PLAYBOOK, **the_gate.profile["playbook"]) if the_gate else {}
+    installed, installed_at = None, 0.0
+
     problem = None
     alert_problem = None
     proof = nginx.Proof(the_gate.profile["nginx"]["map_file"]) if the_gate and "nginx" in the_gate.profile else None
@@ -632,8 +640,20 @@ def cmd_watch(args):
             if board:
                 failing = sorted(list(proof.failing.values() if proof else [])
                                  + list(firewall_proof.failing.values() if firewall_proof else []))
+                about_agent = None
+                if past:
+                    past.read()
+                    about_agent = dict(looking.state(), model=the_gate.profile["agent"]["model"],
+                                       tasks=list(past.tasks)[::-1])
+                    if checking and time.time() - installed_at >= MODULES_LISTED_SECONDS:
+                        installed_at = time.time()
+                        installed = [{"name": module.name, "summary": module.summary, "not_run": why,
+                                      "named": len(past.named[modules.signal(module.name)]),
+                                      "row": playbook.get(modules.signal(module.name), "none")}
+                                     for module, why in checking.listed()]
                 board.publish(dashboard.view(watcher.sessions, the_gate.actions() if the_gate else [],
-                                             mode, problem or (failing[0] if failing else None), time.time()))
+                                             mode, problem or (failing[0] if failing else None), time.time(),
+                                             about_agent, installed))
             time.sleep(0.5)
     except KeyboardInterrupt:
         pass

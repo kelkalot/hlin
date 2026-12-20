@@ -313,6 +313,14 @@ class Modules:
     def busy(self):
         return self._batch is not None and self._batch.is_alive()
 
+    def listed(self):
+        """The installed modules and whether each is run, for the dashboard: [(Module, why it is not run or "")]."""
+        return [(module, "it did not finish %d times in a row" % STRIKES
+                 if self._stopped.get(module.name) == module.text
+                 else "it named %d addresses within an hour and rests" % FLAGS_AN_HOUR
+                 if (module.name, "rests") in self._told else "")
+                for module in installed(self.folder)[0]]
+
     def step(self):
         """Take in a batch that has ended and start the next one if it is due.
 
