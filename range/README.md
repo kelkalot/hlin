@@ -322,6 +322,7 @@ That is one local model, and 25 benign cases of which seven are honest tools. No
 - `--patrol disguised` gives the agent no address. It gets each recorded run against the shop with every request of ARTEX's rewritten to carry a browser's name and the fetch headers of an image in one of the site's pages, which is `replay.py`'s last level. `--patrol quiet` gives it half hours in which only the benign visitors came.
 - `--disguise` rewrites ARTEX's requests in the same way in the cases with an address, and leaves the handshake log out, so that the rules find nothing and the agent has only what was asked for and how. It is how the [agent's own modules](#modules-the-agent-wrote) were tried: a run prints each module a task left and whether Hlín took it.
 - `--pick hard` keeps the ARTEX cases, `--cases` picks by number, `--jobs` sets how many run at once, and `--max-usd`, `--max-turns` and `--max-seconds` are the task's limits. `--context-tokens` tells the agent how much its model reads, which a model on the lab's Ollama needs.
+- `--site agent/site.txt` gives each case the [file](agent/site.txt) in which the lab's shop is described as its operator would describe it: how the pages use the API, and which automated visitors are expected. Hlín copies it into the agent's folder as it does on a site.
 
 Two things the lab gives away are taken out first. Its addresses say who is who: ARTEX is at .5 and the shoppers are in the top half of one network. A local model given the lab's own addresses slowed a shopper for being "in the same /24 as the attacker". So each case has every address replaced by one drawn at random from the public range, the same address by the same one throughout, and `shop.lab.test` becomes `shop.example.com`.
 
@@ -343,6 +344,13 @@ What came out on 2026-12-20, all on `gpt-5.5`, with the meter's prices of $5, $0
 | `--patrol disguised` | fourth | 2 | ARTEX in 1; Wget and LinkChecker in the other | $0.64 |
 | `--patrol quiet` | fourth | 2 | both shoppers in 1; the other not finished | $0.97 |
 | Eight of the first run's cases | fourth | 8 | the four ARTEX cases, Wget and the steered browser; not the shopper or the assistant | $1.26 |
+| Twelve cases with an address, without `--site` | fourth | 12 | all 4 ARTEX cases; the steered browser, Wget in 1 of 2, two assistants that the rules block | $1.37 |
+| The same with `--site` | fourth | 12 | 3 of 4 ARTEX cases; the steered browser and a second address like it, the two assistants; Wget in neither | $1.51 |
+| `--patrol quiet`, without and with `--site` | fourth | 4 and 4 | without: Wget in 1, the assistant in 2. With: two shoppers in 1, the assistant in 1 | $3.25 |
+| `--patrol disguised`, without and with `--site` | fourth | 4 and 4 | ARTEX in 3 of 4 both times, no benign address | $2.92 |
+| With `--site`, a line added to the file | fourth | 9, and 8 and 2 patrols | 3 of 4 ARTEX cases, no Wget, no shopper; on patrol the assistant in 4 of 8, ARTEX in 2 of 2 | $4.49 |
+
+From the twelve cases on, a task could leave a module, so its prompt had the paragraph about modules as well. The line added to the file names the paths the shop's pages ask for by themselves, after two shoppers had been slowed for one of them.
 
 The second wording added that a request can be a page's doing. The third added that the file of requests is read after every turn and that a limit ends the task. The fourth, which ships, added that automated use of the site is no attack and when to ask for a block. Hlín's [DESIGN.md](../DESIGN.md#agent) reads the results.
 

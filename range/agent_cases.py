@@ -161,6 +161,8 @@ def run_case(case, settings, folder, logs, planted_file, code):
             given[name] = str(folder / "logs" / name)
 
     (folder / "state" / "profile.json").write_text(json.dumps({"actions": "shadow", "agent": settings}, indent=1))
+    if case.get("site"):
+        shutil.copyfile(case["site"], str(folder / "state" / "site.txt"))
     command = [sys.executable, "-m", "hlin", "investigate"] + ([shown(src)] if src else []) + [
         "--profile", str(folder / "state" / "profile.json"), "--since", stamp(since), "--until", stamp(until),
         "--workspace", str(folder / "work"), "--access-log", given["access.log"]]
@@ -312,6 +314,9 @@ def main():
     parser.add_argument("--context-tokens", type=int, metavar="N",
                         help="how much the model reads, which the agent is then told and held to: 32768 for the "
                              "lab's Ollama")
+    parser.add_argument("--site", metavar="FILE",
+                        help="what the site's operator wrote about the site, which the agent is given in each case: "
+                             "agent/site.txt is the lab's")
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--list", action="store_true", help="print the cases picked and run nothing")
@@ -337,6 +342,8 @@ def main():
                 "rules: %-5s %s" % (case["rules"], ",".join(case["findings"])) if "rules" in case else case.get("run", "")))
         return
 
+    for case in listed:
+        case["site"] = str(Path(args.site).resolve()) if args.site else None
     folder = CAPTURES / "agent-cases" / args.name
     folder.mkdir(parents=True)
     code = folder / "code"

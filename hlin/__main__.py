@@ -774,6 +774,10 @@ def cmd_investigate(args):
         % (found.getvalue(), "\n".join("  " + line for line in current) or "  none",
            "\n".join("  " + line for line in there_are) or "  none"))
     (folder / agent.ASKS).write_text("")
+    # What the operator wrote about the site, if anything. It is read anew for every task.
+    about = agent.site_notes(home)
+    if about:
+        (folder / agent.SITE).write_bytes(about)
 
     workspace = agent.Workspace(str(folder))
     shell = agent.Shell(settings["shell"], workspace.path)
@@ -794,7 +798,7 @@ def cmd_investigate(args):
         (folder / "modules").mkdir()
     system = agent.prompt(settings, files, tools,
                           "from %s to %s UTC" % (clock(since)[:16], clock(until)[:16]), cut,
-                          modules.OTHERS_NEEDED if writes else 0)
+                          modules.OTHERS_NEEDED if writes else 0, bool(about))
     if src:
         task = ("Look into %s. Decide whether it is attacking the site or preparing to, and ask for an action "
                 "if it is. What Hlín's rules found about it, if anything, is in findings.txt." % src)

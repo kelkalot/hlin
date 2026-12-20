@@ -365,4 +365,9 @@ def run(args, say=print):
             "OpenAI's chat protocol, a provider's or your own:\n"
             "        hlin setup --agent-api https://api.openai.com/v1 --agent-model NAME "
             "--agent-key-file %s/model.key --agent-prices IN CACHED OUT" % state)
+    elif "agent" in profile and not agent.site_notes(state):
+        # Not a step either: the agent works without it.
+        say("\nThe agent knows your site from its logs alone. In %s you can tell it what the site is and which "
+            "programs visit it with your leave, and put it right when it takes one of them for an attack. It "
+            "reads the file in every task: see The agent in the README." % (Path(state) / agent.SITE))
     return todo

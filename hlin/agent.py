@@ -93,6 +93,8 @@ TOOL = {"type": "function", "function": {
 
 TRANSCRIPT = "transcript.json"
 ASKS = "asks"
+SITE = "site.txt"                   # beside the profile: what the operator wrote about the site, for the agent
+SITE_BYTES = 20 * 1000              # the agent is given this much of it
 TRANSCRIPT_BYTES = 4 * 1000 * 1000
 ASKS_BYTES = 100 * 1000
 OUTPUT_BYTES = 2 * 1000 * 1000      # of one command's output, kept in its file: the first and the last half of this
@@ -120,7 +122,7 @@ that directory are kept from one command to the next. {tools}
 Your working directory holds a copy of the site's logs, {logs}:
 {files}
   findings.txt     what Hlín's fixed rules found in those logs, and the actions in force
-  {transcript}  your context. The framework rewrites it after every turn and reads it back before the next. \
+{site}  {transcript}  your context. The framework rewrites it after every turn and reads it back before the next. \
 You may shorten or remove entries in it, and what you leave is what you are sent.
 Output longer than {output_chars} characters is cut in the middle and kept whole in a file, which the cut names.{window}
 
@@ -152,6 +154,11 @@ say what you found, what it rests on and what you asked for.
 After each turn the framework adds a line with the turn, the size of your context, the tokens{cost} and the time \
 used so far. The task is ended at {max_turns} turns{max_usd} or {max_seconds} seconds, whatever you are doing \
 then, and what you have not asked for by then is not asked."""
+
+# Added to the prompt where the operator has written about the site.
+ABOUT_SITE = """  site.txt         what the site's operator wrote for you: what the site is, and which visitors and programs \
+are expected on it. It is the operator's word, and no client can write to that file.
+"""
 
 # Added to the prompt where the profile says how much the model reads.
 ABOUT_WINDOW = """
@@ -591,6 +598,16 @@ class Result:
     problem: str = ""
 
 
+def site_notes(home):
+    """What the operator wrote about the site in the file beside the profile: its first SITE_BYTES, or b"" for none."""
+    path = os.path.join(str(home), SITE)
+    if not os.path.isfile(path):
+        return b""
+    with open(path, "rb") as handle:
+        about = handle.read(SITE_BYTES)
+    return about if about.strip() else b""
+
+
 def _letters(messages):
     return sum(len(json.dumps(message)) for message in messages)
 
@@ -600,11 +617,12 @@ def usd(prices, prompt, cached, completion):
     return ((prompt - cached) * fresh + cached * from_cache + completion * out) / 1e6
 
 
-def prompt(settings, files, tools, window, cut, others=0):
+def prompt(settings, files, tools, window, cut, others=0, site=False):
     """The agent's instructions.
 
     `others` is how many other addresses a module of its own has to be
-    tried on, or 0 where it can leave none.
+    tried on, or 0 where it can leave none. `site` is whether the folder
+    holds what the operator wrote about the site.
     """
     priced = "usd_per_million" in settings
     listed = [FILES[name] for name in files]
@@ -612,6 +630,7 @@ def prompt(settings, files, tools, window, cut, others=0):
         listed[files.index("access.log")] += ". It was too large to copy whole, and this is its latest part"
     return PROMPT.format(
         modules=MODULES.format(shown=REQUESTS_SHOWN, others=others) if others else "",
+        site=ABOUT_SITE if site else "",
         window=ABOUT_WINDOW.format(tokens=format(int(settings["context_tokens"]), ","), transcript=TRANSCRIPT)
         if "context_tokens" in settings else "",
         tools=tools, logs=window, files="\n".join("  " + line for line in listed),

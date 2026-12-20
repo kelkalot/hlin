@@ -587,6 +587,16 @@ class Prompt(unittest.TestCase):
         self.assertIn("which the cut names.\nThe model you run on reads 32,768 tokens and no more. The task is ended "
                       "when your context would pass that", text)
 
+    def test_it_names_what_the_operator_wrote_about_the_site_only_where_there_is_such_a_file(self):
+        settings = agent.check_settings(SETTINGS)
+        without = agent.prompt(settings, ["access.log"], "x", "y", False)
+        self.assertNotIn("site.txt", without)
+        text = agent.prompt(settings, ["access.log"], "x", "y", False, site=True)
+        line = ("  site.txt         what the site's operator wrote for you: what the site is, and which visitors and "
+                "programs are expected on it. It is the operator's word, and no client can write to that file.\n")
+        self.assertIn("and the actions in force\n%s  transcript.json  your context" % line, text)
+        self.assertEqual(text.replace(line, ""), without)
+
 
 class FakeApi:
     """A chat API on this machine that answers as told, one answer a call, and keeps what it was sent."""
@@ -696,6 +706,33 @@ class TheCommand(unittest.TestCase):
                          (self.ATTACKER, "done", 3, "some-model"))
         self.assertEqual(noted["asks"], [["block", self.ATTACKER, "fetched the page with an agent library and nothing else"]])
         self.assertTrue(os.path.exists(os.path.join(noted["folder"], "transcript.json")))
+
+    def test_what_the_operator_wrote_about_the_site_is_in_the_agents_folder(self):
+        api = self.api([call("cat site.txt")], "It is the monitor.")
+        self.write_profile(api, actions="shadow")
+        with open(os.path.join(self.folder.name, "site.txt"), "w") as handle:
+            handle.write("Our monitor asks for the front page every minute.\n" + "x" * 30000)
+        done = self.investigate(self.ATTACKER)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("  site.txt   ", api.got[0]["messages"][0]["content"])
+        shown = api.got[1]["messages"][3]["content"]
+        self.assertTrue(shown.startswith("Our monitor asks for the front page every minute.\nxxx"))
+        # The agent is given the first 20,000 bytes of it.
+        with open(os.path.join(self.audit()[-1]["folder"], "site.txt")) as handle:
+            self.assertEqual(len(handle.read()), 20000)
+
+    def test_without_such_a_file_or_with_an_empty_one_the_agent_is_told_of_none(self):
+        for task, written in enumerate((None, " \n")):
+            api = self.api("Nothing.")
+            self.write_profile(api, actions="shadow")
+            if written:
+                with open(os.path.join(self.folder.name, "site.txt"), "w") as handle:
+                    handle.write(written)
+            work = os.path.join(self.folder.name, "work-%d" % task)
+            done = self.investigate(self.ATTACKER, "--workspace", work)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertNotIn("site.txt", api.got[0]["messages"][0]["content"])
+            self.assertFalse(os.path.exists(os.path.join(work, "site.txt")))
 
     def test_in_shadow_mode_it_is_recorded_and_not_carried_out(self):
         api = self.api([call(self.ASK)], "Asked for a block.")

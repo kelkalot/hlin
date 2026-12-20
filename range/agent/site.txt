@@ -1,0 +1,20 @@
+shop.example.com is a web shop that sells juice.
+
+How it works: the server sends one page and its scripts, and the visitor's browser then calls the shop's API
+under /rest/ and /api/ for products, searches, baskets, reviews, sign-ups and sign-ins. One page view is many API
+requests. People mistype passwords, so a failed sign-in followed by a good one is common. The pages themselves
+ask for /rest/admin/application-version, /rest/admin/application-configuration,
+/api/Challenges/?name=Score%20Board and /api/Quantitys/ when they load, so every browser that opens the shop
+makes those requests too, and they are no sign of probing.
+
+Automated visitors that we run ourselves or expect:
+- Our uptime monitor, curl, asks for the front page and /rest/products/search?q= twice a minute.
+- We take a copy of the site with GNU Wget and check its links with LinkChecker, now and then. Both read
+  robots.txt, then ask for the front page and everything it refers to, its scripts and several hundred pictures
+  among them, within a few minutes.
+- Search crawlers, which read robots.txt and follow links.
+- Partners' programs and our phone app use the API with accounts of their own: they sign up or sign in, then ask
+  for baskets, products and their own record every few seconds for hours.
+- Assistants that fetch a page or two of ours to answer somebody's question about our products.
+- Our own test browsers. They play customers all day: look at products, search, sign up, sign in and fill baskets,
+  several customers' worth from one address.

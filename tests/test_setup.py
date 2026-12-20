@@ -325,6 +325,20 @@ class AnAgent(Machine):
         self.assertIn(said, self.said)
         self.assertFalse(any("--agent-api" in line for line in self.said))
 
+    def test_it_says_where_to_tell_the_agent_about_the_site_until_something_is_there(self):
+        self.protected_site()
+        self.program("systemd-run", SYSTEMD_RUN)
+        notes = self.folder / "state" / "site.txt"
+        todo = self.setup(agent_api=self.API, agent_model="some-model")
+        self.assertIn("In %s you can tell it what the site is" % notes, self.said[-1])
+        self.assertFalse(any("site.txt" in step for step in todo))
+        notes.write_text("\n")
+        self.setup()
+        self.assertIn("site.txt", self.said[-1])
+        notes.write_text("A shop. Our monitor asks for the front page every minute.\n")
+        self.setup()
+        self.assertFalse(any("site.txt" in line for line in self.said))
+
     def test_the_words_setup_wrote_are_written_anew_on_every_run(self):
         self.protected_site()
         self.program("systemd-run", SYSTEMD_RUN)
