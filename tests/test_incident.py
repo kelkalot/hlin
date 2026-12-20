@@ -103,6 +103,56 @@ class InOrder(unittest.TestCase):
         text = "\n".join(incident.describe(ATTACKER, [request("/a")], audit=[skipped]))
         self.assertIn("its TLS client is not refused: more than 100 addresses", text)
 
+    TASK = {"ts": 1010.0, "event": "investigation", "about": ATTACKER, "model": "some-model", "status": "done",
+            "problem": "", "turns": 5, "usd": 0.1312, "asks": [["block", ATTACKER, "it guessed at sign-ins"]],
+            "reply": "It sent 20 sign-ins in a second.\n\nI asked for a block.", "modules": [["many-sign-ins", "taken"]]}
+
+    def test_what_the_agent_found_is_shown_from_the_audit_log(self):
+        text = "\n".join(incident.describe(ATTACKER, [request("/a")], audit=[self.TASK]))
+        self.assertIn("\nWhat the agent found\n"
+                      "  00:16:50  the agent looked into it (some-model, 5 turns, $0.13) and asked for a block of it\n"
+                      "      it left the module many-sign-ins, which hlin took\n"
+                      "      It sent 20 sign-ins in a second.\n"
+                      "\n"
+                      "      I asked for a block.", text)
+        self.assertNotIn("What hlin did", text)
+
+    def test_a_task_that_asked_for_nothing_or_did_not_finish_says_so(self):
+        quiet = dict(self.TASK, asks=[], modules=[], reply="Nothing here is an attack.", usd=None)
+        text = "\n".join(incident.describe(ATTACKER, [request("/a")], audit=[quiet]))
+        self.assertIn("the agent looked into it (some-model, 5 turns) and asked for nothing\n"
+                      "      Nothing here is an attack.", text)
+        for status, problem, said in (("max_usd", "", "the task was stopped at the most a task may cost"),
+                                      ("error", "the model's API answered 429", "the task was stopped: the model's API")):
+            cut = dict(quiet, status=status, problem=problem, reply="")
+            self.assertIn(said, "\n".join(incident.describe(ATTACKER, [request("/a")], audit=[cut])))
+
+    def test_a_look_over_the_logs_that_asked_about_the_address_is_shown_with_what_it_asked_of_it(self):
+        patrol = dict(self.TASK, about="the logs", modules=[],
+                      asks=[["slow", "203.0.113.200", "x"], ["block", ATTACKER, "y"]])
+        text = "\n".join(incident.describe(ATTACKER, [request("/a")], audit=[patrol]))
+        self.assertIn("the agent looked over the logs (some-model, 5 turns, $0.13) and asked for a block of it\n", text)
+        self.assertNotIn("203.0.113.200", text)
+
+    def test_the_agents_reply_is_printed_safely(self):
+        loud = dict(self.TASK, reply="The client calls itself \x1b[2J\u202egood", modules=[["a\x1b[2Jb", "refused"]])
+        lines = incident.describe(ATTACKER, [request("/a")], audit=[loud])
+        self.assertTrue(all(line.isprintable() for line in lines), lines)
+        self.assertIn("      The client calls itself \\x1b[2J\\u202egood", lines)
+        self.assertIn("      it left the module a\\x1b[2Jb, which hlin did not take", lines)
+
+    def test_what_a_module_named_the_address_for_is_among_the_findings(self):
+        named = {"ts": 2000.0, "event": "finding", "src": ATTACKER, "signal": "module-many-sign-ins",
+                 "confidence": "medium", "seen": 1005.0,
+                 "summary": "the module many-sign-ins named this address: sent 20 sign-ins in a second"}
+        ruled = {"ts": 2000.0, "event": "finding", "src": ATTACKER, "signal": "norma-user-agent",
+                 "confidence": "medium", "seen": 1005.0, "summary": "a finding of the rules, which they find again"}
+        text = "\n".join(incident.describe(ATTACKER, [request("/a")], audit=[named, ruled]))
+        self.assertIn("\nFindings\n  00:16:45  MEDIUM the module many-sign-ins named this address: sent 20 sign-ins "
+                      "in a second\n", text + "\n")
+        self.assertNotIn("which they find again", text)
+        self.assertNotIn("What hlin did", text)
+
 
 class OneClient(unittest.TestCase):
     """The report on a TLS client that hlin refused: every address it came from, as one."""
@@ -257,6 +307,28 @@ class Command(unittest.TestCase):
         # A regular of the client was served, and so was an address that came after the hour.
         self.assertNotIn(said, self.incident("203.0.113.8", "--profile", profile).stdout)
         self.assertNotIn(said, self.incident("203.0.113.9", "--profile", profile).stdout)
+
+    def test_the_agents_tasks_about_an_address_are_in_its_report_and_no_others(self):
+        with open(self.new, "a") as handle:
+            handle.write(line("/api/Users/", when=1797634900.0, status=401, src="203.0.113.1"))
+        profile = os.path.join(self.folder.name, "profile.json")
+        with open(profile, "w") as handle:
+            handle.write("{}")
+        task = {"ts": 1797634950.0, "event": "investigation", "model": "some-model", "status": "done", "problem": "",
+                "turns": 3, "usd": 0.05, "modules": []}
+        with open(os.path.join(self.folder.name, "audit.log"), "w") as handle:
+            for more in ({"about": "203.0.113.1", "asks": [], "reply": "Set on it and found nothing."},
+                         {"about": "203.0.113.7", "asks": [["block", "203.0.113.7", "x"]], "reply": "About another."},
+                         {"about": "the logs", "asks": [["slow", "203.0.113.1", "y"]], "reply": "Seen on a patrol."},
+                         {"about": "the logs", "asks": [], "reply": "A patrol that named nobody."}):
+                handle.write(json.dumps(dict(task, **more)) + "\n")
+        said = self.incident("203.0.113.1", "--profile", profile).stdout
+        self.assertIn("the agent looked into it (some-model, 3 turns, $0.05) and asked for nothing\n"
+                      "      Set on it and found nothing.", said)
+        self.assertIn("the agent looked over the logs (some-model, 3 turns, $0.05) and asked for a slow of it\n"
+                      "      Seen on a patrol.", said)
+        self.assertNotIn("About another.", said)
+        self.assertNotIn("A patrol that named nobody.", said)
 
     def with_a_refused_client(self):
         """A log where four addresses come with one client, and an audit log in which it was refused."""

@@ -321,7 +321,11 @@ def cmd_incident(args):
 
     audit = []
     for entry in entries:
-        if client:
+        if entry.get("event") == "investigation":
+            # A task of the agent's: one it was set on the address for, or one in which it asked about it.
+            if entry.get("about") in addresses or any(address in addresses for _, address, _ in entry.get("asks", ())):
+                audit.append(entry)
+        elif client:
             # What was done about the client, and about the addresses it came from.
             if entry.get("src") == src or ("client" not in entry and entry.get("src") in addresses):
                 audit.append(entry)

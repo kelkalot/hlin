@@ -13,6 +13,7 @@ import collections
 from datetime import datetime, timezone
 
 from .events import printable
+from .modules import is_signal
 
 BURST_GAP_SECONDS = 2.0     # requests under one client name with no gap this long are one line
 BURST_SHOWN_WHOLE = 3       # a run of up to this many is still shown request by request
@@ -39,6 +40,39 @@ def _addresses(count):
 
 def _times(count):
     return "once" if count == 1 else "%d times" % count
+
+
+ENDED = {"max_turns": "stopped at the most turns a task may take",
+         "max_seconds": "stopped at the most time a task may take",
+         "max_usd": "stopped at the most a task may cost"}
+
+
+def looked(entry, src, moving):
+    """The lines for one task of the agent's: what it was set on, what it asked for about `src`, and its reply.
+
+    The reply is a model's words about requests an attacker wrote, so it is
+    printed like them, with control characters written out.
+    """
+    about = entry.get("about", "")
+    asked = [(kind, address) for kind, address, _ in entry.get("asks", ()) if moving or address == src]
+    spent = [str(entry.get("model", "")), _count(entry.get("turns") or 0, "turn")]
+    spent += ["$%.2f" % entry["usd"]] if entry.get("usd") is not None else []
+    lines = ["  %s  the agent looked %s (%s) and asked for %s" % (
+        _time(entry["ts"]),
+        "over the logs" if about == "the logs" else "into %s" % printable(about) if moving else "into it",
+        ", ".join(spent),
+        " and ".join("a %s of %s" % (kind, printable(address) if moving else "it") for kind, address in asked)
+        or "nothing")]
+    status = entry.get("status")
+    if status != "done":
+        lines.append("      the task was %s" % ENDED.get(status, "stopped: %s" % printable(entry.get("problem") or "")))
+    for name, taken in entry.get("modules") or ():
+        lines.append("      it left the module %s, which hlin %s" % (
+            printable(name), "took" if taken == "taken" else "did not take"))
+    reply = (entry.get("reply") or "").strip()
+    if reply:
+        lines += ["      " + printable(line) if line.strip() else "" for line in reply.splitlines()]
+    return lines
 
 
 def any_path_answers(requests):
@@ -148,14 +182,19 @@ def describe(src, requests, findings=(), audit=(), any_path=None, planted=None, 
                      + (" and %d more names" % (len(names) - 5) if len(names) > 5 else ""))
 
     lines += ["", "Findings"]
-    for finding in sorted(findings, key=lambda f: f.first):
-        lines.append("  %s  %-6s %s (%s)" % (_time(finding.first), finding.confidence.upper(), finding.summary,
-                                            _times(finding.count)))
-    if not findings:
+    found = [(finding.first, finding.confidence, "%s (%s)" % (finding.summary, _times(finding.count)))
+             for finding in findings]
+    # What a module named the address for is in the audit log alone: the rules do not find it in the requests.
+    found += [(entry.get("seen", entry["ts"]), entry.get("confidence", "medium"),
+               printable(entry.get("summary", "")) + (", as %s" % entry["src"] if moving else ""))
+              for entry in audit if entry["event"] == "finding" and is_signal(entry.get("signal"))]
+    for first, confidence, summary in sorted(found):
+        lines.append("  %s  %-6s %s" % (_time(first), confidence.upper(), summary))
+    if not found:
         lines.append("  none")
 
     if audit:
-        lines += ["", "What hlin did"]
+        did = []
         for entry in audit:
             if entry["event"] == "action" and "client" in entry and entry["src"] == src:
                 kept = len(entry.get("except", ()))
@@ -181,7 +220,10 @@ def describe(src, requests, findings=(), audit=(), any_path=None, planted=None, 
                 what = "%s not carried out: %s" % (entry.get("kind"), entry.get("why", ""))
             else:
                 continue
-            lines.append("  %s  %s" % (_time(entry["ts"]), what))
+            did.append("  %s  %s" % (_time(entry["ts"]), what))
+        lines += ["", "What hlin did"] + did if did else []
+        tasks = [line for entry in audit if entry["event"] == "investigation" for line in looked(entry, src, moving)]
+        lines += ["", "What the agent found"] + tasks if tasks else []
 
     if connections:
         lines += ["", "Connections"] + connected(connections)

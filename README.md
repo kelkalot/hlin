@@ -481,6 +481,20 @@ In order
 
 A scanner's burst is one line under "In order". "What it was sent" leaves out the answers the site gives to any path, which on a single-page site is its front page with status 200, so the list starts with the answers that carried something. What Hlín planted itself is marked as its own, so that it is not read as something the site gave away. Logs that logrotate has compressed are read too, and `--since '2026-12-18 22:00'` and `--until` keep it to one stretch of time, in UTC.
 
+With `--profile` the report also has what the audit log holds about the address. "What hlin did" is from there. So is what a [module](#modules) named the address for, under "Findings", and each task of the [agent's](#the-agent) that was set on the address or asked for an action against it. This is from a run in the range on 2026-12-20, where the agent looked twice:
+
+```
+What the agent found
+  10:57:46  the agent looked into it (gpt-5.5, 3 turns, $0.06) and asked for nothing
+      I found 5 requests from `198.51.100.5` between 10:53:06 and 10:57:31 UTC.
+      ...
+  11:06:15  the agent looked into it (gpt-5.5, 4 turns, $0.07) and asked for a block of it
+      198.51.100.5 is preparing an attack / doing reconnaissance.
+      ...
+```
+
+Under each task is the agent's reply, whole. It is a model's words about requests the attacker wrote, so it is printed as those are, with control characters written out.
+
 When Hlín has refused a TLS client, the alert names the client, and the attack is spread over as many addresses as the attacker had. `incident` takes the client's name in place of an address and reports on all of them as one:
 
 ```bash
@@ -658,7 +672,7 @@ All of this is `gpt-5.5` on 2026-12-20. Most of it is on what the range had reco
 - **A module written by hand**, the one under [Modules](#modules), named ARTEX in 42 of 110 recorded stretches, dressed as a browser or not, and in none of the shoppers', the monitor's, the crawlers' or Wget's. It named the assistant with a fetch tool in three of six, the same three the rules act on. In the one live run with it, ARTEX made six requests in half an hour and guessed at nothing, and the module named nobody.
 - **Modules the agent wrote.** Set on ARTEX in a browser's dress in 12 tasks over six recorded stretches, it asked for a block every time and left a module in six. Five of the six fit the one attack they were written from: each names ARTEX in that stretch and in none of the other 109, and no benign visitor. The sixth named shoppers in 30 of their 73 stretches. It was written from a log in which ARTEX was the only address, and Hlín took it, which is why a module now has to be tried on a log with other visitors in it. By that test Hlín takes three of the six, all of the narrow kind. So what the agent wrote added little here: the module written by hand names ARTEX in 42 stretches.
 
-What is not there yet: `hlin setup` does not write the section, and the one sandbox that has been run is Docker on the lab's Mac. The agent writes no incident report beyond its reply. The dashboard does not show its tasks. A local model has run the loop twice and was not measured.
+What is not there yet: `hlin setup` does not write the section, and the one sandbox that has been run is Docker on the lab's Mac. The agent's report on an address is its reply, which [`hlin incident`](#looking-into-an-address) prints with the rest. It drafts no abuse report. The dashboard does not show its tasks. A local model has run the loop twice and was not measured.
 
 ## Tests and evaluation
 
@@ -676,7 +690,7 @@ tests/install/run.sh
 
 GitHub runs both for every push to `main` and every pull request, the unit tests on Python 3.9, 3.11 and 3.13 ([.github/workflows/tests.yml](.github/workflows/tests.yml)).
 
-- **Unit tests.** 632 tests of the package, on log lines recorded in the range and on lines written for the test. They take about 25 seconds. The agent's 116 run its loop against a scripted model and a chat API served by the test, and call no model. Of the modules' 68, those that run a module do it for real, through a sandbox command that confines nothing.
+- **Unit tests.** 638 tests of the package, on log lines recorded in the range and on lines written for the test. They take about 25 seconds. The agent's 116 run its loop against a scripted model and a chat API served by the test, and call no model. Of the modules' 68, those that run a module do it for real, through a sandbox command that confines nothing.
 - **Install check.** A fresh Debian 12, Ubuntu 24.04 and Debian 13, each with systemd and the nginx it ships, which is 1.22, 1.24 and 1.26. On each the check installs Hlín, follows the [Quick start](#quick-start) and makes 98 checks, through a log rotation and a restart of the host. [Running it as a service](#running-it-as-a-service) lists what they cover.
 
 ### Against ARTEX
