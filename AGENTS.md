@@ -38,7 +38,7 @@ GitHub runs the first two on every push to `main` and every pull request. Nothin
 
 ## Commits
 
-Small, one change each. The subject line is an instruction of 70 characters or fewer. The body says why, and what was run to check the change. Commit as the person you work for, and add no line that names a tool or a model.
+Small, one change each. The subject line is an instruction of 70 characters or fewer. The body says why, and what was run to check the change. Commit as the person you work for. You may add a line that names the tool or the model that did the work.
 
 ## Prose
 
