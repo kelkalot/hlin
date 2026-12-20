@@ -17,6 +17,7 @@ finding unless the profile gives it one, so by itself it is reported and,
 where the watcher has the agent, looked into.
 """
 import collections
+import glob
 import json
 import os
 import re
@@ -51,6 +52,7 @@ NAMED_SECONDS = 24 * 3600           # how long a module is not asked again about
 FLAGS_READ = 1000                   # of one run
 MODULES_A_TASK = 2                  # modules one task of the agent's can leave
 OTHERS_NEEDED = 3                   # addresses nobody found at fault that a module of the agent's is tried on
+TRIED_SECONDS = 7 * 24 * 3600       # how far back the logs go that it is tried on, where the site has kept them
 
 
 def named(text):
@@ -191,34 +193,79 @@ def run(words, folder, text, lines, addresses=None, latest=False, seconds=TRY_SE
     return outcome
 
 
-def refusal(outcome, asked, at_fault, others):
-    """Why a module the agent wrote is not taken, going by its run over the logs the agent was given, or None.
+def logs_tried(access_logs, since, room):
+    """The access logs a module of the agent's is tried on, oldest first: those given, and before them what
+    logrotate has put away of them since `since`.
 
-    `asked` are the addresses the agent asked an action for in the task,
-    and `at_fault` those the rules have a finding of high confidence on or
-    an action open against. The module has to name one of the first and
-    nobody outside the two. That is its test: the agent said who attacked in
-    this stretch of log, and a check that disagrees with it there, by missing
-    them all or by naming somebody else, is not the check it meant to write.
+    logrotate names such a file after the log, with a number or a date behind
+    a dot or a hyphen, and may compress it. The newest are taken first, until
+    the files taken hold `room` bytes.
+    """
+    given = [str(path) for path in access_logs or ()]
+    known = {os.path.realpath(path) for path in given}
+    older = []
+    held = 0
+    for path in given:
+        try:
+            held += os.path.getsize(path)
+        except OSError:
+            pass
+        for name in glob.glob(glob.escape(path) + ".*") + glob.glob(glob.escape(path) + "-*"):
+            try:
+                if os.path.realpath(name) not in known and os.path.isfile(name) and os.path.getmtime(name) >= since:
+                    known.add(os.path.realpath(name))
+                    older.append((os.path.getmtime(name), os.path.getsize(name), name))
+            except OSError:
+                continue
+    taken = []
+    for _, size, name in sorted(older, reverse=True):
+        if held >= room:
+            break
+        taken.append(name)
+        held += size
+    return taken[::-1] + given
 
-    `others` is how many addresses outside the two sent requests in those
-    logs. Naming none of them says something only if there are some, so a
-    module tried on fewer than OTHERS_NEEDED is not taken.
+
+def refusal(outcome, asked, at_fault, others, lifted=()):
+    """Why a module the agent wrote is not taken, going by its run over the site's logs, or None.
+
+    `asked` are the addresses the agent asked an action for in the task, and
+    `at_fault` those the rules have a finding of high confidence on, or an
+    action was recorded against, in the logs the module was tried on. The
+    module has to name one of the first and nobody outside the two. The
+    agent said who attacked in the hour it was given, and a check that
+    misses them all is not the check it meant to write.
+
+    The logs go back up to TRIED_SECONDS, which is further than the agent
+    saw. So whom else the module names is not the agent's word: a check
+    for something honest visitors do names those of the days before, and
+    is refused for it. `lifted` are the addresses whose action a person
+    lifted in that time. Naming one of them is naming somebody a person
+    has cleared.
+
+    `others` is how many addresses outside `asked` and `at_fault` sent
+    requests in those logs. Naming none of them says something only if
+    there are some, so a module tried on fewer than OTHERS_NEEDED is not
+    taken.
     """
     if outcome.problem:
         return outcome.problem
     if outcome.errors:
         return "it failed on an address's requests: %s" % outcome.errors[0]
     names = {src for src, _, _ in outcome.flagged}
+    cleared = sorted(names & set(lifted))
+    if cleared:
+        return ("it names %d address(es) whose action a person lifted in that time: %s"
+                % (len(cleared), ", ".join(cleared[:5])))
     if not names & set(asked):
-        return "on the logs the agent was given it names none of the addresses the agent asked an action for"
+        return "it names none of the addresses the agent asked an action for"
     wrongly = sorted(names - set(asked) - set(at_fault))
     if wrongly:
-        return ("on the logs the agent was given it also names %d address(es) that neither the agent nor the "
-                "rules found at fault: %s" % (len(wrongly), ", ".join(wrongly[:5])))
+        return ("it also names %d address(es) that neither the agent nor the rules found at fault: %s"
+                % (len(wrongly), ", ".join(wrongly[:5])))
     if others < OTHERS_NEEDED:
-        return ("the logs the agent was given hold %d address(es) that nobody found at fault, and a module is "
-                "taken once it was tried on %d or more and named none" % (others, OTHERS_NEEDED))
+        return ("they hold %d address(es) that nobody found at fault, and a module is taken once it was tried on "
+                "%d or more and named none" % (others, OTHERS_NEEDED))
     return None
 
 

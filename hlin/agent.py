@@ -172,9 +172,10 @@ NAME. Its first line is a docstring of one line that says what it looks for. It 
 given one address's latest requests, oldest first, at most {shown} of them and none more than an hour older than \
 the newest, each a line of access.log as a dict without src and sport. It returns a sentence that says what the \
 address did, or None. `python3 run-module.py modules/NAME.py access.log` asks it about every address in the log, \
-as the watcher will, and prints whom it names. When the task ends the framework runs it that way itself. It takes \
-the module if it names an address you asked an action for and no address that neither you nor Hlín's rules found \
-at fault, and if the log holds {others} or more of those, so that there was somebody to try it on. From then on \
+as the watcher will, and prints whom it names. When the task ends the framework runs it that way itself, over \
+the site's log of the last {days} days where that is kept, of which yours is the end. It takes the module if it \
+names an address you asked an action for and no address that neither you nor Hlín's rules found at fault, and if \
+that log holds {others} or more of those, so that there was somebody to try it on. From then on \
 it is run on what every address sends, and an address it names is looked into. That happens to every visitor it \
 names, so write it for what the attack did and an honest visitor does not. Another attack will not send these \
 same requests: the paths, the order and the pace will differ. So have it look for the manner of the attack, and \
@@ -617,19 +618,20 @@ def usd(prices, prompt, cached, completion):
     return ((prompt - cached) * fresh + cached * from_cache + completion * out) / 1e6
 
 
-def prompt(settings, files, tools, window, cut, others=0, site=False):
+def prompt(settings, files, tools, window, cut, others=0, site=False, days=0):
     """The agent's instructions.
 
     `others` is how many other addresses a module of its own has to be
-    tried on, or 0 where it can leave none. `site` is whether the folder
-    holds what the operator wrote about the site.
+    tried on, or 0 where it can leave none, and `days` how far back the
+    logs go that it is tried on. `site` is whether the folder holds what
+    the operator wrote about the site.
     """
     priced = "usd_per_million" in settings
     listed = [FILES[name] for name in files]
     if cut and "access.log" in files:
         listed[files.index("access.log")] += ". It was too large to copy whole, and this is its latest part"
     return PROMPT.format(
-        modules=MODULES.format(shown=REQUESTS_SHOWN, others=others) if others else "",
+        modules=MODULES.format(shown=REQUESTS_SHOWN, others=others, days=days) if others else "",
         site=ABOUT_SITE if site else "",
         window=ABOUT_WINDOW.format(tokens=format(int(settings["context_tokens"]), ","), transcript=TRANSCRIPT)
         if "context_tokens" in settings else "",

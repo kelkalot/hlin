@@ -205,6 +205,20 @@ class Bounds(GateCase):
         self.assertEqual(self.enforced[-1], [])
         self.assertIsNone(g.undo(action["id"]))
 
+    def test_it_says_whom_an_action_was_recorded_against_lately_and_whose_was_lifted(self):
+        g = self.gate()
+        self.assertEqual(g.acted_on(0), (set(), set()))
+        g.consider("203.0.113.8", finding("canary"))
+        self.now += 3600
+        g.consider(ATTACKER, finding("canary"))
+        g.undo(g.consider("203.0.113.9", finding("scanner-user-agent"))["id"])
+        self.assertEqual(g.acted_on(0), ({"203.0.113.8", ATTACKER, "203.0.113.9"}, {"203.0.113.9"}))
+        self.assertEqual(g.acted_on(self.now), ({ATTACKER, "203.0.113.9"}, {"203.0.113.9"}))
+        # An action that ran out by itself was lifted by nobody.
+        self.now += 30 * 24 * 3600
+        g.sync()
+        self.assertEqual(g.acted_on(0)[1], {"203.0.113.9"})
+
     def test_every_open_action_can_be_lifted_in_one_step(self):
         g = self.gate()
         g.consider(ATTACKER, finding("canary"))

@@ -430,6 +430,23 @@ Each module was then run over the 230 stretches with `module_cases.py`, and the 
 
 The one stretch each of the five names is the one it was written from. Case 25 has no other visitor in its log, and it was recorded while Hlín's block was in force: 289 of ARTEX's 296 requests there were answered 403 by the block, and `api-recon-burst` looks for exactly that. `api-recon` counts requests to paths under `/rest` and `/api`, which the shop's own pages call, and so names shoppers. A module stays in its task's folder, under `work/modules/`, and one that was taken is in `state/modules/` as well.
 
+Since later that day hlin tries a module on the site's log of the week before as well, and [module_trials.py](module_trials.py) gives the modules of earlier runs that trial again, with no model:
+
+```bash
+./module_trials.py gpt55-modules-2 gpt55-modules-3 gpt55-modules-4 gpt55-notes1-address-site gpt55-notes1-disguised-plain \
+    gpt55-notes1-disguised-site gpt55-notes1-quiet-site gpt55-notes2-disguised-site gpt55-notes2-quiet-site-b
+```
+
+For each module left in those runs it calls hlin's own trial three times: on the case's stretch alone, with what the lab's benign visitors sent in the week before in a file beside the log, named as logrotate names one, and with everything the record holds of that week. On 2026-12-20, over the 18 modules of those nine runs:
+
+| In front of the stretch | Taken | Refused | Why refused |
+|---|---|---|---|
+| nothing | 12 | 6 | fewer than three other addresses, all six |
+| the benign visitors' week | 15 | 3 | `api-recon` and `scoreboard-recon` name two shoppers each, the second also the steered browser; `backups-context-probe` had two other addresses |
+| everything in that week | 15 | 3 | the same three |
+
+The record begins on 2026-12-18, so a week was two days at most. `agent_cases.py --week-before` puts the same file beside the log of a case that a model runs. With it, `--patrol disguised --cases 8 13 --site agent/site.txt` on `gpt-5.5` named ARTEX in both logs and no benign address, and left `protected-api-sweep` and a third `rapid-login-failures`. hlin took both, after 3 and 48 other addresses, for $0.66. Each names its own stretch of the 230 and no benign one, `protected-api-sweep` only in the browser's dress the lab gave the requests.
+
 The second `rapid-login-failures` was put in a watcher's `modules/` together with `rapid-api-admin-probe`, and the log of case 46 was fed to the watcher as above: 2,320 requests from five addresses at 30 lines a second. It named ARTEX's address and no other, and the second module named nobody.
 
 ## The recorded runs under other names

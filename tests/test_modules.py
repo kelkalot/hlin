@@ -208,8 +208,14 @@ class Taking(unittest.TestCase):
     def test_it_has_to_have_been_tried_on_others_that_nobody_found_at_fault(self):
         self.assertIsNone(modules.refusal(self.named("a"), {"a"}, set(), modules.OTHERS_NEEDED))
         self.assertEqual(modules.refusal(self.named("a"), {"a"}, set(), 0),
-                         "the logs the agent was given hold 0 address(es) that nobody found at fault, and a module "
-                         "is taken once it was tried on 3 or more and named none")
+                         "they hold 0 address(es) that nobody found at fault, and a module is taken once it was "
+                         "tried on 3 or more and named none")
+
+    def test_it_may_not_name_an_address_whose_action_a_person_lifted(self):
+        self.assertEqual(modules.refusal(self.named("a", "c"), {"a"}, {"c"}, 3, lifted={"c", "e"}),
+                         "it names 1 address(es) whose action a person lifted in that time: c")
+        self.assertRegex(modules.refusal(self.named("a"), {"a"}, set(), 3, lifted={"a"}), "a person lifted")
+        self.assertIsNone(modules.refusal(self.named("a"), {"a"}, set(), 3, lifted={"e"}))
         self.assertRegex(modules.refusal(self.named("a", "d"), {"a"}, set(), 0), "also names 1 address")
 
     def test_of_many_it_wrongly_names_five_are_shown(self):

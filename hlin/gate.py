@@ -241,6 +241,29 @@ class Gate:
         """Put something the watcher learnt into the audit log."""
         self._audit(event, **fields)
 
+    def acted_on(self, since):
+        """Whom an action was recorded against since `since`, and whose action a person lifted in that time.
+
+        Read from the audit log, since the state file drops an action a day after it is over.
+        """
+        acted, lifted = set(), set()
+        try:
+            with open(self.audit_file, errors="replace") as handle:
+                for line in handle:
+                    if '"action"' not in line and '"undone"' not in line:
+                        continue
+                    try:
+                        entry = json.loads(line)
+                        recent = entry["ts"] >= since
+                        src, event = entry["src"], entry["event"]
+                    except (ValueError, KeyError, TypeError):
+                        continue
+                    if recent and isinstance(src, str) and event in ("action", "undone"):
+                        (acted if event == "action" else lifted).add(src)
+        except OSError:
+            pass
+        return acted, lifted
+
     # -- decisions ----------------------------------------------------------
 
     def consider(self, src, finding):

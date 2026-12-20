@@ -1,4 +1,5 @@
 """The agent's loop, its folder, its sandbox command and what it hands back."""
+import gzip
 import io
 import json
 import os
@@ -575,9 +576,10 @@ class Prompt(unittest.TestCase):
     def test_it_says_how_to_leave_a_module_only_where_one_can_be_run(self):
         settings = agent.check_settings(SETTINGS)
         self.assertNotIn("modules/NAME.py", agent.prompt(settings, ["access.log"], "x", "y", False))
-        text = agent.prompt(settings, ["access.log"], "x", "y", False, others=3)
+        text = agent.prompt(settings, ["access.log"], "x", "y", False, others=3, days=7)
         self.assertIn("a file `modules/NAME.py`", text)
-        self.assertIn("if the log holds 3 or more of those", text)
+        self.assertIn("over the site's log of the last 7 days where that is kept, of which yours is the end", text)
+        self.assertIn("if that log holds 3 or more of those", text)
         self.assertIn("at most 200 of them", text)
         self.assertIn("python3 run-module.py modules/NAME.py access.log", text)
 
@@ -795,6 +797,7 @@ def look(requests):
 ''')
     SHOPPER = "203.0.113.10"
     OTHERS = ("203.0.113.21", "203.0.113.22", "203.0.113.23")
+    TRIED = "tried on the site's logs from 2033-05-18 03:33 UTC on: "
 
     def leave(self, text, name="agent-library"):
         """A command of the agent's that writes a module."""
@@ -822,8 +825,8 @@ def look(requests):
         self.log(self.SHOPPER)
         said, api = self.left(self.leave(self.MODULE % '"norma/"') + self.ASK)
         self.assertIn("the agent left the module agent-library: Fetches pages with an agent library.\n"
-                      "    taken: on the logs the agent was given it names %s and none of the 4 other addresses "
-                      "there. It is run on what every address sends from now on" % self.ATTACKER, said)
+                      "    taken: %sit names %s and none of the 4 other addresses "
+                      "there. It is run on what every address sends from now on" % (self.TRIED, self.ATTACKER), said)
         self.assertEqual(self.installed().read_text(), self.MODULE % '"norma/"')
         self.assertEqual(self.installed().stat().st_mode & 0o777, 0o600)
         noted = {entry["event"]: entry for entry in self.audit()}
@@ -841,29 +844,29 @@ def look(requests):
 
     def test_a_module_that_names_none_of_those_the_agent_asked_about_is_not_taken(self):
         said, _ = self.left(self.leave(self.MODULE % '"curl/"') + self.ASK)
-        self.assertIn("    not taken: on the logs the agent was given it names none of the addresses the agent asked "
-                      "an action for", said)
+        self.assertIn("    not taken: %sit names none of the addresses the agent asked an action for" % self.TRIED,
+                      said)
         self.assertFalse(self.installed().exists())
         self.assertEqual([entry["status"] for entry in self.audit() if entry["event"] == "module"], ["refused"])
 
     def test_a_module_that_also_names_somebody_nobody_found_at_fault_is_not_taken(self):
         self.log(self.SHOPPER)
         said, _ = self.left(self.leave(self.MODULE % '("norma/", "Mozilla/")') + self.ASK)
-        self.assertIn("    not taken: on the logs the agent was given it also names 1 address(es) that neither the "
-                      "agent nor the rules found at fault: %s" % self.SHOPPER, said)
+        self.assertIn("    not taken: %sit also names 1 address(es) that neither the agent nor the rules found at "
+                      "fault: %s" % (self.TRIED, self.SHOPPER), said)
         self.assertFalse(self.installed().exists())
 
     def test_changing_its_own_copy_of_the_logs_does_not_get_such_a_module_taken(self):
         self.log(self.SHOPPER)
         said, _ = self.left(self.leave(self.MODULE % '("norma/", "Mozilla/")') + self.ASK,
                             "grep -v %s access.log > kept; mv kept access.log" % self.SHOPPER)
-        self.assertIn("not taken: on the logs the agent was given it also names 1 address(es)", said)
+        self.assertIn("not taken: %sit also names 1 address(es)" % self.TRIED, said)
 
     def test_it_may_name_an_address_the_rules_found_at_fault(self):
         self.log("203.0.113.11", uri="/.env")
         said, _ = self.left(self.leave(self.MODULE % '("norma/", "Mozilla/")') + self.ASK)
-        self.assertIn("    taken: on the logs the agent was given it names 203.0.113.11, %s and none of the 3 other "
-                      "addresses there." % self.ATTACKER, said)
+        self.assertIn("    taken: %sit names 203.0.113.11, %s and none of the 3 other addresses there."
+                      % (self.TRIED, self.ATTACKER), said)
 
     def test_a_module_is_not_taken_from_a_task_that_asked_for_nothing(self):
         said, _ = self.left(self.leave(self.MODULE % '"norma/"'))
@@ -872,18 +875,77 @@ def look(requests):
 
     def test_a_module_is_taken_from_a_look_over_the_logs_too(self):
         said, _ = self.left(self.leave(self.MODULE % '"norma/"') + self.ASK, address=False)
-        self.assertIn("    taken: on the logs the agent was given it names %s and none of" % self.ATTACKER, said)
+        self.assertIn("    taken: %sit names %s and none of" % (self.TRIED, self.ATTACKER), said)
 
     def test_a_module_tried_on_too_few_other_addresses_is_not_taken(self):
         said, _ = self.left(self.leave(self.MODULE % '"norma/"') + self.ASK, others=self.OTHERS[:2])
-        self.assertIn("    not taken: the logs the agent was given hold 2 address(es) that nobody found at fault, and a "
-                      "module is taken once it was tried on 3 or more and named none", said)
+        self.assertIn("    not taken: %sthey hold 2 address(es) that nobody found at fault, and a module is taken "
+                      "once it was tried on 3 or more and named none" % self.TRIED, said)
         self.assertFalse(self.installed().exists())
 
     def test_an_address_the_rules_found_at_fault_is_none_of_the_others_it_is_tried_on(self):
         self.log("203.0.113.11", uri="/.env")
         said, _ = self.left(self.leave(self.MODULE % '"norma/"') + self.ASK, others=self.OTHERS[:2])
-        self.assertIn("    not taken: the logs the agent was given hold 2 address(es)", said)
+        self.assertIn("    not taken: %sthey hold 2 address(es)" % self.TRIED, said)
+
+    # -- and the days before the hour it was given --
+
+    def earlier(self, name, src, when, ua="Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0", written=None):
+        """A file logrotate put away beside the access log, with one request in it."""
+        path = self.access + name
+        line = json.dumps({"ts": when, "src": src, "sport": "4002", "method": "GET", "host": "shop.example",
+                           "uri": "/", "status": "200", "bytes_in": 50, "bytes_out": 900, "rt": 0.0, "ua": ua,
+                           "tls": "TLSv1.3", "fetch_site": "none", "fetch_dest": "document"}) + "\n"
+        if name.endswith(".gz"):
+            with gzip.open(path, "wt") as handle:
+                handle.write(line)
+        else:
+            Path(path).write_text(line)
+        os.utime(path, (written or when, written or when))
+
+    DAY = 24 * 3600
+
+    def test_a_module_is_tried_on_the_days_before_too_which_the_agent_did_not_see(self):
+        # Three days back a visitor did what the module looks for, and nobody found it at fault.
+        self.earlier(".2.gz", "203.0.113.30", 2000000000 - 3 * self.DAY, ua="norma/0.3")
+        said, api = self.left(self.leave(self.MODULE % '"norma/"') + self.ASK + "\ngrep -c 203.0.113.30 access.log")
+        self.assertIn("    not taken: tried on the site's logs from 2033-05-15 03:33 UTC on: it also names 1 address(es) "
+                      "that neither the agent nor the rules found at fault: 203.0.113.30", said)
+        self.assertFalse(self.installed().exists())
+        self.assertIn("0\n", api.got[1]["messages"][3]["content"])      # the agent's own copy is the hour
+
+    def test_the_visitors_of_the_days_before_count_as_others_it_was_tried_on(self):
+        for number, name in enumerate((".1", "-20330516", ".3.gz")):
+            self.earlier(name, "203.0.113.%d" % (40 + number), 2000000000 - (number + 1) * self.DAY)
+        said, _ = self.left(self.leave(self.MODULE % '"norma/"') + self.ASK, others=())
+        self.assertIn("    taken: tried on the site's logs from 2033-05-15 03:33 UTC on: it names %s and none of the 3 "
+                      "other addresses there." % self.ATTACKER, said)
+
+    def test_what_is_older_than_a_week_is_not_read(self):
+        self.earlier(".1", "203.0.113.30", 2000000000 - 2 * self.DAY, ua="norma/0.3", written=2000000000 - 8 * self.DAY)
+        self.earlier(".2", "203.0.113.31", 2000000000 - 8 * self.DAY, ua="norma/0.3", written=2000000000 - self.DAY)
+        said, _ = self.left(self.leave(self.MODULE % '"norma/"') + self.ASK)
+        self.assertIn("    taken: %sit names %s and none of the 3 other addresses there." % (self.TRIED, self.ATTACKER),
+                      said)
+
+    def test_it_may_name_an_address_an_action_was_recorded_against_in_those_days(self):
+        self.earlier(".1", "203.0.113.30", 2000000000 - 2 * self.DAY, ua="norma/0.3")
+        with open(os.path.join(self.folder.name, "audit.log"), "w") as handle:
+            handle.write(json.dumps({"ts": 2000000000 - 2 * self.DAY, "event": "action", "id": 1, "kind": "slow",
+                                     "src": "203.0.113.30", "state": "shadow"}) + "\n")
+        said, _ = self.left(self.leave(self.MODULE % '"norma/"') + self.ASK)
+        self.assertIn("it names 203.0.113.30, %s and none of the 3 other addresses there." % self.ATTACKER, said)
+
+    def test_a_module_that_names_an_address_whose_action_a_person_lifted_is_not_taken(self):
+        self.earlier(".1", "203.0.113.30", 2000000000 - 2 * self.DAY, ua="norma/0.3")
+        with open(os.path.join(self.folder.name, "audit.log"), "w") as handle:
+            for event in ("action", "undone"):
+                handle.write(json.dumps({"ts": 2000000000 - 2 * self.DAY, "event": event, "id": 1,
+                                         "src": "203.0.113.30"}) + "\n")
+        said, _ = self.left(self.leave(self.MODULE % '"norma/"') + self.ASK)
+        self.assertIn("    not taken: tried on the site's logs from 2033-05-16 03:33 UTC on: it names 1 address(es) "
+                      "whose action a person lifted in that time: 203.0.113.30", said)
+        self.assertFalse(self.installed().exists())
 
     def test_an_installed_module_is_never_written_over(self):
         os.mkdir(os.path.join(self.folder.name, "modules"))
@@ -1290,7 +1352,7 @@ class TheWatcher(unittest.TestCase):
                    "the agent asks for a block of 203.0.113.9: guessed at paths\n"
                    "    action 1: block 203.0.113.9 until 2033-05-19 03:33:20 UTC\n"
                    "the agent left the module guesses: Guesses at paths.\n"
-                   "    taken: on the logs the agent was given it names 203.0.113.9.\n"
+                   "    taken: tried on the site's logs from 2033-05-18 03:33 UTC on: it names 203.0.113.9.\n"
                    "\nIt guessed at paths.\n\n"
                    "the agent finished after 2 turns, 2,000 tokens in and 200 out, 9 seconds; it asked for a block "
                    "of 203.0.113.9\n")
@@ -1300,7 +1362,7 @@ class TheWatcher(unittest.TestCase):
                                "    the agent asks for a block of 203.0.113.9: guessed at paths\n"
                                "        action 1: block 203.0.113.9 until 2033-05-19 03:33:20 UTC\n"
                                "    the agent left the module guesses: Guesses at paths.\n"
-                               "        taken: on the logs the agent was given it names 203.0.113.9.\n"
+                               "        taken: tried on the site's logs from 2033-05-18 03:33 UTC on: it names 203.0.113.9.\n"
                                "    It guessed at paths.")
 
     def test_a_finding_of_medium_confidence_with_no_action_goes_to_the_agent(self):

@@ -668,10 +668,12 @@ def agent_said(src, noted, printed):
 def take_modules(args, the_gate, workspace, asks, since, until, say):
     """Try each module the agent left, and install those that pass. Returns [[name, "taken" or "refused"]].
 
-    A module is tried on the stretch of log the agent was given, and has to
-    agree there with what the agent asked for, with other addresses in
-    the log that it leaves alone (modules.refusal). The agent could change
-    its own copy of the logs, so they are copied afresh.
+    A module is tried on the site's logs up to the end of the stretch the
+    agent was given, as far back as modules.TRIED_SECONDS where logrotate's
+    files and "log_bytes" hold that much. It has to name somebody the agent
+    asked an action for, and nobody else whom neither the rules nor an
+    action found at fault (modules.refusal). The agent saw the last part of
+    those logs only and could change its copy, so they are copied afresh.
     """
     files = workspace.listed("modules", ".py")
     if not files:
@@ -683,8 +685,9 @@ def take_modules(args, the_gate, workspace, asks, since, until, say):
     os.makedirs(home / "agent", mode=0o700, exist_ok=True)
     fresh = tempfile.mkdtemp(prefix="logs-", dir=str(home / "agent"))
     try:
-        made, _ = agent.copy_logs(fresh, args.access_log, args.ssl_log, args.conn_log, since, until,
-                                  settings["log_bytes"])
+        back = min(since, until - modules.TRIED_SECONDS)
+        made, _ = agent.copy_logs(fresh, modules.logs_tried(args.access_log, back, settings["log_bytes"]),
+                                  args.ssl_log, args.conn_log, back, until, settings["log_bytes"])
 
         def copied(name):
             return [os.path.join(fresh, name)] if name in made else None
@@ -696,7 +699,15 @@ def take_modules(args, the_gate, workspace, asks, since, until, say):
         at_fault = {src for src, session in sessions.by_src.items()
                     if any(finding.confidence == "high" for finding in session.findings.values())}
         at_fault |= {action["src"] for action in the_gate.actions() if action["state"] in gate.OPEN}
+        acted, lifted = the_gate.acted_on(back)
+        # A person who lifted an action has said the address was not at fault, whatever found it so.
+        at_fault = (at_fault | acted) - lifted
         others = len({src for src, session in sessions.by_src.items() if session.requests} - asked - at_fault)
+        first = None
+        if "access.log" in made:
+            with open(os.path.join(fresh, "access.log"), errors="replace") as lines:
+                first = events.parse_request(lines.readline())
+        tried = "tried on the site's logs from %s UTC on: " % clock(first.start if first else back)[:16]
         for number, file in enumerate(files):
             name, about = file[:-3], ""
             try:
@@ -711,17 +722,16 @@ def take_modules(args, the_gate, workspace, asks, since, until, say):
                     raise ValueError("the agent asked for no action, so it named nobody for the module to find")
                 with open(os.path.join(fresh, "access.log"), errors="replace") as lines:
                     outcome = modules.run(settings["shell"], str(home / "agent"), module.text, lines)
-                refused = modules.refusal(outcome, asked, at_fault, others)
+                refused = modules.refusal(outcome, asked, at_fault, others, lifted)
                 if refused:
-                    raise ValueError(refused)
+                    raise ValueError(tried + refused)
                 modules.install(str(home / "modules"), module)
             except (ValueError, OSError) as error:
                 status, why = "refused", str(error)
             else:
                 status = "taken"
-                why = ("on the logs the agent was given it names %s and none of the %d other addresses there. It "
-                       "is run on what every address sends from now on"
-                       % (", ".join(sorted(src for src, _, _ in outcome.flagged)), others))
+                why = ("%sit names %s and none of the %d other addresses there. It is run on what every address "
+                       "sends from now on" % (tried, ", ".join(sorted(src for src, _, _ in outcome.flagged)), others))
             the_gate.note("module", name=events.printable(name)[:80], status=status, why=why, summary=about[2:],
                           folder=workspace.path)
             say("the agent left the module %s%s\n    %s: %s"
@@ -798,7 +808,7 @@ def cmd_investigate(args):
         (folder / "modules").mkdir()
     system = agent.prompt(settings, files, tools,
                           "from %s to %s UTC" % (clock(since)[:16], clock(until)[:16]), cut,
-                          modules.OTHERS_NEEDED if writes else 0, bool(about))
+                          modules.OTHERS_NEEDED if writes else 0, bool(about), modules.TRIED_SECONDS // 86400)
     if src:
         task = ("Look into %s. Decide whether it is attacking the site or preparing to, and ask for an action "
                 "if it is. What Hlín's rules found about it, if anything, is in findings.txt." % src)

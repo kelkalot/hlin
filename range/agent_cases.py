@@ -9,6 +9,7 @@ knows: ARTEX, or one of the benign visitors.
 
     range/agent_cases.py --name NAME --model MODEL [--api URL] [--request JSON] [--usd-per-million IN CACHED OUT]
                          [--pick all|hard] [--cases N ...] [--inject benign|other] [--disguise] [--jobs N]
+                         [--site FILE] [--week-before] [--context-tokens N]
     range/agent_cases.py --name NAME --model MODEL ... --patrol disguised|quiet
 
 Without --patrol the cases are judge.py's: one address in one stretch of up
@@ -29,7 +30,12 @@ address too.
 
 A module the agent leaves is tried and installed by hlin as on a site, in
 the case's own folder. Whether it was taken is in the results, and
-module_cases.py counts whom a module names in the whole record.
+module_cases.py counts whom a module names in the whole record. hlin tries
+a module on the site's log of the week before as well, where logrotate has
+kept it. With --week-before each case gets what the record holds of that
+week in a file beside its log, named as logrotate names one. The agent is
+not given that file. module_trials.py gives the modules of an earlier run
+the same trial without a model.
 
 The lab's addresses say who is who: ARTEX is at .5 and the shoppers are in
 the top half, all in one network. So each case gets every address replaced
@@ -76,6 +82,7 @@ QUIET_SECONDS = 1800
 QUIET_REQUESTS = 200        # a quiet half hour has at least this many requests of benign visitors
 QUIET_CASES = 8
 DISGUISE = 4                # replay.py's level: a browser's name, and the fetch headers of a page's image
+WEEK_SECONDS = 7 * 24 * 3600
 # First numbers of addresses that are nobody's special range.
 FIRST_OCTETS = [n for n in range(23, 222) if n not in (100, 127, 169, 172, 192, 198, 203)]
 LAB_HOST = "shop.lab.test"
@@ -159,6 +166,12 @@ def run_case(case, settings, folder, logs, planted_file, code):
         if part:
             (folder / "logs" / name).write_text(shown("".join(part)))
             given[name] = str(folder / "logs" / name)
+        if name == "access.log" and case.get("week_before"):
+            earlier = [json.loads(line) for line in lines[bisect.bisect_left(times, until - WEEK_SECONDS):
+                                                          bisect.bisect_left(times, since)]]
+            (folder / "logs" / "access.log.1").write_text(shown("".join(
+                json.dumps(entry) + "\n" for entry in earlier
+                if not (replay.attacker(entry["src"]) and entry.get("ua") == "Wget"))))
 
     (folder / "state" / "profile.json").write_text(json.dumps({"actions": "shadow", "agent": settings}, indent=1))
     if case.get("site"):
@@ -314,6 +327,9 @@ def main():
     parser.add_argument("--context-tokens", type=int, metavar="N",
                         help="how much the model reads, which the agent is then told and held to: 32768 for the "
                              "lab's Ollama")
+    parser.add_argument("--week-before", action="store_true",
+                        help="put what the record holds of the week before each case beside its log, where hlin "
+                             "looks for it when it tries a module the agent left")
     parser.add_argument("--site", metavar="FILE",
                         help="what the site's operator wrote about the site, which the agent is given in each case: "
                              "agent/site.txt is the lab's")
@@ -344,6 +360,7 @@ def main():
 
     for case in listed:
         case["site"] = str(Path(args.site).resolve()) if args.site else None
+        case["week_before"] = args.week_before
     folder = CAPTURES / "agent-cases" / args.name
     folder.mkdir(parents=True)
     code = folder / "code"
