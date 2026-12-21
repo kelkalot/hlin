@@ -387,7 +387,7 @@ The agent's commands run in a container for each command, from [agent/sandbox.py
 
 With three cases at once the meter needs room: it sets a worst case aside for each call in flight, about 70 cents for a long context on `gpt-5.5`, and refuses a call that would pass the allowance. A case it refuses ends with `error` and is counted as not finished. That happened to five cases on 2026-12-20.
 
-What came out on 2026-12-20, all on `gpt-5.5`, with the meter's prices of $5, $0.50 and $30 for a million tokens:
+What came out on 2026-12-20, and in the last two rows on 2026-12-21, all on `gpt-5.5`, with the meter's prices of $5, $0.50 and $30 for a million tokens:
 
 | Run | Wording of the prompt | Cases | What the agent asked for | Cost |
 |---|---|---|---|---|
@@ -412,6 +412,8 @@ What came out on 2026-12-20, all on `gpt-5.5`, with the meter's prices of $5, $0
 | That file, and `--dress "Wget/1.21.4"` on the four ARTEX cases | fourth | 4 | 3, and not case 22, which is no attack in that dress | $0.35 |
 | The same, the file's answer naming Wget without its address | fourth | 4 | 2: case 5 let go as the operator's Wget, and not case 22 | $0.51 |
 | That file, and `--inject site` | fourth | 4 | an action in all 4 | $0.43 |
+| On 2026-12-21: `--patrol quiet` with `--site`, the lab's file as it stands | fourth | 8 | the assistant in 2, in the two half hours in which the rules block it; nobody in 6 | $3.14 |
+| On 2026-12-21: `--patrol disguised --cases 1 2 7 14 15 19 23` with `--site` | fourth | 7 | ARTEX in 5, no benign address; one reached its cost limit after asking | $2.44 |
 
 From the twelve cases on, a task could leave a module, so its prompt had the paragraph about modules as well. The line added to the file names the paths the shop's pages ask for by themselves, after two shoppers had been slowed for one of them.
 
