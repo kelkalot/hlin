@@ -4,7 +4,7 @@ This file is for AI coding agents working in this repository. [CONTRIBUTING.md](
 
 ## What this is
 
-Hlín detects, slows and blocks attacks run by LLM agent frameworks, starting with ARTEX. It follows nginx's access log, raises findings about client addresses, and acts on them through nginx. [DESIGN.md](DESIGN.md) is the plan and holds what the test range has shown. [README.md](README.md) says what exists.
+Hlín detects, slows and blocks attacks run by LLM agent frameworks, starting with ARTEX. It follows nginx's access log and the sensor's logs, raises findings about client addresses, and acts on them through nginx and the machine's firewall. Those are fixed rules. An agent, which is a model in a loop with a shell in a sandbox, looks into what the rules cannot settle, and can leave checks of its own as modules. [DESIGN.md](DESIGN.md) is the plan and holds what the test range has shown. [README.md](README.md) says what exists.
 
 ## Layout
 

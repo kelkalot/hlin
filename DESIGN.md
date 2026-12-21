@@ -6,7 +6,7 @@ Status: agreed on 2026-12-18 and being built in the order given below. The [READ
 
 Hlín defends against attacks run by LLM agent frameworks, starting with [ARTEX][artex]. It detects an agent-driven attack, slows it, feeds it false leads and contains it. It runs on the systems it protects and acts only on those systems.
 
-At its centre is an agent: a model in a free loop after [FreeHand][freehand], on a hosted frontier model or a local open-weights one. Fixed rules run under it, and go on running when no model can be reached. It is built to be deployed. Built so far are those rules and two of the agent's jobs: to look into what the rules flag and ask for an action, and to leave a check of its own for an attack the rules did not see.
+At its centre is an agent: a model in a free loop after [FreeHand][freehand], on a hosted frontier model or a local open-weights one. Fixed rules run under it, and go on running when no model can be reached. It is built to be deployed. Built so far are those rules and three of the agent's jobs: to look into what the rules flag and ask for an action, to leave a check of its own for an attack the rules did not see, and to draft the operator's file about the site from a week of its log.
 
 ## What we know about ARTEX
 
@@ -357,7 +357,7 @@ The second run had the refusal off and a seven-minute limit. Hlín blocked 16 ad
 6. Internal network module, with its own range.
 7. Other frameworks: CyberStrikeAI, PentAGI, HexStrike.
 
-Steps 1 and 2 are built. Of step 3 the decoy routes, the challenge and the approval mode are not. Setup gives the agent its section and its sandbox since 2026-12-20, and points to the survey. Of step 4 the agent's loop, its boundary and two of its jobs are built, since 2026-12-20: it looks into an address or over the logs and asks the gate for an action, and it can leave a module, which Hlín tries before it installs it. Its reply is its report on an incident. The abuse report is not built. Of the setup round, the operator's file about the site is built since 2026-12-20 ([Agent](#agent)), and so is the agent's part in it: a survey of the site's log that drafts the file, which the operator corrects. The agent still reads nothing of the host but that log.
+Steps 1 and 2 are built. Of step 3 the decoy routes, the challenge and the approval mode are not. Setup gives the agent its section and its sandbox since 2026-12-20, and points to the survey. Of step 4 the agent's loop, its boundary and three of its jobs are built, since 2026-12-20: it looks into an address or over the logs and asks the gate for an action, it can leave a module, which Hlín tries before it installs it, and it drafts the operator's file about the site, which is its part of the setup round. Its reply is its report on an incident. The abuse report is not built. Of the setup round, the operator's file about the site is built since 2026-12-20 ([Agent](#agent)), and so is the agent's part in it: a survey of the site's log that drafts the file, which the operator corrects. The agent still reads nothing of the host but that log.
 
 ## Open questions
 
