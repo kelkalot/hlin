@@ -8,6 +8,18 @@ For anything larger than a fix, open an issue and say what you saw that made you
 
 A flaw that can be turned against a site running Hlín is reported in private, as [SECURITY.md](SECURITY.md) says, and not in an issue.
 
+## Where to start
+
+These need neither the range nor a model:
+
+- **Counts from a log of your own.** `hlin report --counts --access-log /var/log/nginx/access.log` prints what Hlín finds in a log, with no address, path or User-Agent in it. Everything measured so far is one lab and three public logs, so counts from a site with visitors, and a word on what the flagged addresses turned out to be, are the first measure of how often the checks are wrong. [An issue form](https://github.com/kelkalot/hlin/issues/new?template=counts-from-a-real-log.md) asks for them.
+- **A reader for another proxy's log.** [hlin/events.py](hlin/events.py) reads Hlín's own format and the combined one. A function beside `parse_combined` for Caddy's or Traefik's JSON log, or HAProxy's HTTP log, lets `report` and `incident` read what those write. Bring lines from a real log as test data, with the addresses changed to ones from 203.0.113.0/24, and tests like those in [tests/test_events.py](tests/test_events.py).
+- **Something from "What was not tested".** [EVALUATION.md](EVALUATION.md#what-was-not-tested) ends with that list. Some of it takes one host and an afternoon: alerts into Slack's own webhook, setup on a machine without nginx, a container whose port Docker publishes, the range on Linux. Say what you ran and what came out, and it goes into EVALUATION.md with the date.
+- **The install check on another distribution.** It has passed on Debian 12 and 13 and Ubuntu 24.04, and `tests/install/run.sh IMAGE` runs it on another image that has apt. A distribution with dnf needs the package step in [tests/install/Dockerfile](tests/install/Dockerfile) and the path of the site file in `check.sh` changed.
+- **A step in the README that did not work as written.** Open an issue with what you ran and what it printed.
+
+A new signal, a decoy, an action, or a mark of an ARTEX fork or a later ARTEX needs the range, as the sections below say.
+
 ## What every change needs
 
 - **All of it works.** No stubs, no options that do nothing yet, no code for a later step. If a part is not ready, leave it out and say so in DESIGN.md.
@@ -35,7 +47,7 @@ Rule 5 in DESIGN.md is that nothing ships untested. For a signal that means:
 2. Show that it fires on ARTEX. [range/README.md](range/README.md) says how to run the lab. `hlin report` over `range/captures/access.log` tells you whether it fires on the runs you have recorded.
 3. Show that it stays silent on benign traffic, at least on the range's shoppers, and say which kinds of benign traffic you could not try it on.
 4. Give it a confidence. High is for things nothing legitimate does. Every finding that starts an action today is a high one, and the others are reported and start none.
-5. Add its row to the table in DESIGN.md its paragraph to the README, and your runs to EVALUATION.md, with their numbers.
+5. Add its row to the table in DESIGN.md, its paragraph to the README, and your runs to EVALUATION.md, with their numbers.
 
 A request that a page made a visitor's browser send must not be held against the visitor. The README explains how the existing signals tell, under "What it does about a finding".
 
