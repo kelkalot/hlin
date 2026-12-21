@@ -15,8 +15,9 @@ A slow stays with nginx: a firewall that delays packets would hold up the
 connection of whoever shares the address, and the playbook only slows
 findings that come from web requests.
 """
-import ipaddress
 import subprocess
+
+from . import events
 
 # The chains run before the machine's own filter rules, which have priority
 # 0. A packet has to pass every chain on a hook, so a drop here stands
@@ -30,7 +31,8 @@ table inet hlin {
         type ipv4_addr%s
     }
     set blocked6 {
-        type ipv6_addr%s
+        type ipv6_addr
+        flags interval%s
     }
     chain input {
         type filter hook input priority -10; policy accept;
@@ -63,12 +65,12 @@ def ruleset(actions):
     for action in actions:
         if "client" in action or action["kind"] != "block":
             continue
-        # The address came from a log line. Only a real address goes into the firewall.
-        address = ipaddress.ip_address(action["src"])
-        blocked[address.version].add(address)
+        # The name came from a log line. Only an address or an IPv6 /64 goes into the firewall.
+        network = events.network(action["src"])
+        blocked[network.version].add(network.network_address if network.version == 4 else network)
 
-    def elements(addresses):
-        return "\n        elements = { %s }" % ", ".join(str(a) for a in sorted(addresses)) if addresses else ""
+    def elements(named):
+        return "\n        elements = { %s }" % ", ".join(str(one) for one in sorted(named)) if named else ""
 
     return TABLE % (elements(blocked[4]), elements(blocked[6]))
 

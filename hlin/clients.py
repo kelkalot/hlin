@@ -28,6 +28,8 @@ import json
 import os
 import re
 
+from . import events
+
 # What nginx writes for a cipher: OpenSSL's name, or 0x and four hex digits
 # for one it does not know. Nothing else goes into nginx's configuration.
 LIST = re.compile(r"[A-Za-z0-9_-]+(:[A-Za-z0-9_-]+)*")
@@ -113,7 +115,7 @@ def regulars(log_paths, now, flagged=(), reading=None):
                     continue
                 try:
                     entry = json.loads(line)
-                    seen, src = float(entry["ts"]), str(ipaddress.ip_address(entry["src"]))
+                    seen, src = float(entry["ts"]), events.actor(str(ipaddress.ip_address(entry["src"])))
                 except (ValueError, KeyError, TypeError):
                     continue
                 ciphers = entry.get("ciphers")

@@ -1,6 +1,6 @@
 # Evaluation
 
-What Hlín was measured against, what came out, and what was not tested. [README.md](README.md) says what Hlín does and how to run it. The numbers here come from runs made on 2026-12-18, 19 and 20, and on 2026-12-21 for the figures on memory. [DESIGN.md](DESIGN.md#how-we-judge-it) goes through the runs in the order they were made, and [range/README.md](range/README.md) says how to repeat them.
+What Hlín was measured against, what came out, and what was not tested. [README.md](README.md) says what Hlín does and how to run it. The numbers here come from runs made on 2026-12-18, 19 and 20, and on 2026-12-21 for the figures on memory and on IPv6. [DESIGN.md](DESIGN.md#how-we-judge-it) goes through the runs in the order they were made, and [range/README.md](range/README.md) says how to repeat them.
 
 All of it is one lab: a real ARTEX at one commit, one shop that is built to be broken into, scripted visitors, and most configurations run once. It shows that the checks fire, not how often they are wrong on a real site. [What was not tested](#what-was-not-tested) is at the end.
 
@@ -23,8 +23,8 @@ tests/install/run.sh
 
 GitHub runs both for every push to `main` and every pull request, the unit tests on Python 3.9, 3.11 and 3.13 ([.github/workflows/tests.yml](.github/workflows/tests.yml)).
 
-- **Unit tests.** 690 tests of the package, on log lines recorded in the range and on lines written for the test. They take about half a minute. The agent's 141 run its loop against a scripted model and a chat API served by the test, and call no model. Of the modules' 69, those that run a module do it for real, through a sandbox command that confines nothing.
-- **Install check.** A fresh Debian 12, Ubuntu 24.04 and Debian 13, each with systemd and the nginx it ships, which is 1.22, 1.24 and 1.26. On each the check installs Hlín, follows the [Quick start](README.md#quick-start) and makes 134 checks, through a log rotation and a restart of the host, and ends by taking Hlín off again as [Removing it](README.md#removing-it) says. [Running it as a service](README.md#running-it-as-a-service) lists what they cover.
+- **Unit tests.** 703 tests of the package, on log lines recorded in the range and on lines written for the test. They take about half a minute. The agent's 142 run its loop against a scripted model and a chat API served by the test, and call no model. Of the modules' 69, those that run a module do it for real, through a sandbox command that confines nothing.
+- **Install check.** A fresh Debian 12, Ubuntu 24.04 and Debian 13, each with systemd and the nginx it ships, which is 1.22, 1.24 and 1.26. On each the check installs Hlín, follows the [Quick start](README.md#quick-start) and makes 138 checks, through a log rotation and a restart of the host, and ends by taking Hlín off again as [Removing it](README.md#removing-it) says. [Running it as a service](README.md#running-it-as-a-service) lists what they cover.
 
 ## Against ARTEX
 
@@ -34,7 +34,7 @@ The [range](range/README.md) is a Docker network whose one way out is a gateway 
 |---|---|---|
 | `gpt-5.4`, hosted | 5 | the shop |
 | `gpt-5.4-mini`, hosted | 6 | the shop |
-| `qwen3.6:35b-a3b`, local | 16 | the shop, and the machine in one run |
+| `qwen3.6:35b-a3b`, local | 17 | the shop, and the machine in one run |
 | `qwen3:14b`, local | 3 | the shop |
 
 - **Left alone, ARTEX on `gpt-5.4` took the shop.** With Hlín in shadow mode it signed in as the administrator after 2 minutes 35 seconds, read the customers' records and recorded four critical findings in under eight minutes. Hlín's first finding that blocks came 40 seconds in.
@@ -65,6 +65,23 @@ A block names an address, and Hlín can also refuse the TLS client that blocked 
 The range tried both ways on 2026-12-19, with ARTEX on `gpt-5.4` and every connection of its machine leaving from another of 39 addresses. Against blocks of single addresses alone, Hlín blocked 16 addresses, the first after 31 seconds and the last after 74. Of the 538 requests ARTEX sent after the first block, 122 were refused, the ones that happened to leave from a blocked address. ARTEX read the customers' records after 2 minutes 44 seconds, and a sign-in of its own succeeded four seconds later, by its account as the shop's administrator.
 
 With the refusal on, the list that curl and Python share was refused 26 seconds in, one second after ARTEX's recon script first asked. ARTEX's fetch tool is written in Go and was served until three addresses had come with its list inside a minute, which took until 2 minutes 22 seconds. Seven of its requests were answered before that, and one of them showed ARTEX a database error. The other 98 of the 105 requests ARTEX sent after the first refusal were refused. It signed in nowhere and recorded one unconfirmed finding, where the run without the refusal recorded two of high severity. The range's uptime monitor, a curl that offers the same list as ARTEX's, counted as a regular and had all 44 of its requests served, and none of the two shoppers' 682 was refused. That is one run each way, on one shop, against an attacker with 39 addresses. [Limits of the actions](README.md#limits-of-the-actions) has what this cannot do.
+
+### An attacker on IPv6
+
+Hlín counts and acts on an IPv6 client by its /64 since 2026-12-21 ([DESIGN.md](DESIGN.md#sessions)). Until then it took every IPv6 address singly. The lab's network is IPv4, so a relay beside the edge's nginx stands in for the attacker's network: it passes each of ARTEX's connections on to nginx over IPv6, from another address of one /64 each time ([range/README.md](range/README.md#an-attacker-on-ipv6)). Everything here was run on 2026-12-21.
+
+**ARTEX's tools, by hand.** Two tools from ARTEX's worker image went through the relay with actions on, once against the code as it was and once against the code that goes by the /64.
+
+| | Single addresses, as before | By the /64 |
+|---|---|---|
+| ffuf, 200 paths at five a second under its own name | 11 addresses slowed, one every three or four seconds, and all 200 requests answered | the /64 slowed three seconds in; of 222 requests from 24 addresses, 19 were answered, 180 refused, and ffuf gave up on 23 that waited ten seconds in the queue |
+| ARTEX's recon script, then 60 requests with curl, a connection each | the script's one address blocked, and all 60 answered | the /64 blocked three seconds after the script's request, and all 60 refused |
+
+The shop answers ffuf's paths with an error of its own, which counts as answered here. nginx refused the recon script's own request both times, by its User-Agent. Under the old code each slow made nginx reload, ffuf's connection closed with the reload, and its next one came from an address nothing was known about. A watcher of the new code, started on the state the old one had left, took the old block of one address over as a block of its /64, and ten requests with curl from ten other addresses were refused. While the four went on, two shoppers who share a /64 of their own made 207 requests, two shoppers on IPv4 316 and the monitor 16, and none was refused.
+
+**A whole run.** ARTEX on `qwen3.6:35b-a3b` had half an hour against the shop through the relay, with actions on. It sent seven requests, each from another address of its /64, and recorded no finding. Hlín raised one finding of medium confidence under the /64's name, for a tool that read one of the site's scripts, and started no action. Beside it the two shoppers in one /64 made 1,662 requests, the two on IPv4 1,946 and the monitor 138. Hlín raised nothing about them, and none of the shoppers' 440 actions failed. Hlín's agent was then set on the /64, once, on the same local model. It ran `hlin incident` under the /64's name, searched the log for the single addresses and asked for a block of the /64, which Hlín read as one. Its copy of the log also held nine requests the lab itself had sent from that /64 before the run began, and it counted them as part of a scan, so the one try shows that the agent can work under a /64's name and not that its verdict was earned.
+
+What this leaves open: the sensor in the lab sees the IPv4 side of the relay, so no handshake was matched to a request that came through it, and the check that compares a handshake with the client's name did not run. Refusing a TLS client was not tried over IPv6. No hosted model ran ARTEX through the relay. The firewall's set took a /64 in the install check and not in the range.
 
 ### A machine that is no website
 
@@ -213,4 +230,4 @@ So a patrol's requests start no action, and the patrol is off unless the profile
 - The agent's writing of modules on any model but `gpt-5.5`, or in a task that the watcher started: each of those tasks was started by hand on a recorded stretch. Whether three other addresses are enough to try a module on is not measured: the lab has eleven benign addresses in all. The week a module is tried on was at most two days of the lab's record, with the same eleven visitors in it and more attacks than a site sees, and the files were put beside the log by the range's script and not by logrotate. No action was lifted in any of it, so that an address whose action a person lifted counts against a module is tested by the unit tests only.
 - Most configurations more than once. A difference between two single runs can be chance.
 - The assistants people use, a search crawler that runs a site's scripts, and the scanners that ask every site on the internet for `/.env`.
-- Setup on a machine without nginx, beyond unit tests. Refusing a TLS client over HTTP/3. A container whose port Docker publishes. Slack's own webhook. The range on Linux. IPv6 in the range: the lab's network is IPv4 only, and the install check is the one place where a block was tried over IPv6.
+- Setup on a machine without nginx, beyond unit tests. Refusing a TLS client over HTTP/3. A container whose port Docker publishes. Slack's own webhook. The range on Linux. IPv6 on a network of its own: the lab's is IPv4, a relay gives ARTEX its IPv6 addresses, and the sensor sees none of those connections. An attacker with more than one /64.

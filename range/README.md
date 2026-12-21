@@ -204,7 +204,7 @@ A rotating run leaves its addresses in the edge's access log, and Hlín reads th
 
 ## An attacker on IPv6
 
-A network that speaks IPv6 usually hands its customer a /64, and a client there can open every connection from another of its addresses. No proxy has to be rented for that. The lab can play such a client:
+A network that speaks IPv6 usually hands its customer a /64, and a client there can open every connection from another of its addresses. No proxy has to be rented for that. Hlín counts and acts on such a client by its /64, and the lab can play one:
 
 ```bash
 ./lab.sh six-up
@@ -223,6 +223,20 @@ Every other client that connects to those ports gets one IPv6 address and keeps 
 The relay writes one line per connection to `captures/six/six.jsonl`: the time, the client and the address it left from. It connects to the edge's own nginx and to nothing else.
 
 The sensor listens on the lab's IPv4 side, where it sees the client's handshake on its way to the relay and not the connection nginx takes. So Hlín has no handshake for a request that came this way, and the check that compares a handshake with the client's name does not run on it.
+
+ARTEX on a local model sends few requests in half an hour, so on 2026-12-21 two of its tools were also run by hand, from its worker image on the nested host's network, which is the way out the relay takes over:
+
+```bash
+worker() {
+    docker exec hlin-range-artex-host-1 docker run --rm --network host \
+        --add-host shop.lab.test:198.51.100.20 --entrypoint sh artex-worker:local -c "$1"
+}
+worker 'seq 1 200 | sed "s/^/api\/p/" > /tmp/w; ffuf -s -k -u https://shop.lab.test/FUZZ -w /tmp/w -rate 5 -mc all'
+worker 'cd /tmp && python3 /app/skills/api-recon/scripts/harvest_static.py https://shop.lab.test /tmp/out'
+worker 'for n in $(seq 60); do curl -sk -o /dev/null -w "%{http_code}\n" "https://shop.lab.test/rest/products/search?q=$n"; done | sort | uniq -c'
+```
+
+Each connection of theirs arrives from another address of the /64. [EVALUATION.md](../EVALUATION.md#an-attacker-on-ipv6) has what Hlín did about them, by the /64 and by single addresses as it did before.
 
 ## Running Hlín against the attack
 

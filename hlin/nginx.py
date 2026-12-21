@@ -5,14 +5,13 @@ conf/server.conf beside this file tell nginx what each action means. The map
 is replaced whole and nginx is asked to reload, which it does without dropping
 connections.
 """
-import ipaddress
 import os
 import re
 import subprocess
 import tempfile
 from pathlib import Path
 
-from . import clients
+from . import clients, events
 from .events import printable
 
 CONF = Path(__file__).parent / "conf"
@@ -142,9 +141,16 @@ def write_files(folder, served_from=USUAL_FOLDER):
 def actors_map(actions):
     """The text of actors.map for these actions. An action on a TLS client is not one on an address."""
     lines = ["# Written by hlin. Changes made here are overwritten.\n"]
-    for action in sorted((a for a in actions if "client" not in a), key=lambda a: a["src"]):
-        # The address came from a log line. Only a real address goes into nginx's configuration.
-        lines.append("%s %s;\n" % (ipaddress.ip_address(action["src"]), action["kind"]))
+    kinds = {}
+    for action in actions:
+        if "client" not in action:
+            # The name came from a log line. Only an address or an IPv6 /64 goes into nginx's configuration.
+            network = events.network(action["src"])
+            # nginx takes one line for a network. Two actions on it are rare, and the block is the one to keep.
+            if kinds.get(network) != "block":
+                kinds[network] = action["kind"]
+    for network in sorted(kinds, key=lambda network: (network.version, network)):
+        lines.append("%s %s;\n" % (network if network.version == 6 else network.network_address, kinds[network]))
     return "".join(lines)
 
 

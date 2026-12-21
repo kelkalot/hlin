@@ -58,7 +58,7 @@ class Regulars(unittest.TestCase):
         self.write(entry("203.0.113.8", EARLIER), entry("203.0.113.9", EARLIER + 1, GO),
                    entry("203.0.113.10", NOW - 5), entry("2001:db8::1", EARLIER + 2))
         self.assertEqual(clients.regulars([self.log], NOW),
-                         {PYTHON: {"203.0.113.8", "2001:db8::1"}, GO: {"203.0.113.9"}})
+                         {PYTHON: {"203.0.113.8", "2001:db8::/64"}, GO: {"203.0.113.9"}})
 
     def test_an_address_hlin_has_acted_on_is_no_regular(self):
         self.write(entry("203.0.113.8", EARLIER), entry("203.0.113.9", EARLIER))

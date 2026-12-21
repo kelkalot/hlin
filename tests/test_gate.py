@@ -111,6 +111,17 @@ class Bounds(GateCase):
         self.assertEqual(g.actions(), [])
         self.assertEqual(self.audit()[-1]["why"], "address is on the protected list")
 
+    def test_a_64_with_a_protected_address_in_it_is_never_acted_on(self):
+        # An action on the /64 would reach the protected address too.
+        g = self.gate(protected=["2001:db8:1:2::53/128", "2001:db8:7::/48"])
+        self.assertIsNone(g.consider("2001:db8:1:2::/64", finding("canary")))
+        self.assertIsNone(g.consider("2001:db8:7:9::/64", finding("canary")))
+        self.assertEqual(g.actions(), [])
+        self.assertTrue(g.is_protected("2001:db8:1:2::/64"))
+        self.assertFalse(g.is_protected("203.0.113.9"))
+        self.assertEqual(g.consider("2001:db8:1:3::/64", finding("canary"))["src"], "2001:db8:1:3::/64")
+        self.assertEqual(self.enforced[-1], [("2001:db8:1:3::/64", "block")])
+
     def test_the_hourly_cap_stops_new_actions_and_lifts_after_an_hour(self):
         g = self.gate(cap_per_hour=2)
         self.assertIsNotNone(g.consider("203.0.113.1", finding("canary")))
@@ -671,6 +682,25 @@ class Housekeeping(GateCase):
         self.assertEqual([e["id"] for e in self.audit() if e["event"] == "action"], [first["id"], second["id"]])
 
 
+    def test_an_open_action_on_a_single_ipv6_address_from_an_older_watcher_goes_by_its_64(self):
+        state = os.path.join(self.folder.name, "state.json")
+        with open(state, "w") as handle:
+            json.dump({"next_id": 3, "actions": [
+                {"id": 1, "src": "2001:db8:1:2::9", "kind": "block", "signal": "canary", "why": "x",
+                 "state": "active", "created": 900.0, "expires": 90000.0},
+                {"id": 2, "src": "client-4c53af1c", "kind": "block", "client": PYTHON, "signal": "moving-client",
+                 "why": "x", "seen_from": [], "except": ["2001:db8:5::1"], "state": "active", "created": 900.0,
+                 "expires": 90000.0}]}, handle)
+        g = self.gate()
+        self.assertEqual([a["src"] for a in g.actions()], ["2001:db8:1:2::/64", "client-4c53af1c"])
+        g.sync()
+        self.assertEqual(self.enforced[-1], [("2001:db8:1:2::/64", "block"), ("client-4c53af1c", "block")])
+        with open(state) as handle:
+            self.assertEqual(json.load(handle)["actions"][0]["src"], "2001:db8:1:2::/64")
+        # A request from another address of the /64 finds the action there and starts no second one.
+        self.assertIsNone(g.consider("2001:db8:1:2::/64", finding("canary")))
+
+
 class TwoProcesses(GateCase):
     def test_an_undo_from_the_command_line_reaches_the_watchers_proxy(self):
         watcher = self.gate()
@@ -764,9 +794,19 @@ class Profile(GateCase):
 
 class NginxMap(unittest.TestCase):
     def test_one_line_per_action(self):
-        text = nginx.actors_map([{"src": "198.51.100.5", "kind": "block"}, {"src": "2001:db8::1", "kind": "slow"}])
-        self.assertIn("198.51.100.5 block;\n", text)
-        self.assertIn("2001:db8::1 slow;\n", text)
+        text = nginx.actors_map([{"src": "198.51.100.5", "kind": "block"}, {"src": "2001:db8:1:2::/64", "kind": "slow"}])
+        self.assertEqual(text.splitlines()[1:], ["198.51.100.5 block;", "2001:db8:1:2::/64 slow;"])
+
+    def test_two_actions_on_one_actor_give_one_line_and_the_block_is_the_one_kept(self):
+        # nginx warns about a network named twice and keeps one of the lines.
+        for kinds in (("slow", "block"), ("block", "slow")):
+            text = nginx.actors_map([{"src": "2001:db8:1:2::/64", "kind": kind} for kind in kinds])
+            self.assertEqual(text.splitlines()[1:], ["2001:db8:1:2::/64 block;"])
+
+    def test_no_wider_network_and_no_single_ipv6_address_is_a_line(self):
+        for src in ("198.51.100.0/24", "0.0.0.0/0", "2001:db8::/32", "::/0", "2001:db8:1:2::9"):
+            with self.assertRaises(ValueError, msg=src):
+                nginx.actors_map([{"src": src, "kind": "block"}])
 
     def test_only_an_address_can_reach_nginxs_configuration(self):
         with self.assertRaises(ValueError):

@@ -105,7 +105,7 @@ class CombinedFormat(unittest.TestCase):
     def test_a_line_that_apache_writes_is_read(self):
         # Apache writes a dash for a reply without a body, and for a header that was not sent.
         request = events.parse_combined('2001:db8::9 - frank [10/Oct/2026:13:55:36 -0700] "HEAD /a HTTP/1.0" 304 - "-" "-"')
-        self.assertEqual((request.src, request.method, request.status), ("2001:db8::9", "HEAD", 304))
+        self.assertEqual((request.src, request.method, request.status), ("2001:db8::/64", "HEAD", 304))
         self.assertEqual((request.bytes_out, request.referer, request.user_agent), (0, "", ""))
 
     def test_a_quote_inside_a_field_does_not_end_it(self):
@@ -136,6 +136,53 @@ class CombinedFormat(unittest.TestCase):
         # The watcher acts on what it reads, and may only act on a log that
         # says how a request came about.
         self.assertIsNone(events.parse_request(NGINX))
+
+
+class Actors(unittest.TestCase):
+    def test_an_ipv4_address_goes_by_itself(self):
+        self.assertEqual(events.actor("203.0.113.7"), "203.0.113.7")
+
+    def test_an_ipv6_address_goes_by_the_64_it_is_in(self):
+        self.assertEqual(events.actor("2001:db8:1:2:aaaa:bbbb:cccc:dddd"), "2001:db8:1:2::/64")
+        self.assertEqual(events.actor("2001:db8:1:2::1"), "2001:db8:1:2::/64")
+        self.assertEqual(events.actor("2001:db8:1:3::1"), "2001:db8:1:3::/64")
+        # nginx and Zeek leave the zeros out where they can, and so does the name.
+        self.assertEqual(events.actor("2001:db8::7"), "2001:db8::/64")
+
+    def test_an_ipv4_client_that_a_socket_for_both_families_reports_goes_by_its_ipv4_address(self):
+        # All such addresses are in one /64, which would make one client of every IPv4 visitor.
+        self.assertEqual(events.actor("::ffff:203.0.113.7"), "203.0.113.7")
+
+    def test_text_that_is_no_address_is_left_as_it_is(self):
+        for text in ("", "unix:", "2001:db8::zz", "not an address"):
+            self.assertEqual(events.actor(text), text)
+
+    def test_every_reader_names_a_client_that_way(self):
+        request = events.parse_request(
+            '{"ts":100.5,"src":"2001:db8:1:2::9","sport":"1","method":"GET","host":"h","uri":"/","status":200,'
+            '"bytes_in":1,"bytes_out":2,"rt":0.25,"ua":"x"}')
+        combined = events.parse_combined(NGINX.replace("203.0.113.7", "2001:db8:1:2:a:b:c:d"))
+        handshake = events.parse_handshake('{"ts":1.0,"id.orig_h":"2001:db8:1:2::9","id.orig_p":1,"ja4":"t13d"}')
+        connection = events.parse_connection('{"ts":1.0,"id.orig_h":"2001:db8:1:2::77","id.resp_h":"2001:db8:9::1",'
+                                             '"id.resp_p":22,"proto":"tcp"}')
+        self.assertEqual({request.src, combined.src, handshake.src, connection.src}, {"2001:db8:1:2::/64"})
+        # The machine's own address is left as it is.
+        self.assertEqual(connection.dst, "2001:db8:9::1")
+
+    def test_a_person_names_an_actor_by_an_address_in_it_or_as_hlin_prints_it(self):
+        self.assertEqual(events.named("203.0.113.7"), "203.0.113.7")
+        self.assertEqual(events.named("2001:db8:1:2::9"), "2001:db8:1:2::/64")
+        self.assertEqual(events.named("2001:db8:1:2::/64"), "2001:db8:1:2::/64")
+        for text in ("203.0.113.0/24", "203.0.113.7/32", "2001:db8::/48", "2001:db8:1:2::9/128", "shop.example", ""):
+            with self.assertRaises(ValueError, msg=text):
+                events.named(text)
+
+    def test_an_actors_name_is_one_ipv4_address_or_one_ipv6_64(self):
+        self.assertEqual(str(events.network("203.0.113.7")), "203.0.113.7/32")
+        self.assertEqual(str(events.network("2001:db8:1:2::/64")), "2001:db8:1:2::/64")
+        for text in ("203.0.113.0/24", "2001:db8:1:2::9", "2001:db8::/48", "0.0.0.0/0", "::/0", "x"):
+            with self.assertRaises(ValueError, msg=text):
+                events.network(text)
 
 
 class InOrder(unittest.TestCase):

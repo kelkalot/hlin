@@ -73,6 +73,40 @@ class Commands(unittest.TestCase):
         self.assertRegex(self.command("actions", "--all").stdout, r"1\s+block\s+%s\s+undone" % ATTACKER)
         self.assertNotEqual(self.command("undo", "1").returncode, 0)
 
+    def test_an_ipv6_client_is_found_and_blocked_by_its_64_whatever_address_it_sends_from(self):
+        line = ('{"ts":%d,"src":"%s","sport":"4000","method":"GET","proto":"HTTP/2.0","host":"shop.lab.test",'
+                '"uri":"%s","status":"404","bytes_in":50,"bytes_out":153,"rt":0.0,"ua":"curl/8.5.0","tls":"TLSv1.3",'
+                '"fetch_site":"","fetch_dest":"","referer":""}\n')
+        words = "admin archive config console debug docs health login old phpinfo.php setup status test wp-login.php".split()
+        # Fourteen guesses at paths raise nothing. The fifteenth does, here from the fifteenth address of one /64.
+        with open(self.access, "w") as handle:
+            for n, word in enumerate(words + ["server-status"]):
+                handle.write(line % (2000000000 + n, "2001:db8:1:2:%x::%x" % (n + 1, 7 * n + 1), "/" + word))
+            # The same from fifteen networks is fifteen clients with one guess each.
+            for n, word in enumerate(words + ["server-status"]):
+                handle.write(line % (2000000000 + n, "2001:db8:1:%x::1" % (0x100 + n), "/" + word))
+            handle.write(line.replace("curl/8.5.0", "Mozilla/5.0 (spa-api-recon)")
+                         % (2000000020, "2001:db8:1:2:aaaa:bbbb:cccc:dddd", "/"))
+        self.write_profile(actions="on", nginx={"map_file": self.map_file, "reload": ["true"]})
+        said = self.watch_once()
+        self.assertIn("2001:db8:1:2::/64  MEDIUM  asked for 15 different paths within a minute", said)
+        self.assertEqual(said.count("asked for 15 different paths"), 1)
+        self.assertIn("action 1: block 2001:db8:1:2::/64 until", said)
+        self.assertEqual(self.map_text().splitlines()[1:], ["2001:db8:1:2::/64 block;"])
+        self.assertRegex(self.command("actions").stdout, r"1\s+block\s+2001:db8:1:2::/64\s+active")
+
+        # Named by one of its addresses or as it is printed, the report is the same and has every address's requests.
+        by_address = self.command("incident", "2001:db8:1:2::99", "--access-log", self.access)
+        by_name = self.command("incident", "2001:db8:1:2::/64", "--access-log", self.access)
+        self.assertEqual(by_address.returncode, 0, by_address.stderr)
+        self.assertEqual(by_address.stdout, by_name.stdout)
+        self.assertIn("16 requests", by_address.stdout)
+        self.assertIn("/wp-login.php", by_address.stdout)
+
+        undone = self.command("undo", "1")
+        self.assertIn("action 1 undone: block 2001:db8:1:2::/64", undone.stdout)
+        self.assertEqual(self.map_text().splitlines()[1:], [])
+
     def test_every_open_action_is_lifted_with_one_command(self):
         self.write_profile(actions="on", nginx={"map_file": self.map_file, "reload": ["true"]})
         self.watch_once()

@@ -235,7 +235,7 @@ def cmd_report(args):
 def cmd_incident(args):
     # An address, or a TLS client by the name hlin gives it in its output and alerts.
     client = re.fullmatch(r"client-[0-9a-f]{8}", args.address) is not None
-    src = args.address if client else str(ipaddress.ip_address(args.address))
+    src = args.address if client else events.named(args.address)
 
     since = moment(args.since) if args.since else 0.0
     until = moment(args.until) if args.until else float("inf")
@@ -274,7 +274,8 @@ def cmd_incident(args):
             names[ciphers] = clients.label(ciphers) if clients.usable(ciphers) else ""
         if names[ciphers] != src:
             return False
-        if request.src in served or any(ipaddress.ip_address(request.src) in net for net in protected):
+        named = ipaddress.ip_network(request.src)
+        if request.src in served or any(named.version == net.version and named.overlaps(net) for net in protected):
             left_out.add(request.src)
             return False
         return True
@@ -801,10 +802,14 @@ def lay_out(args, the_gate, home, folder, files):
                                       conn_log=copied("conn.log"), canary=args.canary, counts=False))
     current = [describe(action) for action in the_gate.actions() if action["state"] in gate.OPEN]
     there_are = ["%s: %s" % (module.name, module.summary) for module in modules.installed(str(home / "modules"))[0]]
+    # The logs have single addresses, and a search of them for a name that ends in /64 finds nothing.
+    grouped = ("An IPv6 client is counted and acted on by its /64, and named so here, as in 2001:db8:1:2::/64. "
+               "The logs hold the single addresses it sent from. `hlin incident` takes the name and prints what "
+               "all of them did.\n\n" if "::/64" in found.getvalue() else "")
     (folder / "findings.txt").write_text(
-        "What Hlín's fixed rules find in these logs:\n\n%s\nActions open now:\n%s\n\n"
+        "What Hlín's fixed rules find in these logs:\n\n%s%s\nActions open now:\n%s\n\n"
         "Modules, which are run on what every address sends:\n%s\n"
-        % (found.getvalue(), "\n".join("  " + line for line in current) or "  none",
+        % (grouped, found.getvalue(), "\n".join("  " + line for line in current) or "  none",
            "\n".join("  " + line for line in there_are) or "  none"))
     # What the operator wrote about the site, if anything. It is read anew for every task.
     about = agent.site_notes(home)
@@ -843,7 +848,7 @@ def cmd_investigate(args):
     settings = agent_settings(args)
     if not args.access_log and not args.conn_log:
         raise ValueError("give --access-log, --conn-log or both")
-    src = str(ipaddress.ip_address(args.address)) if args.address else None
+    src = events.named(args.address) if args.address else None
     until = moment(args.until) if args.until else time.time()
     since = moment(args.since) if args.since else until - settings["window_seconds"]
 
@@ -1145,7 +1150,8 @@ def main():
     report.set_defaults(func=cmd_report)
 
     one = sub.add_parser("incident", help="show everything one address did, or one TLS client, in order")
-    one.add_argument("address", help="an address, or a TLS client by the name hlin gives it, such as client-4c53af1c")
+    one.add_argument("address", help="an address, which for IPv6 stands for its /64, or a TLS client by the name hlin "
+                                     "gives it, such as client-4c53af1c")
     one.add_argument("--access-log", nargs="+",
                      help="one or more access logs, oldest first; logs that logrotate has compressed are read too")
     one.add_argument("--ssl-log", nargs="+",
@@ -1174,8 +1180,9 @@ def main():
 
     look = sub.add_parser("investigate", help="have the agent look into an address, or into the logs as a whole, "
                                                "and ask the gate for an action")
-    look.add_argument("address", nargs="?", help="the address to look into; without one, the agent looks over the "
-                                                  "logs for an attack the rules did not act on")
+    look.add_argument("address", nargs="?", help="the address to look into, which for IPv6 stands for its /64; "
+                                                  "without one, the agent looks over the logs for an attack the "
+                                                  "rules did not act on")
     look.add_argument("--profile", required=True, help='the profile; its "agent" section names the model and the sandbox')
     look.add_argument("--access-log", nargs="+", help="nginx access log(s) in the hlin format")
     look.add_argument("--ssl-log", nargs="+", help="Zeek ssl.log file(s) from the sensor")

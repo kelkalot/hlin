@@ -109,8 +109,11 @@ class Settings(unittest.TestCase):
 class Asks(unittest.TestCase):
     def test_a_line_is_an_action_an_address_and_a_reason(self):
         asks, unread = agent.read_asks("slow 203.0.113.9 guessed at paths\nblock 2001:db8::1 asked for a canary\n")
-        self.assertEqual(asks, [("slow", "203.0.113.9", "guessed at paths"), ("block", "2001:db8::1", "asked for a canary")])
+        # An IPv6 client is asked about by its /64, as everything else names it.
+        self.assertEqual(asks, [("slow", "203.0.113.9", "guessed at paths"), ("block", "2001:db8::/64", "asked for a canary")])
         self.assertEqual(unread, 0)
+        asks, unread = agent.read_asks("slow 2001:db8:1:2::/64 guessed at paths\nblock 2001:db8::/32 everyone\n")
+        self.assertEqual((asks, unread), ([("slow", "2001:db8:1:2::/64", "guessed at paths")], 1))
 
     def test_what_is_no_request_is_counted_and_not_taken(self):
         asks, unread = agent.read_asks("undo 203.0.113.9 it is fine\nblock everyone now\nslow 203.0.113.9\n\nslow 300.1.1.1 why\n")
@@ -677,6 +680,27 @@ class TheCommand(unittest.TestCase):
         with open(os.path.join(self.folder.name, "audit.log")) as handle:
             return [json.loads(line) for line in handle]
 
+    def test_an_ipv6_client_is_looked_into_and_acted_on_by_its_64(self):
+        with open(self.access) as handle:
+            line = handle.read()
+        with open(self.access, "w") as handle:
+            handle.write(line.replace(self.ATTACKER, "2001:db8:1:2::9") + line.replace(self.ATTACKER, "2001:db8:1:2:a::1"))
+        # The agent names one address of the client, as the log has it.
+        api = self.api([call("cat findings.txt; echo 'slow 2001:db8:1:2:a::1 an agent library' >> asks")], "Slowed it.")
+        self.write_profile(api, actions="on", nginx={"map_file": self.map_file, "reload": ["true"]})
+        done = self.investigate("2001:db8:1:2::9")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("action 1: slow 2001:db8:1:2::/64 until", done.stdout)
+        with open(self.map_file) as handle:
+            self.assertIn("2001:db8:1:2::/64 slow;", handle.read())
+        task = api.got[0]["messages"][1]["content"]
+        self.assertTrue(task.startswith("Look into 2001:db8:1:2::/64."), task[:80])
+        # Its findings file says how such a client is named, which a file without one does not.
+        read = api.got[1]["messages"][-1]["content"]
+        self.assertIn("2001:db8:1:2::/64  2 requests", read)
+        self.assertIn("An IPv6 client is counted and acted on by its /64", read)
+        self.assertIn("`hlin incident` takes the name", read)
+
     def test_what_the_agent_asks_for_is_carried_out_through_the_gate(self):
         api = self.api([call("grep -c . access.log; cat findings.txt")], [call(self.ASK, 2)], "Blocked it: an agent library and no browser.")
         self.write_profile(api, actions="on", nginx={"map_file": self.map_file, "reload": ["true"]})
@@ -695,6 +719,7 @@ class TheCommand(unittest.TestCase):
         self.assertIn("from 2033-05-18 03:00 to 2033-05-18 04:00 UTC", system["content"])
         self.assertEqual(api.got[0]["model"], "some-model")
         self.assertTrue(task["content"].startswith("Look into %s." % self.ATTACKER))
+        self.assertNotIn("An IPv6 client", api.got[1]["messages"][-1]["content"])
         shown = api.got[1]["messages"][3]["content"]
         self.assertTrue(shown.startswith("1\nWhat Hlín's fixed rules find in these logs:"))
         self.assertIn("MEDIUM User-Agent is that of the fetch tool in Norma", shown)

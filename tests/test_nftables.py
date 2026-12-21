@@ -17,9 +17,12 @@ class Ruleset(unittest.TestCase):
         self.assertIn("type ipv4_addr\n", text)
 
     def test_a_blocked_address_goes_into_the_set_of_its_kind(self):
-        text = nftables.ruleset([action("203.0.113.9"), action("2001:db8::9"), action("198.51.100.5")])
+        text = nftables.ruleset([action("203.0.113.9"), action("2001:db8:1:2::/64"), action("198.51.100.5"),
+                                 action("2001:db8::/64")])
         self.assertIn("type ipv4_addr\n        elements = { 198.51.100.5, 203.0.113.9 }\n", text)
-        self.assertIn("type ipv6_addr\n        elements = { 2001:db8::9 }\n", text)
+        # An IPv6 client is blocked by its /64, which a set holds only if it is one of intervals.
+        self.assertIn("type ipv6_addr\n        flags interval\n        elements = { 2001:db8::/64, 2001:db8:1:2::/64 }\n",
+                      text)
 
     def test_a_slow_and_a_refused_client_are_nginxs_and_not_the_firewalls(self):
         text = nftables.ruleset([action("203.0.113.9", "slow"),
@@ -30,6 +33,10 @@ class Ruleset(unittest.TestCase):
         # The address is text from a log line.
         with self.assertRaises(ValueError):
             nftables.ruleset([action("203.0.113.9 } ; flush ruleset ; add table x { set y { type ipv4_addr")])
+        # Nor a network wider than hlin acts on, whatever a file of actions says.
+        for src in ("0.0.0.0/0", "203.0.113.0/24", "::/0", "2001:db8::/32"):
+            with self.assertRaises(ValueError, msg=src):
+                nftables.ruleset([action(src)])
 
     def test_both_hooks_drop_and_loopback_is_let_through(self):
         text = nftables.ruleset([action("203.0.113.9")])

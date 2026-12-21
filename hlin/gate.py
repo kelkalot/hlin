@@ -18,7 +18,7 @@ import subprocess
 import time
 from contextlib import contextmanager
 
-from . import agent, artex, clients, modules
+from . import agent, artex, clients, events, modules
 from .alerts import check as check_webhook
 from .sessions import SIGNALS
 
@@ -215,6 +215,10 @@ class Gate:
             text = handle.read()
             state = json.loads(text) if text.strip() else {"next_id": 1, "actions": []}
             before = json.dumps(state)
+            # Until 2026-12-21 an IPv6 address was acted on singly. What is still open from then goes by its /64.
+            for action in state["actions"]:
+                if "client" not in action:
+                    action["src"] = events.actor(action["src"])
             yield state
             if json.dumps(state) != before:
                 handle.seek(0)
@@ -259,7 +263,7 @@ class Gate:
                     except (ValueError, KeyError, TypeError):
                         continue
                     if recent and isinstance(src, str) and event in ("action", "undone"):
-                        (acted if event == "action" else lifted).add(src)
+                        (acted if event == "action" else lifted).add(events.actor(src))
         except OSError:
             pass
         return acted, lifted
@@ -294,7 +298,9 @@ class Gate:
         return action
 
     def is_protected(self, src):
-        return any(ipaddress.ip_address(src) in network for network in self._protected)
+        # An IPv6 /64 that holds a protected address is protected whole, since an action on it would reach that address.
+        named = ipaddress.ip_network(src)
+        return any(named.version == network.version and named.overlaps(network) for network in self._protected)
 
     def _act_on_address(self, src, finding, kind, shadow):
         # An address that already has an action at least as strong is not left alone.
@@ -508,8 +514,8 @@ class Gate:
                 "signal": signal,
                 "why": reason,
                 "seen_from": sorted(seen),
-                "except": sorted(regular, key=lambda src: (ipaddress.ip_address(src).version,
-                                                           ipaddress.ip_address(src))),
+                "except": sorted(regular, key=lambda src: (ipaddress.ip_network(src).version,
+                                                           ipaddress.ip_network(src))),
                 "state": "shadow" if shadow else IN_FORCE,
                 "created": now,
                 "expires": now + self.profile["client_seconds"],

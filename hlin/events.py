@@ -11,6 +11,7 @@ import calendar
 import functools
 import gzip
 import heapq
+import ipaddress
 import json
 import re
 from dataclasses import dataclass
@@ -69,6 +70,50 @@ class Connection:
     state: str
 
 
+def actor(src):
+    """The name a client's requests are counted under, and the one it is acted on by.
+
+    An IPv4 address is its own name. An IPv6 address goes by the /64 it is
+    in, written as a network: a network usually hands its customer a /64,
+    and a client there can send each request from another address. Every
+    reader below gives `src` this way, so the rest of hlin knows no other.
+    Text that is no address is left as it is.
+    """
+    return _group(src) if ":" in src else src
+
+
+@functools.lru_cache(maxsize=65536)
+def _group(src):
+    try:
+        address = ipaddress.IPv6Address(src)
+    except ValueError:
+        return src
+    # What a socket for both families calls an IPv4 client. All of those are in one /64.
+    if address.ipv4_mapped is not None:
+        return str(address.ipv4_mapped)
+    return "%s/64" % ipaddress.IPv6Address(int(address) >> 64 << 64)
+
+
+def named(text):
+    """The actor a person means by `text`: an address, or an IPv6 /64 as hlin prints it.
+
+    ValueError if it is neither.
+    """
+    address, slash, length = text.partition("/")
+    address = ipaddress.ip_address(address)
+    if slash and (address.version == 4 or length != "64"):
+        raise ValueError("%r is neither an address nor an IPv6 /64" % text)
+    return actor(str(address))
+
+
+def network(src):
+    """An actor's name as a network: one IPv4 address, or an IPv6 /64. ValueError if it is neither."""
+    found = ipaddress.ip_network(src)
+    if found.prefixlen != (32 if found.version == 4 else 64):
+        raise ValueError("%r is neither an IPv4 address nor an IPv6 /64" % src)
+    return found
+
+
 def open_log(path):
     """A log file as text, also after logrotate has compressed it."""
     if str(path).endswith(".gz"):
@@ -104,7 +149,7 @@ def parse_request(line):
         return Request(
             # nginx stamps a request when it finishes writing the log line.
             start=float(entry["ts"]) - seconds,
-            src=entry["src"],
+            src=actor(entry["src"]),
             sport=int(entry["sport"]) if entry["sport"] != "" else None,
             method=entry["method"],
             host=entry["host"],
@@ -163,7 +208,7 @@ def parse_combined(line):
         return None
     path, _, query = uri.partition("?")
     return Request(
-        start=start, src=src, sport=None, method=method, host="", path=path, query=query,
+        start=start, src=actor(src), sport=None, method=method, host="", path=path, query=query,
         status=int(status), bytes_in=0, bytes_out=0 if sent == "-" else int(sent), seconds=0.0,
         user_agent="" if agent == "-" else agent, proto=proto, tls="",
         referer="" if referer == "-" else referer,
@@ -186,7 +231,7 @@ def parse_handshake(line):
             return None
         return Handshake(
             ts=float(entry["ts"]),
-            src=entry["id.orig_h"],
+            src=actor(entry["id.orig_h"]),
             sport=int(entry["id.orig_p"]),
             ja4=entry["ja4"],
             server_name=entry.get("server_name", ""),
@@ -201,7 +246,7 @@ def parse_connection(line):
         entry = json.loads(line)
         return Connection(
             start=float(entry["ts"]),
-            src=entry["id.orig_h"],
+            src=actor(entry["id.orig_h"]),
             dst=entry["id.resp_h"],
             dport=int(entry["id.resp_p"]),
             proto=entry["proto"],

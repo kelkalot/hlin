@@ -600,7 +600,7 @@ def read_asks(text):
             continue
         found = ASK.fullmatch(line.strip())
         try:
-            address = str(ipaddress.ip_address(found.group(2))) if found else None
+            address = events.named(found.group(2)) if found else None
         except ValueError:
             address = None
         if address is None or (address not in asks and len(asks) >= MAX_ASKS):

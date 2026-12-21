@@ -383,10 +383,15 @@ ip link add out0 type veth peer name out1 netns outsider
 ip link add in0 type veth peer name in1 netns inside
 ip addr add 192.0.2.1/24 dev out0
 ip -6 addr add fd00:1::1/64 dev out0 nodad
+ip -6 addr add fd00:2::1/64 dev out0 nodad
 ip link set out0 up
 ip -n outsider link set lo up
 ip -n outsider addr add 192.0.2.2/24 dev out1
 ip -n outsider -6 addr add fd00:1::2/64 dev out1 nodad
+# Two more addresses for it: one in the same /64, and one in a /64 of its own.
+ip -n outsider -6 addr add fd00:1::3/64 dev out1 nodad
+ip -n outsider -6 addr add fd00:2::2/64 dev out1 nodad
+ip -n outsider -6 addr add fd00:2::3/64 dev out1 nodad
 ip -n outsider link set out1 up
 ip -n outsider route add default via 192.0.2.1
 ip addr add 10.9.0.1/24 dev in0
@@ -406,12 +411,30 @@ outsider "http://192.0.2.1$route" > /dev/null
 outsider "http://[fd00:1::1]$route" > /dev/null
 sleep 3
 is "a canary route asked for from each of its addresses blocks both" \
-    "$(hlin actions --profile $profile | grep -c -E 'block +(192\.0\.2\.2|fd00:1::2) +active')" 2
-is "the table has its IPv6 address" "$(nft list set inet hlin blocked6 | grep -c 'fd00:1::2')" 1
+    "$(hlin actions --profile $profile | grep -c -E 'block +(192\.0\.2\.2|fd00:1::/64) +active')" 2
+is "the table has the /64 its IPv6 address is in" "$(nft list set inet hlin blocked6 | grep -c 'fd00:1::/64')" 1
 is "this host no longer answers it, where nginx alone would answer 403" "$(outsider http://192.0.2.1/shop/)" 000
 is "nor over IPv6" "$(outsider 'http://[fd00:1::1]/shop/')" 000
+is "nor from another address of that /64" "$(outsider --interface fd00:1::3 'http://[fd00:1::1]/shop/')" 000
+is "from an address in another /64 it is served" "$(outsider --interface fd00:2::2 'http://[fd00:2::1]/shop/')" 200
 is "and what it sends to the container behind this host is not passed on" "$(outsider http://10.9.0.2:8090/)" 000
 is "the container still answers this host" "$(status -m 4 http://10.9.0.2:8090/)" 200
+# A slow of an IPv6 client is one queue for its /64: the request after the
+# first waits ten seconds, whichever address of the /64 sends it.
+outsider --interface fd00:2::2 -A 'Fuzz Faster U Fool v2.3.0' 'http://[fd00:2::1]/api/products/' > /dev/null
+sleep 3
+is "a stock scanner's User-Agent from an IPv6 address starts a slow of its /64" \
+    "$(hlin actions --profile $profile | grep -c 'slow *fd00:2::/64 *active')" 1
+sleep 2     # until nginx's new workers answer
+ip netns exec outsider curl -s -g -o /dev/null -m 30 --interface fd00:2::2 'http://[fd00:2::1]/shop/'
+began=$(date +%s)
+ip netns exec outsider curl -s -g -o /dev/null -m 30 --interface fd00:2::3 'http://[fd00:2::1]/shop/'
+took=$(( $(date +%s) - began ))
+if [ "$took" -ge 8 ]; then
+    ok "a request from another address of the slowed /64 waited $took s behind the first"
+else
+    bad "a request from another address of the slowed /64 waited only $took s"
+fi
 
 echo "== the agent, confined by systemd"
 # No model answers at this address. What is checked is the sandbox: setup
