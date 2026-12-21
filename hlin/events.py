@@ -47,6 +47,9 @@ class Request:
     # Empty over plain HTTP, from a browser whose list changes with every
     # connection, and in a log written before this was logged.
     ciphers: str = ""
+    # Which request on its connection this was, by nginx's count: 1 for the
+    # first. 0 where the log does not say.
+    nth: int = 0
 
 
 @dataclass(frozen=True)
@@ -167,6 +170,7 @@ def parse_request(line):
             referer=entry.get("referer", ""),
             fetch_logged="fetch_site" in entry,
             ciphers=entry.get("ciphers", ""),
+            nth=int(entry.get("conn_reqs") or 0),
         )
     except (ValueError, KeyError, TypeError, AttributeError):
         return None

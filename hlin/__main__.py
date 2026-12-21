@@ -218,8 +218,8 @@ def cmd_report(args):
                  most_in_an_hour(acted["block"]), gate.DEFAULTS["cap_per_hour"], gate.DEFAULTS["cap_per_hour"]))
     if read["bare"]:
         print("%d requests are from a log without a browser's fetch headers, as the combined format is: the "
-              "check for a tool that reads scripts did not run on them, and a request that a page made a "
-              "browser send counts as the visitor's own" % read["bare"])
+              "checks for a tool that reads scripts and for bytes left after a request did not run on them, "
+              "and a request that a page made a browser send counts as the visitor's own" % read["bare"])
     if args.access_log and not args.ssl_log:
         print("no TLS log given: the handshake check did not run")
     if args.access_log and planted is None:

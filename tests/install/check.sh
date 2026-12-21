@@ -436,6 +436,31 @@ else
     bad "a request from another address of the slowed /64 waited only $took s"
 fi
 
+echo "== a request written byte by byte"
+# What ARTEX's RawHTTP tool sent in the range: a request with a body that its
+# headers do not count. nginx answers the request and reads the body as a
+# second one on the connection. The other machine gets a third address for
+# it, since its first is blocked by now.
+ip -n outsider addr add 192.0.2.3/24 dev out1
+ip netns exec outsider python3 - << 'EOF'
+import socket
+
+with socket.create_connection(("192.0.2.1", 80), timeout=5, source_address=("192.0.2.3", 0)) as connection:
+    connection.sendall(b"GET /shop/ HTTP/1.1\r\nHost: 192.0.2.1\r\nContent-Type: application/json\r\n\r\n"
+                       b'{"email":"nobody@shop.example","password":"wrong"}')
+    connection.settimeout(3)
+    try:
+        while connection.recv(65536):
+            pass
+    except socket.timeout:
+        pass
+EOF
+sleep 3
+is "nginx logs the body as a request of its own with no request line, the second on its connection" \
+    "$(grep -c '"src":"192.0.2.3".*"method":"".*"status":"400".*"conn_reqs":2}' /var/log/nginx/hlin.log)" 1
+is "and the journal has a finding for it" \
+    "$(journalctl -u hlin --no-pager -o cat | grep -c '192\.0\.2\.3  MEDIUM  left bytes on a connection')" 1
+
 echo "== the agent, confined by systemd"
 # No model answers at this address. What is checked is the sandbox: setup
 # tries it, a module runs in it, and a task of the agent's needs it before it

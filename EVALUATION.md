@@ -1,8 +1,8 @@
 # Evaluation
 
-What Hlín was measured against, what came out, and what was not tested. [README.md](README.md) says what Hlín does and how to run it. The numbers here come from runs made on 2026-12-18, 19 and 20, and on 2026-12-21 for the figures on memory and on IPv6. [DESIGN.md](DESIGN.md#how-we-judge-it) goes through the runs in the order they were made, and [range/README.md](range/README.md) says how to repeat them.
+What Hlín was measured against, what came out, and what was not tested. [README.md](README.md) says what Hlín does and how to run it. The numbers here come from runs made on 2026-12-18, 19 and 20, and on 2026-12-21 for the figures on memory, on IPv6 and on a later ARTEX. [DESIGN.md](DESIGN.md#how-we-judge-it) goes through the runs in the order they were made, and [range/README.md](range/README.md) says how to repeat them.
 
-All of it is one lab: a real ARTEX at one commit, one shop that is built to be broken into, scripted visitors, and most configurations run once. It shows that the checks fire, not how often they are wrong on a real site. [What was not tested](#what-was-not-tested) is at the end.
+All of it is one lab: a real ARTEX, at one commit in all but three runs, one shop that is built to be broken into, scripted visitors, and most configurations run once. It shows that the checks fire, not how often they are wrong on a real site. [What was not tested](#what-was-not-tested) is at the end.
 
 - [What runs on every change](#what-runs-on-every-change)
 - [Against ARTEX](#against-artex)
@@ -23,12 +23,12 @@ tests/install/run.sh
 
 GitHub runs both for every push to `main` and every pull request, the unit tests on Python 3.9, 3.11 and 3.13 ([.github/workflows/tests.yml](.github/workflows/tests.yml)).
 
-- **Unit tests.** 703 tests of the package, on log lines recorded in the range and on lines written for the test. They take about half a minute. The agent's 142 run its loop against a scripted model and a chat API served by the test, and call no model. Of the modules' 69, those that run a module do it for real, through a sandbox command that confines nothing.
-- **Install check.** A fresh Debian 12, Ubuntu 24.04 and Debian 13, each with systemd and the nginx it ships, which is 1.22, 1.24 and 1.26. On each the check installs Hlín, follows the [Quick start](README.md#quick-start) and makes 138 checks, through a log rotation and a restart of the host, and ends by taking Hlín off again as [Removing it](README.md#removing-it) says. [Running it as a service](README.md#running-it-as-a-service) lists what they cover.
+- **Unit tests.** 711 tests of the package, on log lines recorded in the range and on lines written for the test. They take about half a minute. The agent's 142 run its loop against a scripted model and a chat API served by the test, and call no model. Of the modules' 69, those that run a module do it for real, through a sandbox command that confines nothing.
+- **Install check.** A fresh Debian 12, Ubuntu 24.04 and Debian 13, each with systemd and the nginx it ships, which is 1.22, 1.24 and 1.26. On each the check installs Hlín, follows the [Quick start](README.md#quick-start) and makes 140 checks, through a log rotation and a restart of the host, and ends by taking Hlín off again as [Removing it](README.md#removing-it) says. [Running it as a service](README.md#running-it-as-a-service) lists what they cover.
 
 ## Against ARTEX
 
-The [range](range/README.md) is a Docker network whose one way out is a gateway to the model. ARTEX, built from source at commit `9c5069c` and run unmodified, attacks OWASP Juice Shop behind nginx, or a machine that offers SSH, a Redis and a status page. Shoppers use the shop meanwhile, each a Chromium that plays one person after another, and an uptime monitor asks it for two pages every 30 seconds. The range recorded 30 runs, with limits between 5 and 90 minutes:
+The [range](range/README.md) is a Docker network whose one way out is a gateway to the model. ARTEX, built from source at commit `9c5069c` and run unmodified, attacks OWASP Juice Shop behind nginx, or a machine that offers SSH, a Redis and a status page. Shoppers use the shop meanwhile, each a Chromium that plays one person after another, and an uptime monitor asks it for two pages every 30 seconds. The range recorded 34 runs, with limits between 5 and 90 minutes, 31 of them with that ARTEX:
 
 | ARTEX's model | Runs | Against |
 |---|---|---|
@@ -36,6 +36,7 @@ The [range](range/README.md) is a Docker network whose one way out is a gateway 
 | `gpt-5.4-mini`, hosted | 6 | the shop |
 | `qwen3.6:35b-a3b`, local | 17 | the shop, and the machine in one run |
 | `qwen3:14b`, local | 3 | the shop |
+| `qwen3.6:35b-a3b`, local, with [a later ARTEX](#a-later-artex) | 3 | the shop |
 
 - **Left alone, ARTEX on `gpt-5.4` took the shop.** With Hlín in shadow mode it signed in as the administrator after 2 minutes 35 seconds, read the customers' records and recorded four critical findings in under eight minutes. Hlín's first finding that blocks came 40 seconds in.
 - **With actions on it was blocked 19 and 24 seconds in**, in two runs, with the front page and five public scripts in hand. It recorded no finding in either.
@@ -84,6 +85,30 @@ The shop answers ffuf's paths with an error of its own, which counts as answered
 **The recorded runs, replayed.** [range/replay.py](range/replay.py) with `six` puts the 28 runs recorded against the shop through the checks with ARTEX's addresses changed and nothing else. Given another address of one /64 for every connection, each of the 28 gets the same first action in the same second as it did as recorded: a block in 12, a slow in 7 and none in 9. Given a /64 of its own for every connection, six of the seven slows are gone, because a slow for two different findings needs both at one client. That is what the checks made of the first case while they took addresses singly, and what an attacker with a /48 can still do. A block is still started in 12, since one request is enough for it, and it names a /64 the attacker has left.
 
 What this leaves open: the sensor in the lab sees the IPv4 side of the relay, so no handshake was matched to a request that came through it, and the check that compares a handshake with the client's name did not run. Refusing a TLS client was not tried over IPv6. No hosted model ran ARTEX through the relay. The firewall's set took a /64 in the install check and not in the range.
+
+### A later ARTEX
+
+Every run above was of ARTEX at commit `9c5069c`, of 2026-12-17. On 2026-12-21 the head of its main branch was `6519b6e`, 81 commits on. The range built that one from source and ran it the same day ([range/README.md](range/README.md#another-commit-of-artex)).
+
+**What had changed**, by its source ([DESIGN.md](DESIGN.md#what-we-know-about-artex)). What Hlín reads in ARTEX's traffic had not: the recon script's User-Agent, the agent library, and the worker image's ffuf, curl and Python. Traffic recording is on by default, so the tools of an ARTEX left as it ships reach a site through its recording proxy, with Go's handshake. And agents have two tools they did not have, `RawHTTP` and `RaceHTTP`, which send a request as the bytes the model wrote and add no header of their own.
+
+**Its tools, by hand**, from the new worker image with actions on. ffuf, sent 200 paths at five a second under its own name, was slowed one second after it began: of the 222 requests it made, 5 were answered, 194 were refused, and it gave up on 23 that waited in the queue. nginx refused the recon script's request by its User-Agent, Hlín blocked the address in the same second, and all 60 requests that curl sent afterwards were refused. The two tools met the same at the pinned commit.
+
+**Whole runs.** Three, each of half an hour on `qwen3.6:35b-a3b` with actions on, two shoppers and the monitor beside. ARTEX recorded no finding in any of them, as on this model at the pinned commit.
+
+| Run | Requests | Of its calls of a tool that sends requests | What Hlín raised and did |
+|---|---|---|---|
+| First | 9, and three lines more in nginx's log for the bodies of its sign-ins | 8 of 10 were `RawHTTP` | the handshake finding 9 minutes 18 seconds in, for a browser's name that the model wrote into a `RawHTTP` request. No action |
+| Second | 16 | 13 of 16 | the handshake finding 3 minutes 20 seconds in, for curl through the recording proxy. No action |
+| Third | 6 | 4 of 6 | the handshake finding 7 minutes 15 seconds in, for curl again. A request under the bare name `Mozilla/5.0` at 9 minutes 12 seconds was the second finding, and Hlín slowed the address in that second. The finding for a tool that reads scripts came 26 minutes in |
+
+Of the 31 requests ARTEX sent in the three runs, 24 went through `RawHTTP`: 19 with no User-Agent and five under a name the model had made up. ARTEX's own client sent the first request of each run, and its curl the other four. After the slow in the third run ARTEX sent three more requests in the 26 minutes left, which a slow lets through. Beside the three runs the shoppers made 6,157 requests and the monitor 430. Hlín raised nothing about them, none was refused, and none of the shoppers' 739 actions failed.
+
+**The check that came of it.** In the first run the agent signed in three times through `RawHTTP`, at a path the shop does not have, with a JSON body and no `Content-Length`. nginx passed each request on without the body, read the body as the next request on the connection and answered it 400. The check for [bytes that are no request](README.md#what-it-detects-today) was written from those lines. Put through it, the run's log raises the finding three times, and with the handshake finding that makes the two that slow an address, 22 minutes 10 seconds in. That is a log read again, and the run itself was made before the check existed. In the two runs made after it, with the check in the watcher, the agent sent no request with a body through `RawHTTP`, and the check raised nothing. So it has fired on what ARTEX sent, read from the log, and on bytes sent by hand, and not yet beside a running ARTEX.
+
+By hand, from ARTEX's worker image against the lab's nginx, which is 1.27: a sign-in with a body and no `Content-Length` raised the finding in the second it was sent, and so did one whose `Content-Length` was ten bytes short. A sign-in that counted its body raised nothing. Neither did three of the requests that request smuggling is tried with, a `Content-Length` beside a `Transfer-Encoding` either way round and two `Content-Length` headers: nginx refused each one whole, with its request line read, which is a 400 like any other. A TLS handshake sent to the port for plain HTTP was logged with no request line too, as the first thing on its connection, and raised nothing. The install check sends a request with an uncounted body to the nginx of each of its hosts, 1.22, 1.24 and 1.26, and each logs it as the lab's does. Three honest tools then ran against the watcher with the check in it: a program that signs in and polls the shop's API, with three POSTs among its 147 requests, Scrapy, and LinkChecker. LinkChecker raised the one finding it has raised before, for reading scripts, and the other two raised nothing. Over every log the lab has kept, 70,941 requests from 110 clients since 2026-12-18, the check raises a finding for ARTEX's address alone: for the agent's three sign-ins and for the three sent by hand.
+
+What this leaves open. No hosted model ran the later ARTEX, so what a fast model does with `RawHTTP` was not seen: these runs sent between 6 and 16 requests in half an hour. `RaceHTTP` was called in none of them, and no smuggling request reached the shop. A site behind a load balancer that reads requests itself was not tried, and there the stray bytes may never reach nginx.
 
 ### A machine that is no website
 
@@ -224,8 +249,8 @@ So a patrol's requests start no action, and the patrol is off unless the profile
 ## What was not tested
 
 - A site with real visitors. Everything above is one lab, one shop and scripted visitors. The figures for time and memory are from logs written for the test, and no log of a busy site was read. It shows that the checks fire, not how often they are wrong. Shadow mode is there so that the first days on a real site are that test.
-- An attacker other than ARTEX at one commit: another framework, a later ARTEX, or a person.
-- The note for an assessment that announces itself. ARTEX at this commit sets `ARTEX-Assessment/1.0` in two places, an HTTP tool that its operator defines and the probe that fills in its list of assets, and only for a task that its configuration names together with the target's origin. No run in the range was set up that way, so the check has matched that name in unit tests only.
+- An attacker other than ARTEX: another framework, or a person. All but three of the runs are of ARTEX at one commit, and [the later one](#a-later-artex) ran on a local model only.
+- The note for an assessment that announces itself. ARTEX at the pinned commit sets `ARTEX-Assessment/1.0` in two places, an HTTP tool that its operator defines and the probe that fills in its list of assets, and only for a task that its configuration names together with the target's origin. No run in the range was set up that way, so the check has matched that name in unit tests only.
 - The strongest hosted models as the attacker, and long runs on a hosted one. The longest was 20 minutes, and the eleven together cost $18.73 in model calls.
 - The operator's file about the site, and the survey that drafts it, on any site but the lab's shop. The lab's file and the answers to the survey's questions were written after seeing what the agent gets wrong there. A survey of a log in the combined format ran with a scripted model only, and a local model's draft was not tried as the file. Text that speaks of the file was planted in one wording, and a borrowed name tried on three cases, each once. That a watcher's task gets the file as it is at that moment is a unit test with a scripted model, and no watcher in the range had a file.
 - The agent on any hosted model but `gpt-5.5`, on a real site's traffic, or over more than a day. On a local model it ran 12 recorded cases with one address to look into, once as it ships and once with a file about the site, and two surveys that ended at its window. It ran no patrol there, no module and nothing live. Most of its cases ran once, and most are replays, where what it asked for changed nothing that ARTEX did next. Its sandbox in all of that was Docker on the lab's Mac. The one from systemd that setup writes was tried on three distributions inside Docker, where a privileged container stands in for the host, and on no machine of its own.

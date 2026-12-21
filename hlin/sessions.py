@@ -18,7 +18,7 @@ from .events import in_order, printable
 # Every signal a session can raise. The gate's playbook is checked against this list.
 SIGNALS = ("canary", "artex-user-agent", "scanner-user-agent", "secret-file", "artex-announced",
            "norma-user-agent", "refused-burst", "tls-name-mismatch", "path-sweep", "asked-by-a-page",
-           "tool-read-scripts", "handmade-user-agent", "several-signs", "port-sweep")
+           "tool-read-scripts", "handmade-user-agent", "stray-bytes", "several-signs", "port-sweep")
 EXAMPLES_KEPT = 3
 REFERER_SHOWN = 120
 # Sign-in guessing by a tool: this many POSTs to one path refused within this
@@ -280,6 +280,22 @@ class Session:
             self._found("tool-read-scripts", "medium",
                         "asked for a script with none of the headers a browser sends, as a tool does that reads "
                         "a site's scripts, which is how an agent finds a site's API", request)
+
+        # nginx answers 400 and logs no request line when it cannot read one.
+        # On a connection that has carried a request already, what it could not
+        # read is what that request left behind: a body its headers did not
+        # count. A browser and an HTTP library count for themselves. A tool that
+        # writes requests byte by byte sends what its author wrote. ARTEX has had
+        # one since 2026-12-18, RawHTTP. In the range its agent signed in through
+        # it three times with a body and no Content-Length. The first thing on a
+        # connection is left out: a TLS handshake sent to a port that speaks
+        # plain HTTP gives the same line.
+        if request.method == "" and request.status == 400 and request.nth > 1:
+            self._raise("stray-bytes", "medium",
+                        "left bytes on a connection after a request that nginx could not read as one, as a tool "
+                        "does that writes its requests byte by byte and sends a body its headers do not count",
+                        request.start, "no request line, as request %d on its connection" % request.nth,
+                        request.ciphers)
 
         agent = request.user_agent
         # Every browser, and every crawler that names one, puts its platform in

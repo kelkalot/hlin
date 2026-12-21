@@ -571,6 +571,61 @@ class AHandmadeName(unittest.TestCase):
             self.assertEqual(self.found(agent), {}, agent)
 
 
+def numbered(nth, method="", path="", status=400, start=2000000000.0, sport=33492, counted=True):
+    """A line as nginx writes it with the format in conf/http.conf, which counts the requests on a connection."""
+    line = ('{"ts":%f,"src":"%s","sport":"%d","method":"%s","proto":"%s","host":"shop.lab.test","uri":"%s",'
+            '"status":"%d","bytes_in":%d,"bytes_out":157,"rt":0.000,"ua":"","fetch_site":"","fetch_dest":"",'
+            '"referer":"","tls":"TLSv1.3","cipher":"TLS_AES_128_GCM_SHA256","ciphers":"","conn":1603%s}'
+            % (start, ATTACKER, sport, method, "HTTP/1.1" if method else "", path, status, 88 if method else 0,
+               ',"conn_reqs":%d' % nth if counted else ""))
+    return events.parse_request(line)
+
+
+class BytesThatAreNoRequest(unittest.TestCase):
+    # ARTEX's agent in the range on 2026-12-21, through its RawHTTP tool: a sign-in with a JSON body and no
+    # Content-Length. nginx passed the request on without the body and read the body as the next request.
+    SIGN_IN = dict(method="POST", path="/rest/user/signin", status=500)
+
+    def found(self, *requests):
+        sessions = Sessions()
+        sessions.feed(requests)
+        return sessions.by_src[ATTACKER].findings
+
+    def test_a_400_with_no_request_line_after_a_request_on_the_connection_is_a_finding(self):
+        finding = self.found(numbered(1, **self.SIGN_IN), numbered(2))["stray-bytes"]
+        self.assertEqual((finding.confidence, finding.count), ("medium", 1))
+        self.assertEqual(finding.examples, ["no request line, as request 2 on its connection"])
+
+    def test_each_one_is_counted(self):
+        requests = []
+        for n in range(3):
+            requests += [numbered(1, start=2000000000.0 + 3 * n, sport=33492 + n, **self.SIGN_IN),
+                         numbered(2, start=2000000000.0 + 3 * n, sport=33492 + n)]
+        self.assertEqual(self.found(*requests)["stray-bytes"].count, 3)
+
+    def test_the_first_thing_on_a_connection_is_not(self):
+        # A TLS handshake sent to a port that speaks plain HTTP gives this line, and so does a port scanner.
+        self.assertEqual(self.found(numbered(1)), {})
+
+    def test_a_400_with_a_request_line_is_not(self):
+        self.assertEqual(self.found(numbered(1, **self.SIGN_IN), numbered(2, method="GET", path="/%")), {})
+
+    def test_another_status_is_not(self):
+        # 408 is the start of a request that nginx stopped waiting for the rest of.
+        self.assertEqual(self.found(numbered(1, **self.SIGN_IN), numbered(2, status=408)), {})
+
+    def test_a_log_that_does_not_count_the_requests_on_a_connection_raises_nothing(self):
+        self.assertEqual(self.found(numbered(1, counted=False, **self.SIGN_IN), numbered(2, counted=False)), {})
+
+    def test_with_another_finding_of_medium_confidence_it_adds_up(self):
+        sessions = Sessions()
+        sessions.request(request("/main.js", agent="Python-urllib/3.11", status=200))
+        raised = sessions.request(numbered(2, start=2000000060.0))
+        self.assertEqual([f.signal for _, f in raised], ["stray-bytes", "several-signs"])
+        self.assertTrue(sessions.by_src[ATTACKER].findings["several-signs"].summary.endswith(
+            ": stray-bytes, tool-read-scripts"))
+
+
 class SeveralSigns(unittest.TestCase):
     def test_one_finding_of_medium_confidence_stays_what_it_is(self):
         sessions = Sessions()

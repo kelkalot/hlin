@@ -74,6 +74,12 @@ class AccessLog(unittest.TestCase):
         request = events.parse_request(self.DIRECT)
         self.assertEqual((request.src, request.sport, request.status), ("127.0.0.1", 42814, 200))
 
+    def test_a_request_is_numbered_on_its_connection_where_the_log_counts(self):
+        self.assertEqual(events.parse_request(self.DIRECT).nth, 1)
+        self.assertEqual(events.parse_request(self.DIRECT.replace('"conn_reqs":1', '"conn_reqs":7')).nth, 7)
+        self.assertEqual(events.parse_request(self.DIRECT.replace(',"conn":3,"conn_reqs":1', "")).nth, 0)
+        self.assertEqual(events.parse_combined(NGINX).nth, 0)
+
 
 NGINX = ('203.0.113.7 - - [19/Dec/2026:16:26:23 +0000] "GET /rest/products/search?q=apple HTTP/1.1" 200 512 '
          '"https://shop.example/" "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"')

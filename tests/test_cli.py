@@ -766,6 +766,7 @@ class ReportCommand(unittest.TestCase):
         # The script was asked for by a tool, and this log cannot tell that from a browser.
         self.assertNotIn("tool-read-scripts", done.stdout)
         self.assertIn("11 requests are from a log without a browser's fetch headers", done.stdout)
+        self.assertIn("for a tool that reads scripts and for bytes left after a request did not run", done.stdout)
         with tempfile.TemporaryDirectory() as folder:
             record = json.loads((DATA / "access.sample.log").read_text().splitlines()[0])
             with open(os.path.join(folder, "hlin.log"), "w") as handle:
