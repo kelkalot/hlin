@@ -38,6 +38,59 @@ class TheClientBehindAFinding(unittest.TestCase):
         self.assertEqual(sessions.by_src[ATTACKER].findings["artex-user-agent"].client, "AES128-SHA:AES256-SHA")
 
 
+class WhatASessionHolds(unittest.TestCase):
+    """There is a session for every address that sends anything, and a busy site has many."""
+
+    def test_an_address_that_went_silent_is_no_longer_counted_for_anything_and_keeps_its_totals(self):
+        sessions = Sessions()
+        sessions.request(request("/", src=SHOPPERS[0], agent=CHROME, status=200, size=5000, start=2000000000.0))
+        visitor = sessions.by_src[SHOPPERS[0]]
+        self.assertTrue(visitor.counting())     # a page it was sent, which a sweep would be counted from
+        for n in (1, 2):
+            sessions.request(request("/", src=SHOPPERS[1], agent=CHROME, status=200, size=5000,
+                                     start=2000000000.0 + n * (sessions_module.SETTLE_SECONDS + 1)))
+        self.assertFalse(visitor.counting())
+        self.assertEqual((visitor.requests, visitor.first, visitor.last), (1, 2000000000.0, 2000000000.0))
+        self.assertTrue(sessions.by_src[SHOPPERS[1]].counting())
+
+    def test_one_that_comes_back_after_that_is_counted_from_there(self):
+        sessions = Sessions()
+        later = 2000000000.0 + 3 * sessions_module.SETTLE_SECONDS
+        found = []
+        for n in range(10):
+            found += sessions.request(request("/guess/%c" % (97 + n), status=404, start=2000000000.0 + n))
+        sessions.request(request("/", src=SHOPPERS[0], agent=CHROME, status=200, size=5000, start=later - 2))
+        sessions.request(request("/", src=SHOPPERS[0], agent=CHROME, status=200, size=5000, start=later - 1))
+        self.assertFalse(sessions.by_src[ATTACKER].counting())
+        for n in range(15):
+            found += sessions.request(request("/try/%c" % (97 + n), status=404, start=later + n))
+        self.assertEqual([finding.signal for _, finding in found], ["path-sweep"])
+        self.assertEqual(sessions.by_src[ATTACKER].requests, 25)
+
+    def test_an_address_with_a_finding_keeps_what_it_is_counted_for(self):
+        sessions = Sessions()
+        sessions.request(request("/main.js", agent="Mozilla/5.0 (spa-api-recon)", status=404))
+        for n in (1, 2):
+            sessions.request(request("/", src=SHOPPERS[0], agent=CHROME, status=200, size=5000,
+                                     start=2000000000.0 + n * (sessions_module.SETTLE_SECONDS + 1)))
+        self.assertTrue(sessions.by_src[ATTACKER].counting())
+
+    def test_a_session_has_no_room_for_anything_but_its_fields(self):
+        session = sessions_module.Session(ATTACKER)
+        self.assertFalse(hasattr(session, "__dict__"))
+        self.assertFalse(session.counting())
+
+    def test_forgetting_can_take_the_addresses_with_no_finding_sooner(self):
+        sessions = Sessions()
+        sessions.request(request("/main.js", agent="Mozilla/5.0 (spa-api-recon)", start=2000000000.0))
+        sessions.request(request("/", src=SHOPPERS[0], agent=CHROME, status=200, start=2000000000.0))
+        sessions.request(request("/", src=SHOPPERS[1], agent=CHROME, status=200, start=2000005000.0))
+        sessions.forget(before=2000000000.0 - 1, unflagged_before=2000000000.0 + 3600)
+        self.assertEqual(sorted(sessions.by_src), sorted([ATTACKER, SHOPPERS[1]]))
+        sessions.forget(before=2000000000.0 + 1)
+        self.assertEqual(list(sessions.by_src), [SHOPPERS[1]])
+
+
 class WholeLogs(unittest.TestCase):
     def test_requests_are_taken_in_the_order_they_began_whatever_order_the_log_has(self):
         # nginx writes a request when it has been answered, so a slow one comes late.

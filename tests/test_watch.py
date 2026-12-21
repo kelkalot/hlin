@@ -64,6 +64,18 @@ class Watching(unittest.TestCase):
         self.append(self.access, [line])
         self.assertEqual(self.signals(watcher.step()), ["artex-user-agent"])
 
+    def test_an_address_with_no_finding_is_forgotten_after_an_hour_and_one_with_a_finding_is_kept(self):
+        watcher = self.watcher(with_ssl=False)
+        self.append(self.access, self.access_lines)
+        watcher.step()
+        flagged = sorted(src for src, session in watcher.sessions.by_src.items() if session.findings)
+        self.assertEqual(flagged, [ATTACKER])
+        self.assertEqual(len(watcher.sessions.by_src), 3)
+        newest = max(session.last for session in watcher.sessions.by_src.values())
+        self.now = newest + watch.FORGET_UNFLAGGED_AFTER_SECONDS + 10
+        watcher.step()
+        self.assertEqual(list(watcher.sessions.by_src), [ATTACKER])
+
     def test_silent_sessions_are_forgotten(self):
         watcher = self.watcher(with_ssl=False)
         self.append(self.access, self.access_lines)

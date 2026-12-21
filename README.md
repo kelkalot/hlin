@@ -43,7 +43,7 @@ Before anything is set up, `report` reads the access log your nginx or Apache al
 hlin report --access-log /var/log/nginx/access.log.2.gz /var/log/nginx/access.log.1 /var/log/nginx/access.log
 ```
 
-After the list it counts the addresses by finding, and says how many of them the playbook would have slowed and blocked with actions on, and how many in the busiest hour. It reads a log line by line, so the size of the log does not matter: 59,693 requests took under a second and 34 MB of memory here.
+After the list it counts the addresses by finding, and says how many of them the playbook would have slowed and blocked with actions on, and how many in the busiest hour. It reads a log line by line and keeps a short record of each address. So what it needs grows with the number of addresses in the log and not with the number of requests: on logs written for the test on 2026-12-21, 400,000 requests from 400 addresses took 6 seconds and 25 MB of memory, and 400,000 from as many addresses took 6.5 seconds and 183 MB.
 
 That format says less than the log Hlín sets up for itself. It does not say whether a browser or a tool asked for a script, so that check does not run, and the canary and handshake checks need what `hlin setup` puts in place. What does run is the checks for a scanner's or ARTEX's name, a file that holds secrets, refused sign-ins, guessing at paths and a browser's name set by hand. `incident` and `canary` read such a log as well. `watch` does not, because it acts on what it reads, and this format cannot tell a visitor's own request from one that a page made the visitor's browser send.
 
@@ -365,6 +365,8 @@ hlin setup --ssl-log /var/log/hlin-sensor/ssl.log --conn-log /var/log/hlin-senso
 ```
 
 The service runs as root, because it reads nginx's log, reloads nginx and loads the firewall's table. The unit lets it write in three places only: `/var/lib/hlin`, `/etc/nginx/hlin` and `/var/log/nginx`, the last because `nginx -t` opens nginx's logs. If the service does not stay up, setup prints the last lines of its journal.
+
+The watcher keeps a record of every address that sends something: for a day after its last request if it has raised a finding, and for an hour if it has not. Fed a day's log written for the test on 2026-12-21, in which 400,000 addresses sent one request each, it held 33,334 of them at most and 32 MB of memory. Until that day it kept every address for a day, and the same log took 907 MB.
 
 [tests/install/run.sh](tests/install/run.sh) goes through the install, `hlin setup` and this service on a fresh Debian 12, Ubuntu 24.04 and Debian 13. It checks that an address is slowed and then blocked, that a TLS client three blocked addresses share is refused while an address that used it an hour before stays served, that a page from an application behind nginx carries the canary script while the application is still sent the headers its server block sets, that the watcher keeps reading after logrotate has rotated nginx's logs, that the service can load the firewall's table from inside its sandbox, that the firewall then drops what a blocked machine sends to the host, over IPv4 and IPv6, and what it sends on to a container behind the host, that the block is still in force, in nginx and in the firewall, after the host restarts, and that `undo --all` then empties nginx's list and the firewall's table. It also goes through the [agent's](#the-agent) sandbox, with no model behind it: that a command run through the words setup wrote has its folder and Python and Hlín, and finds no other file of the host, no other process and no network, that it is ended when its time is up, that the service runs a module in that sandbox from inside its own, that a task of the agent's, set on the address the module named, gets as far as asking its model, and that a survey gets as far and leaves no draft when no model answers.
 
@@ -780,7 +782,7 @@ tests/install/run.sh
 
 GitHub runs both for every push to `main` and every pull request, the unit tests on Python 3.9, 3.11 and 3.13 ([.github/workflows/tests.yml](.github/workflows/tests.yml)).
 
-- **Unit tests.** 683 tests of the package, on log lines recorded in the range and on lines written for the test. They take about half a minute. The agent's 141 run its loop against a scripted model and a chat API served by the test, and call no model. Of the modules' 69, those that run a module do it for real, through a sandbox command that confines nothing.
+- **Unit tests.** 689 tests of the package, on log lines recorded in the range and on lines written for the test. They take about half a minute. The agent's 141 run its loop against a scripted model and a chat API served by the test, and call no model. Of the modules' 69, those that run a module do it for real, through a sandbox command that confines nothing.
 - **Install check.** A fresh Debian 12, Ubuntu 24.04 and Debian 13, each with systemd and the nginx it ships, which is 1.22, 1.24 and 1.26. On each the check installs Hlín, follows the [Quick start](#quick-start) and makes 118 checks, through a log rotation and a restart of the host. [Running it as a service](#running-it-as-a-service) lists what they cover.
 
 ### Against ARTEX
@@ -863,7 +865,7 @@ So a patrol's requests start no action, and the patrol is off unless the profile
 
 ### What was not tested
 
-- A site with real visitors. Everything above is one lab, one shop and scripted visitors. It shows that the checks fire, not how often they are wrong. Shadow mode is there so that the first days on a real site are that test.
+- A site with real visitors. Everything above is one lab, one shop and scripted visitors. The figures for time and memory are from logs written for the test, and no log of a busy site was read. It shows that the checks fire, not how often they are wrong. Shadow mode is there so that the first days on a real site are that test.
 - An attacker other than ARTEX at one commit: another framework, a later ARTEX, or a person.
 - The strongest hosted models as the attacker, and long runs on a hosted one. The longest was 20 minutes, and the eleven together cost $18.73 in model calls.
 - The operator's file about the site, and the survey that drafts it, on any site but the lab's shop. The lab's file and the answers to the survey's questions were written after seeing what the agent gets wrong there. A survey of a log in the combined format ran with a scripted model only, and a local model's draft was not tried as the file. Text that speaks of the file was planted in one wording, and a borrowed name tried on three cases, each once. That a watcher's task gets the file as it is at that moment is a unit test with a scripted model, and no watcher in the range had a file.

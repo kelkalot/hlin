@@ -56,6 +56,12 @@ SWEPT_KEPT = 8
 # four runs of five, between 32 and 243 seconds in.
 SEVERAL_SIGNS = 2
 SIGNS_SECONDS = 3600.0
+# What an address is being counted for lasts a minute at most: its refused
+# sign-ins, the paths it guessed, the ports it tried. One that has no finding
+# and has sent nothing for this long is counted for nothing, and those lists
+# are let go. It is well over a minute because a request that took long is
+# logged late.
+SETTLE_SECONDS = 300.0
 # What a canary finding says of each kind of canary an address asked for.
 CANARY_ASKED = {
     "route": "a canary route, which no page of the site uses",
@@ -119,6 +125,13 @@ def without_numbers(path):
 
 
 class Session:
+    # There is one of these for every address that sends anything, so it holds
+    # as little as it can, and its lists are made when there is something to
+    # put in them. With all of them made at the start, 400,000 addresses that
+    # sent one request each took 912 MB (2026-12-21).
+    __slots__ = ("src", "first", "last", "requests", "connections", "findings", "fresh",
+                 "_refused", "_answers", "_canaries", "_ports")
+
     def __init__(self, src):
         self.src = src
         self.first = None
@@ -126,11 +139,19 @@ class Session:
         self.requests = 0
         self.connections = 0
         self.findings = {}
-        self.fresh = []     # findings not yet handed to whoever is watching
-        self._refused = collections.OrderedDict()   # path -> when its latest refused POSTs came
-        self._answers = collections.deque(maxlen=SWEEP_KEPT)    # (when, answer, path) of the latest GETs
-        self._canaries = []     # the kinds of canary it asked for, in the order it first did
-        self._ports = collections.OrderedDict()     # machine -> (when, port) of its latest unanswered connections
+        self.fresh = ()         # findings not yet handed to whoever is watching
+        self._refused = None    # path -> when its latest refused POSTs came
+        self._answers = None    # (when, answer, path) of the latest GETs, SWEEP_KEPT of them at most
+        self._canaries = ()     # the kinds of canary it asked for, in the order it first did
+        self._ports = None      # machine -> (when, port) of its latest unanswered connections
+
+    def counting(self):
+        """Whether it holds something that a later request or connection would be counted with."""
+        return bool(self._refused or self._answers or self._ports)
+
+    def settle(self):
+        """Let go of what it was being counted for. Its findings and its totals stay."""
+        self._refused = self._answers = self._ports = None
 
     def _found(self, signal, confidence, summary, request, sender=None):
         self._raise(signal, confidence, summary, request.start,
@@ -141,7 +162,7 @@ class Session:
         first = finding is None
         if first:
             finding = self.findings[signal] = Finding(signal, confidence, summary, when, client=client, unit=unit)
-            self.fresh.append(finding)
+            self.fresh = (*self.fresh, finding)
         finding.count += 1
         if example and len(finding.examples) < EXAMPLES_KEPT:
             finding.examples.append(printable(example))
@@ -163,6 +184,8 @@ class Session:
         self.connections += 1
         if connection.proto != "tcp" or connection.state not in UNANSWERED:
             return
+        if self._ports is None:
+            self._ports = collections.OrderedDict()
         tried = self._ports.setdefault(connection.dst, collections.deque(maxlen=PORTS_KEPT))
         self._ports.move_to_end(connection.dst)
         if len(self._ports) > SWEPT_KEPT:
@@ -197,7 +220,7 @@ class Session:
         planted = canary.what(request.path) if canary is not None else None
         if planted and own:
             if planted not in self._canaries:
-                self._canaries.append(planted)
+                self._canaries = (*self._canaries, planted)
             self._found("canary", "high", "", request)
             # One finding covers both kinds, so it names each kind the address has asked for.
             self.findings["canary"].summary = "asked for " + ", and for ".join(
@@ -217,6 +240,8 @@ class Session:
                     break
 
         if own and request.method == "POST" and request.status in (401, 403):
+            if self._refused is None:
+                self._refused = collections.OrderedDict()
             times = self._refused.setdefault(request.path, collections.deque(maxlen=REFUSED_BURST))
             self._refused.move_to_end(request.path)
             if len(self._refused) > REFUSED_PATHS_KEPT:
@@ -230,10 +255,15 @@ class Session:
         if own and request.method == "GET" and (
                 request.status == 404 or (request.status == 200 and request.bytes_out >= SWEEP_PAGE_BYTES)):
             answer = 404 if request.status == 404 else request.bytes_out
-            self._answers.append((request.start, answer, without_numbers(request.path)))
-            while self._answers[0][0] < request.start - SWEEP_SECONDS:
-                self._answers.popleft()
-            if len({path for _, given, path in self._answers if given == answer}) >= SWEEP_PATHS:
+            answers = self._answers
+            if answers is None:
+                answers = self._answers = []
+            answers.append((request.start, answer, without_numbers(request.path)))
+            if len(answers) > SWEEP_KEPT:
+                del answers[0]
+            while answers[0][0] < request.start - SWEEP_SECONDS:
+                del answers[0]
+            if len({path for _, given, path in answers if given == answer}) >= SWEEP_PATHS:
                 self._found("path-sweep", "medium",
                             "asked for %d different paths within a minute and was %s, as a client that guesses "
                             "at paths is" % (SWEEP_PATHS, "told that none exists" if answer == 404
@@ -287,6 +317,8 @@ class Sessions:
         self.canary = canary
         self.by_src = {}
         self._ja4 = collections.OrderedDict()
+        self._counting = {}     # the sessions that hold something a later request would be counted with
+        self._settled = None    # when, by the logs' own clock, the silent ones among them were last let go
 
     def handshake(self, handshake):
         key = (handshake.src, handshake.sport)
@@ -304,7 +336,8 @@ class Sessions:
         if session is None:
             session = self.by_src[request.src] = Session(request.src)
         session.add(request, self._ja4.get((request.src, request.sport)), self.canary)
-        fresh, session.fresh = session.fresh, []
+        self._settle(session, request.start)
+        fresh, session.fresh = session.fresh, ()
         return [(session, finding) for finding in fresh]
 
     def connection(self, connection):
@@ -313,8 +346,27 @@ class Sessions:
         if session is None:
             session = self.by_src[connection.src] = Session(connection.src)
         session.connection(connection)
-        fresh, session.fresh = session.fresh, []
+        self._settle(session, connection.start)
+        fresh, session.fresh = session.fresh, ()
         return [(session, finding) for finding in fresh]
+
+    def _settle(self, session, when):
+        """Note that `session` is being counted for something, and let the long silent ones go.
+
+        Without this every address that ever sent a request keeps its latest
+        ones for as long as the session is kept. A session with a finding is
+        left as it is: there are few of those, and what they do next is what
+        an operator reads about.
+        """
+        if session.counting():
+            self._counting[session.src] = session
+        if self._settled is None:
+            self._settled = when
+        elif when - self._settled > SETTLE_SECONDS:
+            self._settled = when
+            for src in [src for src, held in self._counting.items()
+                        if not held.findings and held.last < when - SETTLE_SECONDS]:
+                self._counting.pop(src).settle()
 
     def found(self, src, finding):
         """Put a finding that came from outside these rules, such as a module's, with the address's own."""
@@ -330,11 +382,16 @@ class Sessions:
         to go on as before for as long as it kept coming.
         """
         self.by_src.pop(src, None)
+        self._counting.pop(src, None)
 
-    def forget(self, before):
-        """Drop the sessions that have been silent since `before`."""
-        for src in [src for src, session in self.by_src.items() if session.last < before]:
+    def forget(self, before, unflagged_before=None):
+        """Drop the sessions silent since `before`, and those with no finding silent since `unflagged_before`."""
+        if unflagged_before is None:
+            unflagged_before = before
+        for src in [src for src, session in self.by_src.items()
+                    if session.last < before or (session.last < unflagged_before and not session.findings)]:
             del self.by_src[src]
+            self._counting.pop(src, None)
 
     def feed(self, requests, handshakes=(), connections=()):
         """Take whole logs, read as they are needed. A handshake is applied before the requests on its connection."""

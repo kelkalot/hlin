@@ -10,7 +10,12 @@ from .sessions import Sessions
 # can reach the access log first. A request over TLS waits this long for its
 # handshake before it is judged without one.
 HOLD_SECONDS = 3.0
+# An address with a finding is kept for a day after it last sent something,
+# so that it is not reported or acted on twice for the same thing. One with
+# no finding is kept for an hour: nothing it did is counted for longer than
+# a minute, and on a busy site these are nearly all the addresses there are.
 FORGET_AFTER_SECONDS = 24 * 3600
+FORGET_UNFLAGGED_AFTER_SECONDS = 3600
 
 
 def _with_line(line):
@@ -67,7 +72,7 @@ class Watcher:
             found += self.sessions.request(request)
 
         if now - self._last_forget > 3600:
-            self.sessions.forget(now - FORGET_AFTER_SECONDS)
+            self.sessions.forget(now - FORGET_AFTER_SECONDS, now - FORGET_UNFLAGGED_AFTER_SECONDS)
             self._last_forget = now
         return found
 
