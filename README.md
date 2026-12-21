@@ -117,7 +117,7 @@ On the host that runs nginx, as root. [tests/install/check.sh](tests/install/che
 
    With actions on, Hlín also refuses a TLS client that blocked addresses share, [inside bounds of its own](#an-attacker-that-changes-address). The list from the shadow days has a line for each time it would have.
 
-Outside Hlín's own folders setup writes two files: `/etc/nginx/conf.d/hlin.conf`, which is one `include` line, and the systemd unit, which it enables so that the service starts with the host. It reloads nginx and restarts the service. It keeps whatever you have put in the profile and edits no server block. The watcher reads the profile when it starts, so after changing that file by hand run `hlin setup` or `systemctl restart hlin`. In `/etc/nginx/hlin` setup writes `http.conf` and `server.conf` anew each time, so a change you make to those two is lost. If nginx refuses the `include`, setup takes the file out again and says what nginx said. A restart makes the watcher forget what it has counted for each address so far, and it takes the log up at its end, so what nginx logged while the watcher was down is not judged. `hlin report` reads those lines if you want to know what was in them. The open actions are kept.
+Outside Hlín's own folders setup writes two files: `/etc/nginx/conf.d/hlin.conf`, which is one `include` line, and the systemd unit, which it enables so that the service starts with the host. It reloads nginx and restarts the service. It keeps whatever you have put in the profile and edits no server block. [Removing it](#removing-it) lists what takes Hlín off the host again. The watcher reads the profile when it starts, so after changing that file by hand run `hlin setup` or `systemctl restart hlin`. In `/etc/nginx/hlin` setup writes `http.conf` and `server.conf` anew each time, so a change you make to those two is lost. If nginx refuses the `include`, setup takes the file out again and says what nginx said. A restart makes the watcher forget what it has counted for each address so far, and it takes the log up at its end, so what nginx logged while the watcher was down is not judged. `hlin report` reads those lines if you want to know what was in them. The open actions are kept.
 
 The sections below say what each step does.
 
@@ -369,7 +369,37 @@ The service runs as root, because it reads nginx's log, reloads nginx and loads 
 
 The watcher keeps a record of every address that sends something: for a day after its last request if it has raised a finding, and for an hour if it has not. Fed a day's log written for the test on 2026-12-21, in which 400,000 addresses sent one request each, it held 33,334 of them at most and 32 MB of memory. Until that day it kept every address for a day, and the same log took 907 MB.
 
-[tests/install/run.sh](tests/install/run.sh) goes through the install, `hlin setup` and this service on a fresh Debian 12, Ubuntu 24.04 and Debian 13. It checks that an address is slowed and then blocked, that a TLS client three blocked addresses share is refused while an address that used it an hour before stays served, that a page from an application behind nginx carries the canary script while the application is still sent the headers its server block sets, that the watcher keeps reading after logrotate has rotated nginx's logs, that the service keeps five of root's capabilities and makes its system calls through a filter, that it can load the firewall's table from inside its sandbox, that the firewall then drops what a blocked machine sends to the host, over IPv4 and IPv6, and what it sends on to a container behind the host, that the block is still in force, in nginx and in the firewall, after the host restarts, and that `undo --all` then empties nginx's list and the firewall's table. It also goes through the [agent's](#the-agent) sandbox, with no model behind it: that a command run through the words setup wrote has its folder and Python and Hlín, and finds no other file of the host, no other process and no network, that it is ended when its time is up, that the service runs a module in that sandbox from inside its own, that a task of the agent's, set on the address the module named, gets as far as asking its model, and that a survey gets as far and leaves no draft when no model answers.
+[tests/install/run.sh](tests/install/run.sh) goes through the install, `hlin setup` and this service on a fresh Debian 12, Ubuntu 24.04 and Debian 13. It checks that an address is slowed and then blocked, that a TLS client three blocked addresses share is refused while an address that used it an hour before stays served, that a page from an application behind nginx carries the canary script while the application is still sent the headers its server block sets, that the watcher keeps reading after logrotate has rotated nginx's logs, that the service keeps five of root's capabilities and makes its system calls through a filter, that it can load the firewall's table from inside its sandbox, that the firewall then drops what a blocked machine sends to the host, over IPv4 and IPv6, and what it sends on to a container behind the host, that the block is still in force, in nginx and in the firewall, after the host restarts, that `undo --all` then empties nginx's list and the firewall's table, and that the steps under [Removing it](#removing-it) take Hlín off the host again. It also goes through the [agent's](#the-agent) sandbox, with no model behind it: that a command run through the words setup wrote has its folder and Python and Hlín, and finds no other file of the host, no other process and no network, that it is ended when its time is up, that the service runs a module in that sandbox from inside its own, that a task of the agent's, set on the address the module named, gets as far as asking its model, and that a survey gets as far and leaves no draft when no model answers.
+
+## Removing it
+
+Stopping the service lifts nothing. nginx goes on slowing and blocking the addresses in its list, the firewall keeps its table, and with the watcher stopped no action expires. So the service goes first, then the firewall's table, then nginx's files. As root:
+
+```bash
+systemctl disable --now hlin
+rm /etc/systemd/system/hlin.service
+systemctl daemon-reload
+nft delete table inet hlin        # only if setup was run with --firewall
+```
+
+Then take your own lines out of nginx's configuration. In each server block that is the `include` of `server.conf`, the `access_log` line in the `hlin` format and the `include` of `canary-inject*.conf`. The `include` of `http.conf` goes too, if you wrote it yourself. The file setup wrote for it is removed here:
+
+```bash
+rm /etc/nginx/conf.d/hlin.conf
+nginx -t && nginx -s reload
+```
+
+`nginx -t` names any line that still points into `/etc/nginx/hlin`. Remove that folder only after it passes, because nginx does not start while its configuration includes a file that is gone. From the reload on every address is served again, and the pages no longer carry the canary script.
+
+```bash
+cp /var/lib/hlin/audit.log ~/hlin-audit.log    # if you want the record of what it did
+rm -r /etc/nginx/hlin /var/lib/hlin /opt/hlin
+rm /var/log/nginx/hlin.log* /usr/local/bin/hlin
+```
+
+`/var/lib/hlin` holds the profile, the secret, the audit log, the agent's folders and the modules. What is left is yours: the line in `robots.txt`, a `proxy_set_header Accept-Encoding "";` you added for the canary script, and the sensor with its logs if you ran one.
+
+The install check does this on each of its hosts with a block in force in nginx and in the firewall. Afterwards the blocked address is served, nginx's configuration names Hlín nowhere, and nginx starts again without the files.
 
 ## Limits of the actions
 

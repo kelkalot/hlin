@@ -24,7 +24,7 @@ tests/install/run.sh
 GitHub runs both for every push to `main` and every pull request, the unit tests on Python 3.9, 3.11 and 3.13 ([.github/workflows/tests.yml](.github/workflows/tests.yml)).
 
 - **Unit tests.** 690 tests of the package, on log lines recorded in the range and on lines written for the test. They take about half a minute. The agent's 141 run its loop against a scripted model and a chat API served by the test, and call no model. Of the modules' 69, those that run a module do it for real, through a sandbox command that confines nothing.
-- **Install check.** A fresh Debian 12, Ubuntu 24.04 and Debian 13, each with systemd and the nginx it ships, which is 1.22, 1.24 and 1.26. On each the check installs Hlín, follows the [Quick start](README.md#quick-start) and makes 120 checks, through a log rotation and a restart of the host. [Running it as a service](README.md#running-it-as-a-service) lists what they cover.
+- **Install check.** A fresh Debian 12, Ubuntu 24.04 and Debian 13, each with systemd and the nginx it ships, which is 1.22, 1.24 and 1.26. On each the check installs Hlín, follows the [Quick start](README.md#quick-start) and makes 134 checks, through a log rotation and a restart of the host, and ends by taking Hlín off again as [Removing it](README.md#removing-it) says. [Running it as a service](README.md#running-it-as-a-service) lists what they cover.
 
 ## Against ARTEX
 

@@ -3,7 +3,8 @@
 # after. Before: sets nginx and the service up with `hlin setup` the way the
 # README says, in shadow mode first, then takes one address from a finding to
 # a slow and to a block, and hands the blocks to the firewall. After: checks
-# that the block is still in force, undoes it and stops the service.
+# that the block is still in force, undoes it and stops the service, and then
+# removes hlin the way the README says, with a new block in force.
 set -u
 fails=0
 ok()  { echo "ok    $*"; }
@@ -13,7 +14,7 @@ status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 finish() {
     if [ "$fails" -gt 0 ]; then
         echo "== the service's journal"; journalctl -u hlin --no-pager -o cat | tail -n 40
-        echo "== audit log"; cat $state/audit.log
+        echo "== audit log"; cat $state/audit.log 2> /dev/null
         echo "== nginx's error log"; cat /var/log/nginx/error.log
     fi
     echo "== $fails failed"
@@ -44,6 +45,44 @@ if [ "${1:-}" = restarted ]; then
     is "and so is the firewall's table" "$(nft list table inet hlin | grep -c elements)" 0
     systemctl stop hlin
     is "the service stops with status 0" "$(systemctl show hlin -p ExecMainStatus --value)" 0
+
+    echo "== removing it"
+    # With a block in force, in nginx and in the firewall, which is the harder case.
+    systemctl start hlin
+    sleep 1
+    route=$(python3 -c "import json; print(json.load(open('/etc/nginx/hlin/canary.json'))['routes'][0])")
+    status "http://$me$route" > /dev/null
+    sleep 3
+    is "an address is blocked again" "$(status "http://$me/shop/")" 403
+    is "and is in the firewall's table" "$(nft list set inet hlin blocked4 | grep -c "$me")" 1
+    systemctl disable --now hlin 2> /dev/null
+    is "stopping the service lifts nothing: the address is still refused" "$(status "http://$me/shop/")" 403
+    is "and is still in the firewall's table" "$(nft list set inet hlin blocked4 | grep -c "$me")" 1
+    rm /etc/systemd/system/hlin.service
+    systemctl daemon-reload
+    nft delete table inet hlin
+    # The lines an operator added to the server blocks.
+    sed -i -e '/\/etc\/nginx\/hlin\//d' -e '/hlin\.log hlin;/d' /etc/nginx/sites-available/default
+    rm /etc/nginx/conf.d/hlin.conf
+    if nginx -t 2> /dev/null && nginx -s reload; then
+        ok "nginx takes its configuration without hlin's lines"
+    else
+        bad "nginx does not take its configuration without hlin's lines: $(nginx -t 2>&1 | tail -n 2)"
+    fi
+    sleep 1
+    rm -r /etc/nginx/hlin /var/lib/hlin /opt/hlin
+    rm /var/log/nginx/hlin.log* /usr/local/bin/hlin
+    is "the address is served again" "$(status "http://$me/shop/")" 200
+    is "the page carries no canary script" "$(curl -s http://127.0.0.1/ | grep -c 'routes\.[0-9a-f]*\.js')" 0
+    is "a canary route is a path the site does not have" "$(status "http://$me$route")" 404
+    is "the firewall has no table of hlin's" "$(nft list tables | grep -c 'inet hlin')" 0
+    is "systemd has no such unit" "$(systemctl show hlin -p LoadState --value)" not-found
+    is "nginx's configuration names hlin nowhere" "$(grep -rl hlin /etc/nginx | wc -l)" 0
+    is "and none of its files is left" "$(ls -d /etc/nginx/hlin /var/lib/hlin /opt/hlin /usr/local/bin/hlin \
+        /etc/systemd/system/hlin.service /etc/systemd/system/*/hlin.service /var/log/nginx/hlin.log* 2> /dev/null | wc -l)" 0
+    systemctl restart nginx
+    is "nginx starts without them" "$(systemctl is-active nginx)" active
+    is "and serves the site" "$(status http://127.0.0.1/shop/)" 200
     finish
 fi
 
