@@ -576,6 +576,27 @@ Hlín counts an IPv6 client by its /64, so the second row is the first in every 
 
 The log lines are an attacker's text, which is why the commands have `-I`. The script prints counts and the names of findings.
 
+## A public log of a real site
+
+No log in the range has real visitors in it. One public log does, and [public_log.py](public_log.py) rewrites it for `hlin report`: every request the search engine of the library of the Aristotle University of Thessaloniki answered in March 2018, 4,091,155 by its publishers' count, from 27,061 addresses. Lagopoulos and Tsoumakas published it as [Web robot detection - Server logs](https://doi.org/10.5281/zenodo.3477932) under CC BY 4.0, with the paper "Content-aware web robot detection", Applied Intelligence 50(11), 2020.
+
+```bash
+mkdir -p captures/public/library
+curl -L -C - -o captures/public/library/public_v2.json \
+    https://zenodo.org/api/records/3477932/files/public_v2.json/content     # 3.2 GB
+python3 -I public_log.py captures/public/library/public_v2.json captures/public/library/access.log
+python3 -I public_log.py captures/public/library/public_v2.json captures/public/library/one-path.log --one-ajax-path
+cd ..
+python3 -m hlin report --counts --access-log range/captures/public/library/access.log
+python3 -m hlin report --counts --access-log range/captures/public/library/one-path.log
+```
+
+On 2026-12-21 the download broke off twice, and the same `curl` line took it up where it had stopped. The whole file has the MD5 sum `2f126f1f33a8cb7851c2863094998788`. Git ignores `captures/`.
+
+Each client has a pseudonym such as `66.249.34457` in place of its address, and Hlín counts a client under whatever name the log gives it. The publishers also hashed the last part of the site's own URLs. That gives every call to the search engine's AJAX endpoint a path of its own, and the check for guessing at paths counts paths. `--one-ajax-path` writes those calls as one path with the hash as its query. The first report had a finding for 324 of 26,867 clients and the second for 26, each in about two minutes, and [EVALUATION.md](../EVALUATION.md#a-log-a-site-already-has) says what the clients were.
+
+The log is in the combined format, so it is for the checks that format allows: a scanner's or ARTEX's name, a file that holds secrets, refused sign-ins, guessing at paths and a browser's name set by hand. A change to one of those can be counted on it without the lab.
+
 ## Isolation tests
 
 `./check.sh` tests that the lab is sealed. `./lab.sh artex-up` runs it first, and so does every `run.py run`. It checks that:

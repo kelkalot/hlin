@@ -4,7 +4,7 @@ about: What `hlin report --counts` printed on a site's own access log
 title: "Counts from "
 ---
 
-Hlín has been tested in one lab and on three public logs. What it raises on a site with real visitors has not been counted, and the output of one command is enough to add a site to what is known. Leave out anything that names a visitor: no address, no path, no User-Agent.
+Hlín has been tested in one lab and on four public logs. Nobody who knows those sites has said what the flagged addresses were, and the output of one command is enough to add a site where someone can. Leave out anything that names a visitor: no address, no path, no User-Agent.
 
 **The site, in a few words.** A shop, a forum, an API, a blog, and roughly how many requests a day.
 
