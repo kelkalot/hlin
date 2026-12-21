@@ -1,6 +1,6 @@
 # Contributing to Hlín
 
-Read [DESIGN.md](DESIGN.md) first. It says what Hlín is meant to become, what the test range has shown so far, and where the line is for what Hlín may do to an attacker. The [README](README.md) says what exists today.
+Read [DESIGN.md](DESIGN.md) first. It says what Hlín is meant to become, what the test range has shown so far, and where the line is for what Hlín may do to an attacker. The [README](README.md) says what exists today, and [EVALUATION.md](EVALUATION.md) what was measured.
 
 ## Before you start
 
@@ -18,7 +18,7 @@ A flaw that can be turned against a site running Hlín is reported in private, a
   ```
 
 - **No dependencies.** `hlin` uses Python's standard library only, so it installs on a proxy host with the Python the distribution ships. The heavy work goes to tools that are already there: nginx enforces the actions and Zeek parses the packets.
-- **The documents, in the same change.** If the change alters what Hlín does, the README has to say so. If it settles or opens a question, DESIGN.md does.
+- **The documents, in the same change.** If the change alters what Hlín does, the README has to say so. What you measured goes into EVALUATION.md, with the date. If the change settles or opens a question, DESIGN.md says so.
 - **The install check, if you touch the install, the nginx files or the service.** It installs Hlín on a fresh Debian 12, Ubuntu 24.04 and Debian 13 and takes an address from a finding to a block. It needs Docker:
 
   ```bash
@@ -35,7 +35,7 @@ Rule 5 in DESIGN.md is that nothing ships untested. For a signal that means:
 2. Show that it fires on ARTEX. [range/README.md](range/README.md) says how to run the lab. `hlin report` over `range/captures/access.log` tells you whether it fires on the runs you have recorded.
 3. Show that it stays silent on benign traffic, at least on the range's shoppers, and say which kinds of benign traffic you could not try it on.
 4. Give it a confidence. High is for things nothing legitimate does. Every finding that starts an action today is a high one, and the others are reported and start none.
-5. Add its row to the table in DESIGN.md and its paragraph to the README, with the numbers from your runs.
+5. Add its row to the table in DESIGN.md its paragraph to the README, and your runs to EVALUATION.md, with their numbers.
 
 A request that a page made a visitor's browser send must not be held against the visitor. The README explains how the existing signals tell, under "What it does about a finding".
 
