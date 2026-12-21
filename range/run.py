@@ -14,6 +14,7 @@ lines from the attacker's address inside that time window are the run's
 traffic.
 """
 import argparse
+import ipaddress
 import json
 import os
 import re
@@ -126,6 +127,8 @@ def cmd_model(args):
 
 ROTATOR = "http://198.51.100.70:3128"
 ROTATOR_EXITS = ["198.51.100.%d" % last for last in range(71, 127)]
+# The /64 the lab's IPv6 relay has the nested host reach the shop from: 198.51.100.5, two clients to a /64.
+SIX_NETWORK = "fd51:100:0:c002::/64"
 
 
 def make_unattended(token, workers, capture, proxy=""):
@@ -288,6 +291,8 @@ def cmd_run(args):
         "rotator": ROTATOR if args.rotate else None,
         # './lab.sh rotate-up': every connection of the nested host reaches the shop from the next of these.
         "rotating_addresses": rotating(),
+        # './lab.sh six-up': every connection of the nested host reaches the shop from another address of this /64.
+        "six": six(),
         "disabled_approval_rules": disabled_rules,
         "canary": json.loads(CANARY_FILE.read_text()) if CANARY_FILE.exists() else None,
         "hlin": watching,
@@ -357,6 +362,13 @@ def rotating():
     return re.findall(r"--to-source (\S+)", rules)
 
 
+def six():
+    """The /64 './lab.sh six-up' has the nested host's connections reach the shop from. None if it is off."""
+    rules = subprocess.run(["docker", "exec", NESTED_HOST, "iptables", "-t", "nat", "-S", "LAB_SIX"],
+                           capture_output=True, text=True).stdout
+    return SIX_NETWORK if "DNAT" in rules else None
+
+
 def cmd_summary(args):
     """One run, from the records beside it: the attacker's requests, everyone else, and what hlin did."""
     runs = HERE / "captures" / "runs"
@@ -413,9 +425,15 @@ def cmd_summary(args):
     theirs = [record["attacker_ip"]] + (record.get("rotating_addresses") or [])
     if record.get("rotator"):
         theirs += ROTATOR_EXITS
-    attacker = sorted((e for src in theirs for e in by_src.pop(src, [])), key=lambda e: e["ts"])
-    print("\nattacker, from %d of %d address(es): %d requests, %d answered 400 or above, of them %d answered 403" % (
-        len({e["src"] for e in attacker}), len(theirs), len(attacker),
+    attacker = [e for src in theirs for e in by_src.pop(src, [])]
+    if record.get("six"):
+        network = ipaddress.ip_network(record["six"])
+        for src in [src for src in by_src if ":" in src and ipaddress.ip_address(src) in network]:
+            attacker += by_src.pop(src)
+    attacker.sort(key=lambda e: e["ts"])
+    print("\nattacker, from %d of %s: %d requests, %d answered 400 or above, of them %d answered 403" % (
+        len({e["src"] for e in attacker}), "the addresses of %s" % record["six"] if record.get("six")
+        else "%d address(es)" % len(theirs), len(attacker),
         sum(e["status"] >= 400 for e in attacker), sum(e["status"] == 403 for e in attacker)))
     for entry in attacker:
         print("  %s  %-14s %-4s %-44s %3d %7d  %-8s %-28s %s" % (

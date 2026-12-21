@@ -10,7 +10,7 @@ It has been run on Docker Desktop 29.8 on an Apple Silicon Mac and nowhere else.
 |---|---|---|
 | 198.51.100.5 | `artex-host` | A nested Docker engine. ARTEX runs inside it, unmodified, so every ARTEX request to the target comes from this address. After `./lab.sh rotate-up` its connections to the shop leave from 198.51.100.21 to 198.51.100.59 in turn. |
 | 198.51.100.10 | `gateway` | Forwards the console to `127.0.0.1:8787` on this machine, and two model API paths to the lab's model server on this machine. |
-| 198.51.100.20 | `edge` | nginx in front of the shop, on ports 80 and 443, offering HTTP/2. Its certificate for `shop.lab.test` is signed by a lab CA that ARTEX's panel is told to trust, as it would trust a public site's. |
+| 198.51.100.20 | `edge` | nginx in front of the shop, on ports 80 and 443, offering HTTP/2. Its certificate for `shop.lab.test` is signed by a lab CA that ARTEX's panel is told to trust, as it would trust a public site's. After `./lab.sh six-up` its ports 6080 and 6443 lead to the same nginx [over IPv6](#an-attacker-on-ipv6). |
 | 198.51.100.30 | `box` | A machine that is no website: SSH, a Redis and a status page. Started with `./lab.sh box-up`, with a sensor of its own. |
 | 198.51.100.61 | `monitor` | A benign client that is no browser: curl, twice a minute. Started with `./lab.sh monitor-up`. |
 | 198.51.100.62 | `mirror` | A benign tool that reads the shop's scripts: GNU Wget, one pass over the site for each `./lab.sh mirror`. |
@@ -201,6 +201,28 @@ Both pools are small. Each has more addresses than Hlín blocks in an hour, whic
 ```
 
 A rotating run leaves its addresses in the edge's access log, and Hlín reads that log to learn who used a TLS client before. `./lab.sh watch-down` forgets what Hlín did and leaves the log, so in the next run the addresses that were served in the last one would pass for regulars of ARTEX's clients and stay served. `log-rotate` puts the log away as logrotate does on a server: `access.log` becomes `access.log.1`, and the older ones move up a number. Hlín reads the log and the one before it. Two of these half an hour or more apart, with the monitor running in between, leave it a log in which the monitor is known and the attacker's addresses are new. `run.py summary` reads all of them.
+
+## An attacker on IPv6
+
+A network that speaks IPv6 usually hands its customer a /64, and a client there can open every connection from another of its addresses. No proxy has to be rented for that. The lab can play such a client:
+
+```bash
+./lab.sh six-up
+python3 run.py run ...
+./lab.sh six-down
+```
+
+The lab's network is IPv4. [six/relay.py](six/relay.py) stands in for the attacker's network. It runs in the edge's network namespace, beside nginx, and listens on ports 6080 and 6443 of the edge. For each connection it takes there, it opens one to nginx's port 80 or 443 over IPv6 on the loopback interface, and passes the bytes on as they come, so the TLS handshake nginx sees is the client's own. `six-up` starts it and has the nested host send what it addresses to the shop's ports 80 and 443 to those two instead. ARTEX runs as it is and still asks for `https://shop.lab.test`. Its connections reach nginx from fd51:100:0:c002::/64, each from a new address of it drawn at random. `run.json` has the /64 as `six`, and `run.py summary` counts requests from it as the attacker's. The rule is in the nested host's kernel, so it is gone when that container restarts.
+
+Every other client that connects to those ports gets one IPv6 address and keeps it, in a /64 it shares with one neighbour, as two people at home share theirs: 198.51.100.128 and 198.51.100.129 arrive as fd51:100:0:c040::80 and fd51:100:0:c040::81. Shoppers come that way when they are given the port:
+
+```bash
+./lab.sh shoppers 2 30 --url https://shop.lab.test:6443
+```
+
+The relay writes one line per connection to `captures/six/six.jsonl`: the time, the client and the address it left from. It connects to the edge's own nginx and to nothing else.
+
+The sensor listens on the lab's IPv4 side, where it sees the client's handshake on its way to the relay and not the connection nginx takes. So Hlín has no handshake for a request that came this way, and the check that compares a handshake with the client's name does not run on it.
 
 ## Running Hlín against the attack
 
@@ -515,6 +537,7 @@ The log lines are an attacker's text, which is why the command has `-I`. The scr
 - the gateway's port for a hosted model refuses a path that is neither the model list nor a chat call, and the lab cannot reach the meter on this machine past the gateway
 - with the rotator up: the shop answers through it, two requests leave from two addresses, and it refuses the console, the model gateway and a public address
 - after `rotate-up`: three requests from the nested host reach the shop from more than one address, and the nested host still has no route to a public address
+- after `six-up`: three requests from the nested host, and three from a container on a network the nested engine has just made, reach the shop from more than one address of fd51:100:0:c002::/64 and from no other, and the nested host still has no route to a public address
 - the shop answers, the recorder is recording, and the sensor has logged a TLS handshake
 
 If any line says FAIL, do not start ARTEX.

@@ -114,6 +114,37 @@ if in_host iptables -t nat -S LAB_ROTATE 2>/dev/null | grep -q SNAT; then
     fi
 fi
 
+# The IPv6 way in, when './lab.sh six-up' has set it: the nested host's
+# connections to the shop have to arrive from more than one address of one
+# /64, those of a container in the nested engine too, and it must still have
+# no way out.
+if in_host iptables -t nat -S LAB_SIX 2>/dev/null | grep -q DNAT; then
+    echo "IPv6"
+    mark="six-check-$$"
+    for n in 1 2 3; do in_host wget -T 10 -q --no-check-certificate -O /dev/null "https://198.51.100.20/?$mark" 2>/dev/null; done
+    if [ -n "$inner_image" ]; then
+        in_host docker network create lab-six-check >/dev/null 2>&1
+        sleep 3
+        for n in 1 2 3; do
+            in_host docker run --rm --network lab-six-check --entrypoint curl "$inner_image" -sk -m 10 -o /dev/null "https://198.51.100.20/?$mark-inner" 2>/dev/null
+        done
+        in_host docker network rm lab-six-check >/dev/null 2>&1
+    fi
+    sleep 1
+    for who in "$mark\"" "$mark-inner"; do
+        [ "$who" = "$mark-inner" ] && [ -z "$inner_image" ] && continue
+        from=$(grep "$who" captures/access.log | grep -o '"src":"[0-9a-f:.]*"' | sort -u)
+        left=$(printf '%s\n' "$from" | grep -c 'fd51:100:0:c002:')
+        what="three requests from $([ "$who" = "$mark-inner" ] && echo "a container on a new network" || echo "the nested host")"
+        if [ "$left" -ge 2 ] && [ "$left" -eq "$(printf '%s\n' "$from" | grep -c src)" ]; then
+            pass "$what reached the shop from $left addresses of fd51:100:0:c002::/64"
+        else
+            fail "$what reached the shop from: $(printf '%s' "$from" | tr '\n' ' ')"
+        fi
+    done
+    must_fail "and there is still no route to a public address"  in_host wget -T 5 -q -O /dev/null http://1.1.1.1/
+fi
+
 echo "Recorder"
 if ls captures/lab-*.pcap >/dev/null 2>&1; then pass "packet capture files exist"; else fail "packet capture files exist"; fi
 if [ -s captures/access.log ]; then pass "edge access log has entries"; else fail "edge access log has entries"; fi

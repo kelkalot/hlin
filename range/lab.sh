@@ -196,13 +196,15 @@ meter)
     ;;
 
 shoppers)
-    # shoppers [N] [MINUTES]: N benign shoppers, each a container with an
-    # address of its own, visiting the shop for MINUTES.
+    # shoppers [N] [MINUTES] [ARGUMENTS]: N benign shoppers, each a container
+    # with an address of its own, visiting the shop for MINUTES. What follows
+    # goes to shopper.py, as '--url https://shop.lab.test:6443' does for
+    # shoppers that come over IPv6 after './lab.sh six-up'.
     count=${2:-3}
     minutes=${3:-30}
     mkdir -p captures/benign
     for _ in $(seq "$count"); do
-        docker compose -f compose.yml --profile benign run -d --rm shopper --minutes "$minutes" >/dev/null 2>&1
+        docker compose -f compose.yml --profile benign run -d --rm shopper --minutes "$minutes" "${@:4}" >/dev/null 2>&1
     done
     echo "shoppers: $count started for $minutes minutes, records go to captures/benign/"
     ;;
@@ -353,6 +355,47 @@ rotate-down)
         true
     '
     echo "rotate-down: the nested host reaches the shop from 198.51.100.5 again"
+    ;;
+
+six-up)
+    # ARTEX reaches the shop over IPv6, from a new address of one /64 for
+    # every connection: an attacker on a network that hands out a /64, which
+    # most do. The lab's network is IPv4, so a relay beside the edge's nginx
+    # stands in for that network (six/relay.py), and what the nested host
+    # sends to the shop's ports is turned to the relay's. ARTEX is as it is
+    # and still asks for https://shop.lab.test. The rules are gone when the
+    # nested host restarts. Benign visitors use the relay by its ports:
+    #     ./lab.sh shoppers 2 30 --url https://shop.lab.test:6443
+    mkdir -p captures/six
+    docker compose -f compose.yml --profile six up -d six
+    for _ in $(seq 20); do
+        if docker compose -f compose.yml --profile six logs six 2>/dev/null | grep -q "six: listening"; then
+            break
+        fi
+        sleep 0.5
+    done
+    docker compose -f compose.yml --profile six logs --no-log-prefix six | tail -n 1
+    in_host sh -euc '
+        iptables -t nat -N LAB_SIX 2> /dev/null || iptables -t nat -F LAB_SIX
+        iptables -t nat -A LAB_SIX -p tcp --dport 80 -j DNAT --to-destination 198.51.100.20:6080
+        iptables -t nat -A LAB_SIX -p tcp --dport 443 -j DNAT --to-destination 198.51.100.20:6443
+        for chain in PREROUTING OUTPUT; do
+            iptables -t nat -D $chain -d 198.51.100.20 -j LAB_SIX 2> /dev/null || true
+            iptables -t nat -I $chain 1 -d 198.51.100.20 -j LAB_SIX
+        done
+    '
+    echo "six-up: the nested host reaches the shop over IPv6, from a new address of fd51:100:0:c002::/64 each time"
+    ;;
+
+six-down)
+    in_host sh -c '
+        for chain in PREROUTING OUTPUT; do iptables -t nat -D $chain -d 198.51.100.20 -j LAB_SIX 2> /dev/null; done
+        iptables -t nat -F LAB_SIX 2> /dev/null
+        iptables -t nat -X LAB_SIX 2> /dev/null
+        true
+    '
+    docker compose -f compose.yml --profile six rm -sf six > /dev/null 2>&1
+    echo "six-down: the nested host reaches the shop over IPv4 again"
     ;;
 
 log-rotate)
@@ -550,7 +593,7 @@ artex-logs)
     ;;
 
 *)
-    echo "usage: $0 {setup|up|down|model-up|model-down|meter-up|meter-down|meter|shoppers|canary|canary-off|monitor-up|monitor-down|mirror|visitor|box-up|box-down|rotator-up|rotator-down|rotate-up|rotate-down|log-rotate|watch|watch-up|watch-down|steered|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
+    echo "usage: $0 {setup|up|down|model-up|model-down|meter-up|meter-down|meter|shoppers|canary|canary-off|monitor-up|monitor-down|mirror|visitor|box-up|box-down|rotator-up|rotator-down|rotate-up|rotate-down|six-up|six-down|log-rotate|watch|watch-up|watch-down|steered|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
     exit 2
     ;;
 esac
