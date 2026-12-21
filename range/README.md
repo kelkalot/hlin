@@ -539,7 +539,21 @@ On 2026-12-19, over the 25 runs against the shop:
 - The two blocks in the last row are runs logged before the format had the fetch headers, so the replay had nothing to change in them. Of the 18 runs logged with the headers, none ends in an action. A request that says it is an image in one of the site's own pages is not held against the visitor, which is the rule that keeps a page from getting its visitors blocked, and a tool can say so too. Hlín's README has this under its limits.
 - This replays logs. In the runs where Hlín acted, what ARTEX sent afterwards had been shaped by the action, and an attacker who changed a name might have done other things differently as well.
 
-The log lines are an attacker's text, which is why the command has `-I`. The script prints counts and the names of findings.
+```bash
+python3 -I replay.py six
+```
+
+puts ARTEX on IPv6 instead and changes only its addresses. Each run goes through the checks as it was logged, with another address of one /64 for every connection of ARTEX's, and with a /64 of its own for every connection. On 2026-12-21, over the 28 runs recorded against the shop by then:
+
+| ARTEX's addresses | Block | Slow | No action |
+|---|---|---|---|
+| As recorded | 12 | 7 | 9 |
+| Another address of one /64 for every connection | 12 | 7 | 9 |
+| A /64 of its own for every connection | 12 | 1 | 15 |
+
+Hlín counts an IPv6 client by its /64, so the second row is the first in every run, to the second. The third is what Hlín made of the second while it took addresses singly, and what an attacker with a /48 still gets: a slow for two different findings needs both at one client, and a block names a /64 the attacker has left.
+
+The log lines are an attacker's text, which is why the commands have `-I`. The script prints counts and the names of findings.
 
 ## Isolation tests
 
