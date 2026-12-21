@@ -181,6 +181,10 @@ if inside touch $state/probe && ! inside touch /etc/nginx/nginx.conf; then
 else
     bad "the service can write to its own folder and not to nginx's configuration"
 fi
+# CAP_CHOWN, CAP_DAC_OVERRIDE, CAP_DAC_READ_SEARCH and CAP_FOWNER are bits 0 to 3, CAP_NET_ADMIN is bit 12.
+is "of root's capabilities the service keeps five, for files that are not root's and for the firewall" \
+    "$(awk '$1 == "CapBnd:" {print $2}' /proc/$pid/status)" 000000000000100f
+is "and its system calls go through a filter" "$(awk '$1 == "Seccomp:" {print $2}' /proc/$pid/status)" 2
 rm -f $state/probe
 
 echo "== shadow mode"

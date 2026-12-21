@@ -58,7 +58,24 @@ PrivateTmp=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
+ProtectKernelLogs=yes
 ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+# It reads what strangers send all day. Of root's capabilities it keeps the
+# ones for files that are not root's own, which nginx's logs are, and the
+# one for the firewall's table. Without the rest it cannot trace another
+# of root's processes, mount, load a module or open a raw socket, and
+# neither can the commands it starts. A reload command or a `shell` of your
+# own that needs more gets it in a drop-in: systemctl edit hlin
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_NET_ADMIN
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
 
 [Install]
 WantedBy=multi-user.target

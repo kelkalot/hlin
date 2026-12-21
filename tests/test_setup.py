@@ -138,6 +138,11 @@ class AWebsite(Machine):
         self.assertIn("ExecStart=%s watch \\\n    --access-log /var/log/nginx/hlin.log \\\n    --profile %s\n"
                       % (self.folder / "bin" / "hlin", self.folder / "state" / "profile.json"), unit)
         self.assertIn("ReadWritePaths=%s %s /var/log/nginx\n" % (self.folder / "state", self.nginx), unit)
+        # Root's capabilities are cut to the files that are not root's and the firewall's table.
+        self.assertIn("\nCapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER "
+                      "CAP_NET_ADMIN\n", unit)
+        self.assertIn("\nSystemCallFilter=@system-service\n", unit)
+        self.assertIn("\nRestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK\n", unit)
         self.assertEqual(self.calls(), ["nginx -s reload", "systemctl daemon-reload", "systemctl enable hlin",
                                         "systemctl restart hlin", "systemctl is-active --quiet hlin"])
         self.assertTrue(self.said[-len(todo) - 2].startswith("service: hlin is running on /var/log/nginx/hlin.log"))
