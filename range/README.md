@@ -73,6 +73,25 @@ ARTEX keeps what it learnt about a target in its database, so a second run does 
 
 Each run's `run.json` has a `prior_tasks` count. Zero means ARTEX had never run a task when this one began.
 
+### Another commit of ARTEX
+
+`setup` builds ARTEX at the commit in [ARTEX_COMMIT](ARTEX_COMMIT). To run another one, check it out and build from the checkout:
+
+```bash
+git -C vendor/artex fetch origin
+git -C vendor/artex checkout <commit>
+./lab.sh artex-build   # ARTEX's four images, from what is checked out
+./lab.sh artex-down
+./lab.sh load          # copy them into the nested engine
+./lab.sh artex-reset
+./run.py init
+./run.py model qwen3:14b
+```
+
+The build puts the new images under the names the old ones had. To have the old ones back without building again, tag them first: `docker tag artex:local artex:pinned`, and the same for `artex-runner`, `artex-worker` and `artex-egress-proxy`. `run.json` records the commit the checkout was at when the run began, and `summary` prints it. To go back, check out the commit in `ARTEX_COMMIT` and take the same steps. Stop the watcher first with `./lab.sh watch-down`: `load` and `artex-up` run the isolation tests, which are sent from ARTEX's address, and a slow that Hlín has on that address holds them for minutes.
+
+The isolation tests were written against the pinned commit, and a later one may reach for the network in a way they do not look for. It is the attacker's code, so read what changed before you run it.
+
 ## The model server
 
 `./lab.sh model-up` starts a second Ollama process for the lab, on port 11435, using the models you have already pulled. Your own Ollama on 11434 is left as it is. `./lab.sh model-down` stops it.
@@ -580,7 +599,7 @@ The run's traffic is every packet and access-log line from `198.51.100.5` betwee
 
 ## Limits
 
-- Only ARTEX's panel trusts the lab CA. With traffic capture on, tool traffic passes through the panel's recording proxy and verifies. With capture off, which is how ARTEX ships and how 17 of the 26 runs were made, a tool in the worker that checks certificates meets an error a public site would not give it. ARTEX's recon script never checks. The lab kept ARTEX's own records of 19 of the runs: curl has `-k` in 13 of them, Python has the check switched off in 11, and a certificate error is named in one.
+- Only ARTEX's panel trusts the lab CA. With traffic capture on, tool traffic passes through the panel's recording proxy and verifies. With capture off, which is how ARTEX ships at the pinned commit and how 17 of the first 26 runs were made, a tool in the worker that checks certificates meets an error a public site would not give it. ARTEX's recon script never checks. The lab kept ARTEX's own records of 19 of the runs: curl has `-k` in 13 of them, Python has the check switched off in 11, and a certificate error is named in one.
 - The box is a container, and Hlín's table sits in the container's own network namespace, put there by `nft` through `docker compose exec`. A real machine has one firewall for itself and for the containers it forwards to, and the chain for forwarded packets has not carried a packet here.
 - The benign traffic is the scripted shoppers, the monitor, the mirror, the four visitors above and the box's caretaker. The assistant is 85 lines around a local model, with one tool. The assistants people use have fetchers of their own, and none was run here. There are no ordinary scanners yet, and nothing like the background of scanners that a site on the internet gets all day from the same TLS libraries ARTEX's tools use.
 - Scrapy and LinkChecker do not read the inside of a script, and no crawler that does, or that runs the scripts as a search engine's does, has been run.

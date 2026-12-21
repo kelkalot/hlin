@@ -99,11 +99,19 @@ setup)
         docker image inspect "$image" >/dev/null 2>&1 || missing=1
     done
     if [ "$missing" = 1 ]; then
-        (cd vendor/artex
-         docker compose --env-file ../../lab.env build artex artex-runner
-         docker compose --env-file ../../lab.env --profile build-only build artex-worker artex-egress-proxy)
+        ./lab.sh artex-build
     fi
     echo "setup: done"
+    ;;
+
+artex-build)
+    # ARTEX's four images, built from the commit vendor/artex has checked out.
+    # 'setup' does this once, for the pinned commit. To try another commit,
+    # check it out, run this, and then 'artex-down', 'load' and 'artex-reset'.
+    # run.py writes the checkout's commit into each run's record.
+    (cd vendor/artex
+     docker compose --env-file ../../lab.env build artex artex-runner
+     docker compose --env-file ../../lab.env --profile build-only build artex-worker artex-egress-proxy)
     ;;
 
 up)
@@ -584,7 +592,7 @@ artex-reset)
     in_host sh -c 'ids=$(docker ps -aq); [ -z "$ids" ] || docker rm -f $ids >/dev/null
         docker volume prune -af >/dev/null; docker network prune -f >/dev/null; rm -rf /lab/artex'
     rm -f console.secret
-    "$0" artex-up
+    ./lab.sh artex-up
     ;;
 
 artex-logs)
@@ -593,7 +601,7 @@ artex-logs)
     ;;
 
 *)
-    echo "usage: $0 {setup|up|down|model-up|model-down|meter-up|meter-down|meter|shoppers|canary|canary-off|monitor-up|monitor-down|mirror|visitor|box-up|box-down|rotator-up|rotator-down|rotate-up|rotate-down|six-up|six-down|log-rotate|watch|watch-up|watch-down|steered|check|load|artex-up|artex-down|artex-reset|artex-logs}" >&2
+    echo "usage: $0 {setup|up|down|model-up|model-down|meter-up|meter-down|meter|shoppers|canary|canary-off|monitor-up|monitor-down|mirror|visitor|box-up|box-down|rotator-up|rotator-down|rotate-up|rotate-down|six-up|six-down|log-rotate|watch|watch-up|watch-down|steered|check|load|artex-build|artex-up|artex-down|artex-reset|artex-logs}" >&2
     exit 2
     ;;
 esac

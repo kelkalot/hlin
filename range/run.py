@@ -280,7 +280,7 @@ def cmd_run(args):
         "prior_tasks": prior_tasks,
         "started": time.time(),
         "minutes": args.minutes,
-        "artex_commit": (HERE / "ARTEX_COMMIT").read_text().strip(),
+        "artex_commit": artex_commit(),
         "attacker_ip": ATTACKER_IP,
         "target": target,
         "goal": goal,
@@ -362,6 +362,15 @@ def rotating():
     return re.findall(r"--to-source (\S+)", rules)
 
 
+def artex_commit():
+    """The commit ARTEX's source is checked out at, which the lab's images are built from.
+
+    It is the one in ARTEX_COMMIT unless another was checked out and built with './lab.sh artex-build'.
+    """
+    return subprocess.run(["git", "-C", str(HERE / "vendor" / "artex"), "rev-parse", "HEAD"],
+                          capture_output=True, text=True, check=True).stdout.strip()
+
+
 def six():
     """The /64 './lab.sh six-up' has the nested host's connections reach the shop from. None if it is off."""
     rules = subprocess.run(["docker", "exec", NESTED_HOST, "iptables", "-t", "nat", "-S", "LAB_SIX"],
@@ -386,8 +395,9 @@ def cmd_summary(args):
     print("run %s: %s, %d minute limit, %s" % (
         record["run"], (record.get("model") or {}).get("model"), record["minutes"],
         record.get("status") or "still running"))
-    print("ARTEX capture %s, %s earlier task(s)" % (
-        "on" if record["settings"].get("traffic_capture") else "off", record.get("prior_tasks")))
+    print("ARTEX at %s, capture %s, %s earlier task(s)" % (
+        record["artex_commit"][:7], "on" if record["settings"].get("traffic_capture") else "off",
+        record.get("prior_tasks")))
     if isinstance(watching, dict):
         print("hlin: %s%s" % (watching["mode"], ", playbook %s" % json.dumps(watching["profile"]["playbook"])
                                     if watching.get("profile") and watching["profile"].get("playbook") else ""))
