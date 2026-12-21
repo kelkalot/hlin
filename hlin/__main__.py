@@ -183,7 +183,9 @@ def cmd_report(args):
     order = {"high": 0, "medium": 1, "note": 2}
     flagged = [s for s in sessions.by_src.values() if s.findings]
     flagged.sort(key=lambda s: (min(order[f.confidence] for f in s.findings.values()), s.first))
-    for session in flagged:
+    # With --counts the list is left out. What follows it holds no address, path or name a client sent, so
+    # it can be passed on to someone who is not to see the site's visitors.
+    for session in () if args.counts else flagged:
         print("%s  %s, %s to %s UTC" % (session.src, seen(session), clock(session.first), clock(session.last)))
         for finding in sorted(session.findings.values(), key=lambda f: (order[f.confidence], f.first)):
             print("  %-6s %s" % (finding.confidence.upper(), finding.summary))
@@ -796,7 +798,7 @@ def lay_out(args, the_gate, home, folder, files):
     found = io.StringIO()
     with contextlib.redirect_stdout(found):
         cmd_report(argparse.Namespace(access_log=copied("access.log"), ssl_log=copied("ssl.log"),
-                                      conn_log=copied("conn.log"), canary=args.canary))
+                                      conn_log=copied("conn.log"), canary=args.canary, counts=False))
     current = [describe(action) for action in the_gate.actions() if action["state"] in gate.OPEN]
     there_are = ["%s: %s" % (module.name, module.summary) for module in modules.installed(str(home / "modules"))[0]]
     (folder / "findings.txt").write_text(
@@ -1137,6 +1139,9 @@ def main():
     report.add_argument("--conn-log", nargs="+",
                         help="Zeek's conn.log from the sensor, for the port-sweep check, with the files Zeek has rotated")
     report.add_argument("--canary", help="canary.json from the canary command, for the canary check")
+    report.add_argument("--counts", action="store_true",
+                        help="print the numbers only: how many addresses raised what and what the playbook "
+                             "would have done, with no address, path or User-Agent, so that it can be passed on")
     report.set_defaults(func=cmd_report)
 
     one = sub.add_parser("incident", help="show everything one address did, or one TLS client, in order")

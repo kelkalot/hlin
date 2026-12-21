@@ -665,6 +665,21 @@ class ReportCommand(unittest.TestCase):
         self.assertIn("spa-api-recon", done.stdout)
         self.assertEqual(done.stdout, whole.stdout)
 
+    def test_with_counts_it_prints_the_numbers_and_nothing_a_client_sent(self):
+        report = [sys.executable, "-m", "hlin", "report", "--access-log", str(DATA / "access.sample.log")]
+        whole = subprocess.run(report, cwd=str(REPO), capture_output=True, text=True)
+        counts = subprocess.run(report + ["--counts"], cwd=str(REPO), capture_output=True, text=True)
+        self.assertEqual(counts.returncode, 0, counts.stderr)
+        self.assertIn("198.51.100.5", whole.stdout)
+        self.assertIn("spa-api-recon", whole.stdout)
+        # The same closing lines as the whole report, and none of its list.
+        self.assertTrue(whole.stdout.endswith(counts.stdout))
+        self.assertRegex(counts.stdout, r"^\d+ requests from \d+ addresses, \d+ with findings\n")
+        self.assertRegex(counts.stdout, r"\n +\d+  artex-user-agent\n")
+        self.assertNotRegex(counts.stdout, r"\d+\.\d+\.\d+\.\d+")
+        for sent in ("spa-api-recon", "GET ", "/main", "curl"):
+            self.assertNotIn(sent, counts.stdout)
+
     def test_it_reads_the_tls_logs_zeek_has_rotated_as_well(self):
         lines = (DATA / "ssl.sample.log").read_text().splitlines(True)
         half = len(lines) // 2

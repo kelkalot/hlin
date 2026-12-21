@@ -58,6 +58,8 @@ hlin report --access-log /var/log/nginx/access.log.2.gz /var/log/nginx/access.lo
 
 After the list it counts the addresses by finding, and says how many of them the playbook would have slowed and blocked with actions on, and how many in the busiest hour. It reads a log line by line and keeps a short record of each address. So what it needs grows with the number of addresses in the log and not with the number of requests: on logs written for the test on 2026-12-21, 400,000 requests from 400 addresses took 6 seconds and 25 MB of memory, and 400,000 from as many addresses took 6.5 seconds and 183 MB.
 
+With `--counts` it leaves the list out and prints only what follows it. Those lines hold no address, no path and no User-Agent, so they can be passed on. Counts from a site with real visitors are what Hlín's evaluation lacks. If you can share yours, with a word on what the flagged addresses turned out to be, open [an issue](https://github.com/kelkalot/hlin/issues/new?template=counts-from-a-real-log.md).
+
 That format says less than the log Hlín sets up for itself. It does not say whether a browser or a tool asked for a script, so that check does not run, and the canary and handshake checks need what `hlin setup` puts in place. What does run is the checks for a scanner's or ARTEX's name, a file that holds secrets, refused sign-ins, guessing at paths and a browser's name set by hand. `incident` and `canary` read such a log as well. `watch` does not, because it acts on what it reads, and this format cannot tell a visitor's own request from one that a page made the visitor's browser send.
 
 Read that way, the 22 ARTEX runs recorded by 2026-12-19 keep a finding on ARTEX in 17, where Hlín's own format has 18, and four of the eight slows are lost. Over three public logs, 121,154 requests from 11,423 addresses, it raised a finding for 44 addresses and would have slowed eleven. [EVALUATION.md](EVALUATION.md#a-log-a-site-already-has) has both counts.
@@ -748,7 +750,7 @@ What is not there yet: a model has not run in the sandbox that `hlin setup` writ
 ## Tests and evaluation
 
 ```bash
-# the unit tests: 689 of them, about half a minute, needing only Python
+# the unit tests: 690 of them, about half a minute, needing only Python
 python3 -m unittest discover -s tests -t .
 
 # the install check on fresh Debian and Ubuntu hosts, which needs Docker
