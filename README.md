@@ -817,6 +817,6 @@ For this work the following agents and models were used:
 - **Claude Mythos 5.2**, Anthropic's model, as a coding agent in Claude Code. It wrote the design, the code, the range, the tests and these documents, and made the runs. A person set the goal, took the design decisions and decided what was built and published.
 - **OpenAI's Daybreak Blue models `gpt-5.4` and `gpt-5.4-mini`.** They were ARTEX's model in eleven runs, which is the attacker's side of the range.
 - **OpenAI's `gpt-5.5`**, a Daybreak Blue model as well. It was the model of Hlín's own agent in every measurement of it on a hosted model.
-- **`qwen3.6:35b-a3b` and `qwen3:14b`**, on a local Ollama. They were ARTEX's model in the other runs, 20 by 2026-12-21. The first was also the assistant with a fetch tool and the judge in [EVALUATION.md](EVALUATION.md#replays-and-other-logs), and ran Hlín's agent on recorded cases and in two surveys.
+- **`qwen3.6:35b-a3b` and `qwen3:14b`**, on a local Ollama. They were ARTEX's model in the other runs, 23 by 2026-12-21. The first was also the assistant with a fetch tool and the judge in [EVALUATION.md](EVALUATION.md#replays-and-other-logs), and ran Hlín's agent on recorded cases and in two surveys.
 
 Hlín calls a model only where the profile has an `agent` section, and then the model that section names. Without one it is the fixed rules, in Python, and needs no API key.
