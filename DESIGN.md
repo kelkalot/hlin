@@ -108,7 +108,7 @@ Proxy logs, identity-provider logs and cloud audit logs come in through small re
 
 Full packets hold user data and credentials. They sit in a short rolling buffer and are saved only for flagged sessions. Everything else is kept as metadata.
 
-Built so far: the Zeek sensor, whose TLS and connection logs Hlín reads, and readers for nginx's access log in Hlín's own format and in the combined format. The sensor keeps no packets. Identity-provider and cloud logs have no reader.
+Built so far: the Zeek sensor, whose TLS and connection logs Hlín reads, and readers for Hlín's own nginx format, the combined format and Caddy's JSON access log. The latter two are for reading logs, not for the watcher's actions. The sensor keeps no packets. Identity-provider and cloud logs have no reader.
 
 ### Sessions
 

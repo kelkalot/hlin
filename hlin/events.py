@@ -3,9 +3,9 @@ handshakes from Zeek's ssl.log.
 
 The access log is nginx's, in the JSON format that conf/http.conf defines.
 A log in the "combined" format, which nginx and Apache write unless told
-otherwise, can be read too, for a look at what a site already has. The
-readers skip lines they cannot use and count them, because a real log has
-whatever else the proxy was told to put there.
+otherwise, and Caddy's JSON access log can be read too, for a look at what
+a site already has. The readers skip lines they cannot use and count them,
+because a real log has whatever else the proxy was told to put there.
 """
 import calendar
 import functools
@@ -13,6 +13,7 @@ import gzip
 import heapq
 import ipaddress
 import json
+import math
 import re
 from dataclasses import dataclass
 from typing import Optional
@@ -146,7 +147,13 @@ class Skipped:
 def parse_request(line):
     """A Request from one access-log line, or None if the line is not one."""
     try:
-        entry = json.loads(line)
+        return _parse_request(json.loads(line))
+    except (ValueError, TypeError):
+        return None
+
+
+def _parse_request(entry):
+    try:
         path, _, query = entry["uri"].partition("?")
         seconds = float(entry["rt"])
         return Request(
@@ -219,9 +226,69 @@ def parse_combined(line):
     )
 
 
+def parse_caddy(line):
+    """A Request from one line of Caddy's JSON access log, or None."""
+    try:
+        return _parse_caddy(json.loads(line))
+    except (ValueError, TypeError):
+        return None
+
+
+def _parse_caddy(entry):
+    try:
+        request = entry["request"]
+        src, method = request["remote_ip"], request["method"]
+        host, proto = request.get("host", ""), request.get("proto", "")
+        if not src or not method or not all(isinstance(text, str) for text in (src, method, host, proto)):
+            return None
+        ipaddress.ip_address(src)
+        path, _, query = request["uri"].partition("?")
+        seconds, end = float(entry["duration"]), float(entry["ts"])
+        if seconds < 0 or not math.isfinite(seconds) or not math.isfinite(end - seconds):
+            return None
+        port = request.get("remote_port")
+        sport = int(port) if port not in (None, "") else None
+        if sport is not None and not 0 <= sport <= 65535:
+            return None
+        status, sent, received = int(entry["status"]), int(entry["size"]), int(entry.get("bytes_read", 0))
+        if status < 0 or sent < 0 or received < 0:
+            return None
+        logged_headers = request.get("headers")
+        headers = {} if logged_headers is None else {name.lower(): values for name, values in logged_headers.items()}
+
+        def header(name):
+            values = headers.get(name, [])
+            if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+                raise ValueError("not a header's values")
+            return values[0] if values else ""
+
+        tls = request.get("tls") or {}
+        # Caddy logs the negotiated TLS version, not the ciphers the client offered.
+        version = {769: "TLSv1", 770: "TLSv1.1", 771: "TLSv1.2", 772: "TLSv1.3"}.get(tls.get("version"), "")
+        return Request(
+            start=end - seconds, src=actor(src), sport=sport, method=method, host=host, path=path, query=query,
+            status=status, bytes_in=received, bytes_out=sent, seconds=seconds, user_agent=header("user-agent"),
+            proto=proto, tls=version, fetch_site=header("sec-fetch-site").strip().lower(),
+            fetch_dest=header("sec-fetch-dest").strip().lower(), referer=header("referer"),
+            fetch_logged=logged_headers is not None,
+        )
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        return None
+
+
 def parse_logged(line):
-    """A Request from a line in hlin's own format or in the combined one, or None."""
-    return parse_request(line) if line.lstrip().startswith("{") else parse_combined(line)
+    """A Request from hlin's, the combined or Caddy's JSON log format, or None."""
+    if not line.lstrip().startswith("{"):
+        return parse_combined(line)
+    try:
+        entry = json.loads(line)
+    except (ValueError, TypeError):
+        return None
+    if "src" in entry:
+        return _parse_request(entry)
+    if "request" in entry:
+        return _parse_caddy(entry)
+    return None
 
 
 def parse_handshake(line):
