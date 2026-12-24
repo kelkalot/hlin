@@ -58,6 +58,8 @@ Before anything is set up, `report` reads the access log your nginx or Apache al
 hlin report --access-log /var/log/nginx/access.log.2.gz /var/log/nginx/access.log.1 /var/log/nginx/access.log
 ```
 
+`report` and `incident` also read Caddy's JSON access log, one request per line, with its request duration and browser fetch headers where logged; `watch` still needs Hlín's own nginx log.
+
 After the list it counts the addresses by finding, and says how many of them the playbook would have slowed and blocked with actions on, and how many in the busiest hour. It reads a log line by line and keeps a short record of each address. So what it needs grows with the number of addresses in the log and not with the number of requests: on logs written for the test on 2026-12-21, 400,000 requests from 400 addresses took 6 seconds and 25 MB of memory, and 400,000 from as many addresses took 6.5 seconds and 183 MB. A public month of a library's search engine, 4,060,392 requests from 26,867 clients, took 117 seconds and 57 MB.
 
 With `--counts` it leaves the list out and prints only what follows it. Those lines hold no address, no path and no User-Agent, so they can be passed on. Counts from a site whose owner can say what the flagged addresses were are what Hlín's evaluation lacks. If you can share yours, with a word on what they turned out to be, open [an issue](https://github.com/kelkalot/hlin/issues/new?template=counts-from-a-real-log.md).
@@ -785,7 +787,7 @@ What is not there yet: a model has not run in the sandbox that `hlin setup` writ
 ## Tests and evaluation
 
 ```bash
-# the unit tests: 711 of them, about half a minute, needing only Python
+# the unit tests: 719 of them, needing only Python
 python3 -m unittest discover -s tests -t .
 
 # the install check on fresh Debian and Ubuntu hosts, which needs Docker

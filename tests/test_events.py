@@ -1,5 +1,6 @@
 """The log readers, tried on lines recorded in the test range."""
 import calendar
+import json
 import unittest
 from pathlib import Path
 
@@ -142,6 +143,94 @@ class CombinedFormat(unittest.TestCase):
         # The watcher acts on what it reads, and may only act on a log that
         # says how a request came about.
         self.assertIsNone(events.parse_request(NGINX))
+
+
+class CaddyFormat(unittest.TestCase):
+    def setUp(self):
+        # Caddy v2.10.2 wrote these on 2026-12-24 for local HTTP and HTTPS requests.
+        # Only remote_ip and client_ip were changed to documentation addresses.
+        self.ipv4, self.ipv6, self.tls = (DATA / "caddy.sample.log").read_text().splitlines()
+
+    def test_caddy_reads_a_request_when_it_arrived(self):
+        request = events.parse_caddy(self.ipv4)
+        self.assertAlmostEqual(request.start, 1798127123.4146369 - 1.4788e-05)
+        self.assertEqual(request.seconds, 1.4788e-05)
+        self.assertEqual((request.src, request.sport), ("203.0.113.7", 50624))
+        self.assertEqual((request.method, request.host, request.path, request.query),
+                         ("GET", "shop.example", "/products", "q=tea%20cup"))
+        self.assertEqual((request.status, request.bytes_in, request.bytes_out, request.proto),
+                         (201, 0, 7, "HTTP/1.1"))
+        self.assertEqual((request.fetch_site, request.fetch_dest, request.referer, request.user_agent),
+                         ("cross-site", "image", "https://forum.example/", "fixture-agent/1.0"))
+        self.assertTrue(request.fetch_logged)
+        self.assertEqual((request.tls, request.ciphers, request.nth), ("", "", 0))
+
+    def test_caddy_groups_ipv6_and_distinguishes_absent_fetch_headers(self):
+        request = events.parse_caddy(self.ipv6)
+        self.assertEqual((request.src, request.sport, request.method, request.path, request.query),
+                         ("2001:db8:1:2::/64", 53270, "HEAD", "/health", ""))
+        self.assertEqual((request.fetch_site, request.fetch_dest, request.referer), ("", "", ""))
+        self.assertTrue(request.fetch_logged)
+
+    def test_caddy_uses_the_logged_peer_address(self):
+        line = json.loads(self.ipv4)
+        line["request"]["client_ip"] = "203.0.113.80"
+        request = events.parse_caddy(json.dumps(line))
+        self.assertEqual((request.src, request.sport), ("203.0.113.7", 50624))
+
+    def test_caddy_reads_the_negotiated_tls_version_not_offered_ciphers(self):
+        request = events.parse_caddy(self.tls)
+        self.assertEqual((request.src, request.path, request.tls, request.ciphers, request.nth),
+                         ("203.0.113.8", "/secure", "TLSv1.3", "", 0))
+        self.assertTrue(request.fetch_logged)
+
+    def test_caddy_header_names_are_case_insensitive_and_values_are_lists(self):
+        line = json.loads(self.ipv4)
+        line["request"]["headers"] = {"sec-fetch-site": [" CROSS-SITE ", "second"],
+                                      "SEC-FETCH-DEST": [" IMAGE "], "referer": ["https://forum.example/"],
+                                      "user-agent": ["first", "second"]}
+        request = events.parse_caddy(json.dumps(line))
+        self.assertEqual((request.fetch_site, request.fetch_dest, request.referer, request.user_agent),
+                         ("cross-site", "image", "https://forum.example/", "first"))
+
+    def test_caddy_optional_fields_are_left_empty_if_not_logged(self):
+        line = json.loads(self.ipv4)
+        del line["request"]["headers"], line["request"]["remote_port"], line["bytes_read"]
+        request = events.parse_caddy(json.dumps(line))
+        self.assertIsNone(request.sport)
+        self.assertEqual((request.bytes_in, request.fetch_site, request.fetch_dest, request.referer, request.user_agent),
+                         (0, "", "", "", ""))
+        self.assertFalse(request.fetch_logged)
+        line["request"]["headers"] = {}
+        self.assertTrue(events.parse_caddy(json.dumps(line)).fetch_logged)
+
+    def test_caddy_bad_lines_are_left_out(self):
+        lines = ["{", "[]", '{"request": {}, "ts": 1}', '{"ts": 1, "msg": "started"}']
+        for key, value in (("duration", -1), ("duration", "nan"), ("size", "bad"), ("ts", None)):
+            line = json.loads(self.ipv4)
+            line[key] = value
+            lines.append(json.dumps(line))
+        for key, value in (("remote_ip", None), ("remote_ip", "not an address"), ("remote_port", -1),
+                           ("method", []), ("uri", 1), ("headers", []),
+                           ("headers", {"User-Agent": [None]})):
+            line = json.loads(self.ipv4)
+            line["request"][key] = value
+            lines.append(json.dumps(line))
+        for line in lines:
+            with self.subTest(line=line):
+                self.assertIsNone(events.parse_caddy(line))
+                self.assertIsNone(events.parse_logged(line))
+
+    def test_a_log_can_hold_all_three_formats_but_watch_uses_its_own(self):
+        own = (DATA / "access.sample.log").read_text().splitlines()[0]
+        skipped = events.Skipped()
+        lines = [own, self.ipv4, NGINX, self.ipv6, '{"msg":"unrelated"}']
+        self.assertEqual(list(events.read(lines, events.parse_logged, skipped)),
+                         [events.parse_request(own), events.parse_caddy(self.ipv4),
+                          events.parse_combined(NGINX), events.parse_caddy(self.ipv6)])
+        self.assertEqual(skipped.count, 1)
+        self.assertIsNone(events.parse_request(self.ipv4))
+        self.assertIsNone(events.parse_request(self.ipv6))
 
 
 class Actors(unittest.TestCase):
